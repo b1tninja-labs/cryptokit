@@ -4,6 +4,12 @@ A sketch from 2026-12-12, at the owner's request: `cryptokit` as the interface t
 other cryptographic modules (an OS API, a CMVP-validated module) as optional backends, so that `tlskit` and the other
 consumers choose. **Nothing here is built or decided** (`ROADMAP.md`, D9).
 
+## The default
+
+The fully native, first-party implementation (owner, 2026-12-12). It needs no feature, no backend crate and no
+platform library; any other backend is reached only when a consumer names it, and runs the same vector suites
+(`docs/vectors.md`).
+
 ## Shape
 
     consumer (tlskit, sshkit, ...)

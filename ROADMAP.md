@@ -64,6 +64,15 @@ document; the section citations travel with the moved code and are recorded in `
 | [open] | `pq.lms`: LM-OTS, LMS and HSS verification, and signing only through a state store that reserves before it signs | RFC 8554; SP 800-208 | `tests/pq.rs::lms` |
 | [open] | `pq.xmss`: XMSS and XMSS^MT, with the same rule for state | RFC 8391; SP 800-208 | `tests/pq.rs::xmss` |
 
+## Test vectors (M1 to M3, `docs/vectors.md`)
+
+| Status | Obligation | Anchor | Test |
+|---|---|---|---|
+| [open] | `vectors.wycheproof_files`: every upstream file at the pinned commit is run or listed with its reason | Wycheproof `c0cfeee` | `tests/vectors.rs::wycheproof_every_file_accounted` |
+| [open] | `vectors.wycheproof_cases`: every case of a file that is run is executed, with the counts asserted and none thinned | Wycheproof `c0cfeee` | `tests/vectors.rs::wycheproof_no_case_dropped` |
+| [open] | `vectors.tlskit`: every vector set `tlskit` runs for a moved module runs here before `tlskit` deletes its copy | `tlskit` `tests/data` | `tests/vectors.rs::tlskit_vector_sets_carried` |
+| [open] | `vectors.drift`: a scheduled check reports upstream changes to the pinned vectors | `tlskit` `wycheproof-drift.yml` | `tests/vectors.rs::drift_check_names_the_pinned_commit` |
+
 ## Open decisions for the owner
 
 - **D1, the breaking change.** Decided 2026-12-12 by the owner: `tlskit` goes to 0.2.0 and depends on this crate
@@ -84,6 +93,7 @@ document; the section citations travel with the moved code and are recorded in `
   `tlskit`. This answers `sshkit`'s D3 and D4.
 - **D8, tier, wave and arrows.** Registered untiered and unsequenced with no dependency arrow. The arrow from
   `tlskit` lands in `projecthub` with the dependency itself.
-- **D9, backends.** The owner asked (2026-12-12) to look at `cryptokit` as an interface over native and platform
-  cryptography (`docs/backends.md`). Recommended: separate backend crates behind provider traits, written once a CNG
-  prototype exists, after the move and outside `tlskit` 0.2.0.
+- **D9, backends.** Decided in part by the owner (2026-12-12): the default is the fully native, first-party
+  implementation; another backend is something a consumer names. The interface itself (`docs/backends.md`: separate
+  backend crates behind provider traits, written once a CNG prototype exists, outside `tlskit` 0.2.0) is recommended and
+  not decided.
