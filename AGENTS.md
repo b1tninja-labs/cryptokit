@@ -38,6 +38,8 @@ gate runs default features only.
 
 ## Rules
 
+- `tlskit`'s tests read this repository's sources, unit tests and `docs/notes/secret-flow.md` through `../cryptokit`;
+  renaming or moving them breaks its build. Change both together.
 - Code moved from `tlskit` is moved, not rewritten, in one commit that names the source commit. Coordinate with the
   `tlskit` session first (`ROADMAP.md`, D5): two copies that drift are worse than one in the wrong place.
 - Never run `cargo fmt` or `cargo clippy --fix` outside this directory.
