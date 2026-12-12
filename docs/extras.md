@@ -24,3 +24,4 @@ That ACVP publishes each of the listed algorithms was not checked.
 |---|---|---|
 | OpenSSH `bcrypt_pbkdf.c` and the Provos and Mazieres paper | `kdf.bcrypt_pbkdf` | listed with addresses and terms in `sshkit/docs/extras.md`; add once, there |
 | Blowfish | the same | no source identified |
+| Windows CNG (`bcrypt.h`, `ncrypt.h`) and DPAPI pages of Microsoft Learn | `docs/backends.md` | a search of `msdocs` for them on 2026-12-12 found none |

@@ -84,3 +84,6 @@ document; the section citations travel with the moved code and are recorded in `
   `tlskit`. This answers `sshkit`'s D3 and D4.
 - **D8, tier, wave and arrows.** Registered untiered and unsequenced with no dependency arrow. The arrow from
   `tlskit` lands in `projecthub` with the dependency itself.
+- **D9, backends.** The owner asked (2026-12-12) to look at `cryptokit` as an interface over native and platform
+  cryptography (`docs/backends.md`). Recommended: separate backend crates behind provider traits, written once a CNG
+  prototype exists, after the move and outside `tlskit` 0.2.0.
