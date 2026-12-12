@@ -16,6 +16,29 @@ publish = false
 
 # No [dependencies], [dev-dependencies] or [build-dependencies] at all; tests/smoke.rs enforces it.
 
+# One feature per primitive. A consumer that wants a few says `default-features = false` and names them.
+[features]
+default = ["full"]
+full = ["sha1", "sha2", "sha3", "md5", "hmac", "hkdf", "aes", "gcm", "chacha", "bignum", "rsa", "ffdh", "x25519", "ecc", "mlkem", "mldsa", "lms", "xmss"]
+sha1 = []
+sha2 = []
+sha3 = []
+md5 = []
+hmac = []
+hkdf = ["hmac"]
+aes = []
+gcm = ["aes"]
+chacha = []
+bignum = []
+rsa = ["bignum"]
+ffdh = ["bignum"]
+x25519 = []
+ecc = []
+mlkem = ["sha3"]
+mldsa = ["sha2", "sha3"]
+lms = ["sha2", "sha3"]
+xmss = ["lms", "sha2", "sha3"]
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

@@ -1,9 +1,69 @@
 //! Cryptographic primitives in Rust: no third-party dependency, no unsafe, `no_std` with `alloc`.
 //!
-//! Nothing is implemented yet. The primitives to be moved here from `tlskit`, and the ones to be written here, are the
-//! rows of `ROADMAP.md`; `PLAN.md` holds the crate split and `docs/inventory.md` what exists today and where.
+//! One module per primitive and one cargo feature per family; the default is `full`. The modules were moved from
+//! `tlskit` `3e0632a`. `ROADMAP.md` says what is proven, `PLAN.md` holds the split.
 
 #![no_std]
+// With only some features, shared helpers have unused parts. The full build is linted in full.
+#![cfg_attr(not(feature = "full"), allow(dead_code, unused_imports))]
+
+extern crate alloc;
+
+pub mod aead;
+#[cfg(feature = "aes")]
+pub mod aes;
+#[cfg(feature = "bignum")]
+pub mod bignum;
+#[cfg(feature = "aes")]
+pub mod cbc;
+#[cfg(feature = "chacha")]
+pub mod chacha;
+pub mod ct;
+#[cfg(feature = "ecc")]
+pub mod ecdsa;
+pub mod error;
+#[cfg(feature = "ffdh")]
+pub mod ffdhe;
+#[cfg(feature = "gcm")]
+pub mod gcm;
+pub mod hash;
+#[cfg(feature = "hkdf")]
+pub mod hkdf;
+#[cfg(feature = "hmac")]
+pub mod hmac;
+#[cfg(feature = "lms")]
+pub mod lms;
+#[cfg(feature = "md5")]
+pub mod md5;
+#[cfg(feature = "mldsa")]
+pub mod mldsa;
+#[cfg(feature = "mlkem")]
+pub mod mlkem;
+#[cfg(any(feature = "bignum", feature = "x25519", feature = "ecc"))]
+mod mont;
+#[cfg(feature = "ecc")]
+pub mod p256;
+#[cfg(feature = "ecc")]
+pub mod p384;
+#[cfg(feature = "ecc")]
+pub mod p521;
+pub mod random;
+#[cfg(feature = "rsa")]
+pub mod rsa;
+#[cfg(feature = "sha1")]
+pub mod sha1;
+#[cfg(feature = "sha2")]
+pub mod sha2;
+#[cfg(feature = "sha3")]
+pub mod sha3;
+#[cfg(feature = "ecc")]
+mod weier;
+#[cfg(feature = "x25519")]
+pub mod x25519;
+#[cfg(feature = "xmss")]
+pub mod xmss;
+
+pub use error::{Error, Result};
 
 /// The name of this crate, as Cargo knows it.
 #[must_use]
