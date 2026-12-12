@@ -85,6 +85,7 @@ In `tlskit`, by whoever holds that repository:
 |---|---|
 | `AGENTS.md` invariant 1 and `tests/smoke.rs` | allow the core exactly one dependency, `cryptokit`, by `version` and `path`; add it to the sibling and CI checkout lists |
 | every workflow, `release.yml` included (both its jobs) | check `cryptokit` out beside `tlskit`, as for `berkit`, `pemkit`, `x509kit` |
+| the `cryptokit` dependency line | ask for `features = ["full"]`: the legacy `sha1` and `md5` are not on by default, and `tlskit` uses both |
 | `src/` | delete the moved modules, re-export them ("How tlskit keeps its names"), add `From<cryptokit::Error> for Error` |
 | `tests/docs_sync.rs`, `tests/path_map_sync.rs`, `tests/path_map.tsv` | they expect a `pub mod` and a source file per module; teach them about re-exports |
 | `ROADMAP.md`, `docs/compliance`, `tests/roadmap_rows.rs` | rows whose tests move must cite this crate or be retired, with their issues |
