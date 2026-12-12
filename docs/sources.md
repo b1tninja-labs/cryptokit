@@ -1,0 +1,42 @@
+# cryptokit sources: the specification spine
+
+Started 2026-12-12. **Status** means `rfc_info` or `nist_info` confirmed number, title and status on that day, and the
+text was not read here. No section number is cited yet. `tlskit/docs/sources.md` records the sections read for the code
+that will move; those entries move with the code. Nothing here quotes a specification.
+
+| Document | Used for | State |
+|---|---|---|
+| FIPS 180-4, Secure Hash Standard | SHA-1, SHA-2 | Status: final |
+| FIPS 197 (updated 2023-05), AES | AES | Status: final |
+| FIPS 198-1, HMAC | HMAC | Status: final |
+| FIPS 202, SHA-3 | SHA-3, SHAKE | Status: final |
+| FIPS 186-5, Digital Signature Standard | ECDSA | Status: final |
+| FIPS 203, ML-KEM | `mlkem` | Status: final |
+| FIPS 204, ML-DSA | `mldsa` | Status: final |
+| SP 800-38A, block cipher modes | CBC, CTR (§6.5, found by `nist_search`) | Status: final |
+| SP 800-38D, GCM | GCM | Status: final |
+| SP 800-186, elliptic curve domain parameters | P-256, P-384, P-521 | Status: final |
+| SP 800-208, stateful hash-based signatures | LMS, XMSS | Status: final |
+| RFC 1320, MD4 | MD4 | Status: HISTORIC, obsoleted by RFC 6150 |
+| RFC 1321, MD5 | MD5 | Status: informational; updated by RFC 6151 |
+| RFC 2104, HMAC | HMAC | Status: informational; updated by RFC 6151 |
+| RFC 3174, SHA-1 | SHA-1 | Status: informational |
+| RFC 3526, MODP groups | SSH finite-field groups | Status: proposed standard |
+| RFC 3962, AES for Kerberos 5 | the modes in `rdpkit::kerberos` | Status: proposed standard; updated by RFC 9141 |
+| RFC 4344, SSH transport encryption modes | AES-CTR | Status: proposed standard |
+| RFC 5869, HKDF | HKDF | Status: informational |
+| RFC 6150, MD4 to Historic | MD4 | Status: informational |
+| RFC 6229, RC4 test vectors | RC4 | Status: informational |
+| RFC 6979, deterministic ECDSA | ECDSA signing | Status: informational |
+| RFC 7748, elliptic curves | X25519 | Status: informational |
+| RFC 7919, FFDHE groups | `ffdhe` | Status: proposed standard |
+| RFC 8017, PKCS #1 v2.2 | RSA | Status: informational |
+| RFC 8018, PKCS #5 v2.1 | PBKDF2 | Status: informational; updated by RFC 9579, 9879 |
+| RFC 8032, EdDSA | Ed25519 | Status: informational |
+| RFC 8268, more MODP groups for SSH | MODP groups | Status: proposed standard |
+| RFC 8391, XMSS | XMSS | Status: informational |
+| RFC 8439, ChaCha20 and Poly1305 | `chacha` | Status: informational |
+| RFC 8554, LMS | LMS | Status: informational |
+| FIPS 46-3, DES | DES | Unverified: `nist_info` knows the id `fips46-3`; withdrawn status not read |
+| OpenSSH `bcrypt_pbkdf.c` | `kdf.bcrypt_pbkdf` | Unverified: source code, not a specification (`sshkit/docs/extras.md`) |
+| Blowfish | `bcrypt_pbkdf` | Unverified: no source identified |

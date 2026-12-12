@@ -1,0 +1,96 @@
+# cryptokit: plan
+
+One home for the cryptographic primitives the Rust projects of this workspace need, so that each takes only its
+pieces. `tlskit` holds most of them today (`docs/inventory.md`). Nothing has moved yet: the split below is a
+recommendation and the decisions it rests on are in `ROADMAP.md`.
+
+## Split (recommended): one crate, one feature per primitive
+
+`cryptokit` stays a single crate. `default = []`; a consumer names what it takes; `full` takes everything.
+
+| Feature | Modules | Needs | Source |
+|---|---|---|---|
+| (always) | `ct`, `error`, `random`, `hash` (the `Hash` trait and `Digest`), `aead` (the `Aead` trait) | | `tlskit` |
+| `sha1`, `sha2`, `sha3` | same names | | `tlskit` |
+| `md5` | `md5` | | `tlskit` |
+| `md4` | `md4` | | `rdpkit` (`credssp::crypto`) |
+| `hmac` | `hmac` | | `tlskit` |
+| `hkdf` | `hkdf` (extract and expand) | `hmac` | `tlskit` |
+| `pbkdf2` | `pbkdf2` | `hmac` | `pemkit-crypt` |
+| `aes` | `aes`, `cbc`, new `ctr` | | `tlskit`, new |
+| `gcm` | `gcm` | `aes` | `tlskit` |
+| `chacha` | `chacha` (ChaCha20, Poly1305, the AEAD) | | `tlskit` |
+| `rc4`, `des` | same names | | `rdpkit` |
+| `bignum` | `bignum`, private `mont` | | `tlskit` |
+| `rsa` | `rsa` | `bignum` | `tlskit` |
+| `ffdh` | `ffdhe`, new RFC 3526 MODP groups | `bignum` | `tlskit`, new |
+| `x25519` | `x25519` | | `tlskit` |
+| `ecc` | `p256`, `p384`, `p521`, `ecdsa`, private `weier` | | `tlskit` |
+| `ed25519` | `ed25519` | `sha2` | new |
+| `mlkem` | `mlkem` | `sha3` | `tlskit` |
+| `mldsa` | `mldsa` | `sha2`, `sha3` | `tlskit` |
+| `lms`, `xmss` | same names | `sha2`, `sha3`; `xmss` needs `lms` | `tlskit` |
+
+`Cargo.toml` gains these features with the first code that needs them, not before.
+
+**Why not a workspace of small crates.** `mont` is used by `bignum`, `ecdsa`, `ffdhe`, `rsa`, the NIST curves and
+`x25519`; `ct`'s wiping types and the block buffer of `hash` are used across families. Across crate boundaries each of
+those becomes a public, versioned API that nobody wants to promise. Each crate is also a name to claim, a trusted
+publisher to set up and a place in the publish order. A feature gives the "take only the pieces" property without
+that. What a single crate costs: one version number, so a breaking change in `mldsa` moves everything. If the
+post-quantum code keeps changing its API, split `cryptokit-pq` off later and re-export it from the same path.
+
+## What stays in tlskit
+
+The protocol: the record layers, handshake engines, `tls`, `dtls*`, `auth`, `resume`, `exporter`, `cnsa2`, `prf` (the
+TLS 1.2 PRF), `wire`, `signer` (it implements the TLS servers' `Signer` traits), `sigverify` (keyed by TLS
+`SignatureScheme` code points), `error` with `Alert`, the TLS 1.2 padding functions of `cbc` and the TLS labels of
+`hkdf` (`expand_label`, `derive_secret`).
+
+## How tlskit keeps its names
+
+`tlskit` re-exports, so every path of 0.1.0 stays valid:
+
+    pub use cryptokit::{aead, aes, bignum, chacha, ct, ecdsa, ffdhe, gcm, hash, hmac, lms, md5, mldsa, mlkem, p256,
+        p384, p521, rsa, sha1, sha2, sha3, x25519, xmss};
+    pub mod cbc { pub use cryptokit::cbc::*; /* plus the TLS 1.2 padding functions */ }
+    pub mod hkdf { pub use cryptokit::hkdf::{extract, expand}; /* plus the TLS labels */ }
+    // in tls: pub use cryptokit::random::{Random, RandomError};
+
+The paths stay; **the error type does not**. About fifty public functions of `bignum`, `cbc`, `ffdhe`, `gcm`, `hkdf`,
+`lms`, `rsa`, `ecdsa`, `x25519`, `chacha` and `xmss`, and the `Aead` trait, return `tlskit::Error`, which has a TLS
+`Alert` variant that has no place here. After the move they return `cryptokit::Error`. `tlskit` supplies
+`From<cryptokit::Error> for tlskit::Error`, so `?` keeps working; code that names the type (a `match` on the result, an
+implementation of `Aead`) breaks. That is a breaking change: `tlskit` 0.2.0, not 0.1.1. Two smaller points: the
+`pub(crate)` probe `cbc::probe`, read by a unit test in `record_tls12.rs`, does not cross a crate boundary (move the
+test); and `tlskit`'s rule that the core has no dependency of any kind, checked by its `tests/smoke.rs`, has to allow
+this one first-party crate (D2).
+
+## Versions and release order
+
+1. `cryptokit` 0.1.0: the moved code and its vectors, gates green, published.
+2. `tlskit` 0.2.0, depending on `cryptokit = { version = "0.1", path = "../cryptokit" }`. It is tagged and published
+   only after step 1 is on crates.io.
+3. `tlskit-io` 0.2.0, then `tlskit-pki` 0.2.0, then `tlskit-cli` 0.2.0: each names `tlskit` `^0.1.0` today.
+4. The path consumers that are not published (`pemkit/extras`, `certpath/extras`, `rdpkit/tools`) add the sibling
+   checkout to CI and to their junction instructions. `rdpkit`'s published crate is not touched in this step.
+
+`tlskit` 0.1.0 stays on crates.io as it is.
+
+## Ladder
+
+| Rung | Ends with |
+|---|---|
+| M0 | scaffold, inventory, sources, matrix (this) |
+| M1 | owner decisions; a freeze agreed with `tlskit`; `ct`, `error`, `random`, hashes, HMAC, HKDF moved |
+| M2 | symmetric ciphers moved |
+| M3 | public key and post-quantum moved; 0.1.0 published; `tlskit` 0.2.0 on top of it |
+| M4 | what `sshkit` needs and nobody has: Ed25519, AES-CTR, MODP groups, `bcrypt_pbkdf` |
+| M5 | `rdpkit` and `pemkit-crypt` drop their copies (MD4, RC4, DES, PBKDF2) |
+
+M4 does not wait for M3: the new primitives can be written here first.
+
+## Not in scope
+
+Protocols, record layers, certificates and keys on disk (`pemkit`, `x509kit`), DER (`berkit`), entropy sources and
+anything that does I/O, FIPS 140 validation.
