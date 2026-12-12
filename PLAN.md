@@ -90,7 +90,8 @@ In `tlskit`, by whoever holds that repository:
 | `tests/noleak.rs` | its `INVENTORY` and `WIPES` tables scan `src/` and name moved types |
 | `tests/robustness.rs` `secret_dependent_branches_reviewed`, `docs/notes/secret-flow.md` | "File inventory" fingerprints every `src/*.rs`: moved rows leave it, and this crate needs a similar check |
 | `tests/constant_time.rs` | imports moved modules; decide which tests move |
-| the four manifests | 0.2.0, and each member's `tlskit` requirement |
+| the four manifests | already 0.2.0 at `b132e46` (untagged, unpublished); add the `cryptokit` dependency |
+| `CHANGELOG.md` | an entry for the move, the error type change included |
 
 Release order is the one below: `cryptokit` 0.1.0 is on crates.io before `tlskit` is tagged.
 
