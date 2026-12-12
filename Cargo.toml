@@ -11,8 +11,6 @@ keywords = ["cryptography", "hash", "aead", "no-std", "post-quantum"]
 categories = ["cryptography", "no-std"]
 # What a user of the crate needs. No tests or test data.
 include = ["/src/**/*", "/README.md", "/LICENSE", "/Cargo.toml"]
-# The name is not cleared (ROADMAP.md, D4). Nothing is published until it is.
-publish = false
 
 # No [dependencies], [dev-dependencies] or [build-dependencies] at all; tests/smoke.rs enforces it.
 

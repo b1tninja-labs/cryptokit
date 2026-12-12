@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-12
 
 - Scaffold: plan, obligation matrix, inventory and sources.
 - The primitives of `tlskit` `3e0632a`, one feature each, with their unit tests, integration tests and vectors.
