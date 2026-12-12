@@ -29,8 +29,8 @@ thinning). Upstream HEAD may have moved since.
 | ML-KEM | 12 | 1,725 | 12 | |
 | ML-DSA | 9 | 1,138 | 9 | |
 
-The other files are for algorithms no row asks for (other curves, DSA, AES modes, HPKE, BLS and more); they are listed
-in the manifest with that reason, so adding a primitive finds its vectors.
+The other files are for algorithms no row asks for (other curves, DSA, AES modes, HPKE, BLS and more); the manifest
+will list them with that reason, so adding a primitive finds its vectors.
 
 A wrapped key (ASN.1, PEM, JWK) needs a parser this crate does not have. Such a file is either run through its raw
 fields or listed; it is not silently skipped.
@@ -50,6 +50,7 @@ files need none. A test that finds no data fails; it never skips.
 | NIST ACVP LMS | `tests/data/lms/acvp` | carried |
 | RFC vectors (LMS, XMSS certificates, GCM, FFDHE primes, SHA-3 oracle) | `tests/data` | carried |
 | Extra Wycheproof files | `tests/data/wycheproof_extra` | part of the one set |
+| Wider Wycheproof coverage not on `main` | branch `wycheproof-full-backup` (`61617d4`, four commits ahead) | check before moving |
 | Upstream drift check, weekly | `.github/workflows/wycheproof-drift.yml` | carried |
 | Constant-time, leak and second-reader tests | `constant_time`, `noleak`, `timing`, `second_reader` | the primitive cases carried |
 | CAVP and ACVP through `primarysource` | not used | `docs/extras.md` |
