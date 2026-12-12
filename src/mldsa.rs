@@ -42,7 +42,7 @@
 //! # Example
 //!
 //! ```
-//! use tlskit::mldsa::{MlDsaKey, ParameterSet, PublicKey};
+//! use cryptokit::mldsa::{MlDsaKey, ParameterSet, PublicKey};
 //!
 //! let seed = [7u8; 32]; // the caller's random octets
 //! let key = MlDsaKey::from_seed(ParameterSet::MlDsa65, &seed);
