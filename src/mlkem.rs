@@ -46,8 +46,8 @@
 #![allow(clippy::many_single_char_names)] // FIPS 203's own names: A, s, e, y, t, u, v, m, r, c, d, z, p
 
 use crate::ct::{self, Secret, Wipe};
-use crate::sha3::{Shake128, Shake256, sha3_256};
 use crate::random::Random;
+use crate::sha3::{Shake128, Shake256, sha3_256};
 use alloc::vec::Vec;
 use core::fmt;
 

@@ -6,7 +6,8 @@ recommendation and the decisions it rests on are in `ROADMAP.md`.
 
 ## Split (recommended): one crate, one feature per primitive
 
-`cryptokit` stays a single crate. `default = []`; a consumer names what it takes; `full` takes everything.
+`cryptokit` stays a single crate. `default` is everything but the legacy `sha1` and `md5`, so that plain gates cover the code; a consumer turns defaults
+off and names what it takes; `full` takes everything.
 
 | Feature | Modules | Needs | Source |
 |---|---|---|---|

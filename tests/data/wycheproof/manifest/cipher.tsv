@@ -1,0 +1,6 @@
+file	status	reason
+aes_cbc_pkcs5_test.json	run	every case, tests/wycheproof_cipher.rs::aes_cbc_pkcs5; raw CBC with PKCS#5 padding applied and stripped by the test
+aes_gcm_test.json	run	every case, tests/wycheproof_cipher.rs::aes_gcm; AES-192 keys and non-96-bit nonces asserted refused
+aes_gmac_test.json	run	every case, tests/wycheproof_cipher.rs::aes_gmac; run as GCM with empty plaintext, AES-192 keys and non-96-bit nonces asserted refused
+chacha20_counter_test.json	run	every case, tests/wycheproof_cipher.rs::chacha20_counter; XChaCha20 groups asserted refused by shape
+chacha20_poly1305_test.json	run	every case, tests/wycheproof_cipher.rs::chacha20_poly1305; non-96-bit nonces asserted refused

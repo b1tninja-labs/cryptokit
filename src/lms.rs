@@ -46,9 +46,9 @@
 use crate::ct;
 use crate::error::{Error, Result};
 use crate::hash::Hash;
+use crate::random::Random;
 use crate::sha2::Sha256;
 use crate::sha3::Shake256;
-use crate::random::Random;
 use alloc::vec::Vec;
 use core::fmt;
 

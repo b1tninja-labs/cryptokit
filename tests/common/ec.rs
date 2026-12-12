@@ -50,13 +50,13 @@ impl Rng {
 // ---------------------------------------------------------------- SHA-2 and HMAC (the crate's own modules)
 
 pub fn sha256(data: &[u8]) -> Vec<u8> {
-    use tlskit::hash::Hash;
-    tlskit::sha2::Sha256::digest(data).as_bytes().to_vec()
+    use cryptokit::hash::Hash;
+    cryptokit::sha2::Sha256::digest(data).as_bytes().to_vec()
 }
 
 pub fn sha384(data: &[u8]) -> Vec<u8> {
-    use tlskit::hash::Hash;
-    tlskit::sha2::Sha384::digest(data).as_bytes().to_vec()
+    use cryptokit::hash::Hash;
+    cryptokit::sha2::Sha384::digest(data).as_bytes().to_vec()
 }
 
 /// `ecdsa::Hmac` over the crate's own `hmac` module.
@@ -64,13 +64,13 @@ pub struct HmacSha {
     pub bits: u32,
 }
 
-impl tlskit::ecdsa::Hmac for HmacSha {
+impl cryptokit::ecdsa::Hmac for HmacSha {
     fn output_len(&self) -> usize {
         (self.bits / 8) as usize
     }
     fn mac(&self, key: &[u8], parts: &[&[u8]]) -> Vec<u8> {
-        use tlskit::hmac::Hmac;
-        use tlskit::sha2::{Sha256, Sha384};
+        use cryptokit::hmac::Hmac;
+        use cryptokit::sha2::{Sha256, Sha384};
         if self.bits == 256 {
             let mut m = Hmac::<Sha256>::new(key);
             parts.iter().for_each(|p| m.update(p));

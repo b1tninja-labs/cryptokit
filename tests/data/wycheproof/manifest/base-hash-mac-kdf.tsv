@@ -1,0 +1,16 @@
+file	status	reason
+hkdf_sha1_test.json	run	tests/wycheproof_hmac_hkdf.rs
+hkdf_sha256_test.json	run	tests/wycheproof_hmac_hkdf.rs
+hkdf_sha384_test.json	run	tests/wycheproof_hmac_hkdf.rs
+hkdf_sha512_test.json	run	tests/wycheproof_hmac_hkdf.rs
+hmac_sha1_test.json	run	tests/wycheproof_hmac_hkdf.rs
+hmac_sha224_test.json	run	tests/wycheproof_hmac_hkdf.rs
+hmac_sha256_test.json	run	tests/wycheproof_hmac_hkdf.rs
+hmac_sha384_test.json	run	tests/wycheproof_hmac_hkdf.rs
+hmac_sha3_224_test.json	excluded	no Hmac can be built over SHA-3: the SHA-3 types do not implement cryptokit::hash::Hash (the SHA3-224 rate, 144 octets, exceeds MAX_BLOCK_LEN 128)
+hmac_sha3_256_test.json	excluded	no Hmac can be built over SHA-3: the SHA-3 types do not implement cryptokit::hash::Hash (the SHA3-224 rate, 144 octets, exceeds MAX_BLOCK_LEN 128)
+hmac_sha3_384_test.json	excluded	no Hmac can be built over SHA-3: the SHA-3 types do not implement cryptokit::hash::Hash (the SHA3-224 rate, 144 octets, exceeds MAX_BLOCK_LEN 128)
+hmac_sha3_512_test.json	excluded	no Hmac can be built over SHA-3: the SHA-3 types do not implement cryptokit::hash::Hash (the SHA3-224 rate, 144 octets, exceeds MAX_BLOCK_LEN 128)
+hmac_sha512_224_test.json	run	tests/wycheproof_hmac_hkdf.rs
+hmac_sha512_256_test.json	run	tests/wycheproof_hmac_hkdf.rs
+hmac_sha512_test.json	run	tests/wycheproof_hmac_hkdf.rs

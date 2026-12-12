@@ -1,18 +1,7 @@
-//! Cipher block chaining over caller buffers (NIST SP 800-38A section 6.2), and the TLS 1.2 MAC-then-encrypt
-//! padding helpers (RFC 5246 section 6.2.3.2).
+//! Cipher block chaining over caller buffers (NIST SP 800-38A section 6.2).
 //!
-//! The CBC functions do no padding: the buffer length must be a whole number of blocks. The record layer
-//! chooses the IV (RFC 5246 requires it unpredictable) and does the MAC.
-//!
-//! # Side channels (`Lucky13`)
-//!
-//! [`check_tls12_padding`] examines a fixed number of bytes whatever the padding length claims, and does not branch
-//! on a padding byte. That removes the padding-oracle *timing* in this function. It does **not** remove the
-//! `Lucky13` effect (Al-Fardan and Paterson, 2013): the number of compression-function calls in the HMAC depends on
-//! the plaintext length that the padding implies, so a MAC implementation that hashes only that many bytes leaks it.
-//! The caller must compute the MAC over a data-independent amount of input (or accept the leak), and must combine
-//! the padding verdict and the MAC verdict before reporting one undifferentiated `bad_record_mac`. Preferring
-//! AEAD suites (the `gcm` and `chacha` modules) or encrypt-then-MAC avoids the problem altogether.
+//! The functions do no padding: the buffer length must be a whole number of blocks. The protocol chooses the IV, pads
+//! and authenticates. Padding and MAC checks over CBC are where timing oracles live; prefer an AEAD (`gcm`, `chacha`).
 
 use crate::{aes::Aes, ct, error::Error};
 

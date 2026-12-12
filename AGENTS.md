@@ -11,12 +11,13 @@ specification spine, `docs/inventory.md` where each primitive lives today. This 
 Run from this directory, never from `D:\code`:
 
     cargo fmt --check
-    cargo clippy --all-targets -- -D warnings
-    cargo test
+    cargo clippy --all-targets --all-features -- -D warnings
+    cargo test --all-features    # plain `cargo test` leaves out the SHA-1 and MD5 tests
     cargo doc --no-deps          # with RUSTDOCFLAGS=-D warnings
     cargo build                  # the no_std build
 
-`python -m projecthub shells verify --rust D:/code/cryptokit` runs the gate set in one pass. CI also builds on Rust 1.85.
+`python -m projecthub shells verify --rust D:/code/cryptokit` runs the gate set in one pass. CI also builds on Rust 1.85; the
+gate runs default features only.
 
 ## Invariants
 

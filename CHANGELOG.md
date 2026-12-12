@@ -2,4 +2,7 @@
 
 ## Unreleased
 
-- Scaffold: plan, obligation matrix, inventory and sources. Nothing is implemented.
+- Scaffold: plan, obligation matrix, inventory and sources.
+- The primitives of `tlskit` `3e0632a`, one feature each, with their unit tests, integration tests and vectors.
+  `Error` carries no TLS alert; the TLS 1.2 CBC padding and the TLS HKDF labels stayed in `tlskit`.
+- Every Wycheproof file at `c0cfeee` run or listed with its reason, and a weekly drift check.
