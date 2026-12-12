@@ -66,11 +66,10 @@ document; the section citations travel with the moved code and are recorded in `
 
 ## Open decisions for the owner
 
-- **D1, the breaking change.** Moving the primitives changes the error type they return, so `tlskit` goes to 0.2.0
-  (`PLAN.md`, "How tlskit keeps its names"). Recommended: accept it; 0.1.0 is a week old. The alternative keeps
-  `tlskit` 0.1.x on its own copy, which means two copies.
-- **D2, tlskit's no-dependency rule.** Its `AGENTS.md` invariant 1 says the core has no dependency of any kind.
-  Recommended: amend it to allow `cryptokit`, a first-party sibling.
+- **D1, the breaking change.** Decided 2026-12-12 by the owner: `tlskit` goes to 0.2.0 and depends on this crate
+  (`PLAN.md`, "Moving tlskit to 0.2.0").
+- **D2, tlskit's no-dependency rule.** Decided with D1: the rule is amended to allow `cryptokit`, a first-party
+  sibling, and nothing else. The amendment lands in `tlskit` with the dependency.
 - **D3, the split.** Recommended: one crate with a feature per primitive (`PLAN.md`). The alternative is a workspace of
   hash, cipher, public-key and post-quantum crates.
 - **D4, the name.** Decided 2026-12-12 by the owner: `cryptokit` (`docs/names.md`), knowing that Apple and OCaml have
@@ -83,5 +82,5 @@ document; the section citations travel with the moved code and are recorded in `
   dependency. Recommended: they live here behind their features; `rdpkit` adopting them is a later decision of its own.
 - **D7, new primitives.** Recommended: Ed25519, AES-CTR, the MODP groups and `bcrypt_pbkdf` are written here, not in
   `tlskit`. This answers `sshkit`'s D3 and D4.
-- **D8, tier, wave and arrows.** Registered untiered and unsequenced with no dependency arrow. An arrow from `tlskit`
-  is due when D1 and D2 are answered.
+- **D8, tier, wave and arrows.** Registered untiered and unsequenced with no dependency arrow. The arrow from
+  `tlskit` lands in `projecthub` with the dependency itself.

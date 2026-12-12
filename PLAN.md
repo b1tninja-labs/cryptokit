@@ -66,6 +66,30 @@ implementation of `Aead`) breaks. That is a breaking change: `tlskit` 0.2.0, not
 test); and `tlskit`'s rule that the core has no dependency of any kind, checked by its `tests/smoke.rs`, has to allow
 this one first-party crate (D2).
 
+## Moving tlskit to 0.2.0
+
+Decided 2026-12-12 (`ROADMAP.md`, D1 and D2). The inventory was read at `tlskit` `cea4ff9`; by `3e0632a` only protocol
+files under `src/` had changed, so no module that moves had. Agree the commit again before moving (D5).
+
+Here, before `tlskit` changes:
+
+1. Move the modules with their unit tests, integration tests and vectors, one family per commit naming the source
+   commit, and turn each `ROADMAP.md` row `[ok]` as its tests pass here.
+2. Publish 0.1.0 (needs `publish = false` removed and a release workflow; neither exists).
+
+In `tlskit`, by whoever holds that repository:
+
+| What | Change |
+|---|---|
+| `AGENTS.md` invariant 1 and `tests/smoke.rs` | allow the core exactly one dependency, `cryptokit`, by `version` and `path`; add it to the sibling and CI checkout lists |
+| every workflow, `release.yml` included (both its jobs) | check `cryptokit` out beside `tlskit`, as for `berkit`, `pemkit`, `x509kit` |
+| `src/` | delete the moved modules, re-export them ("How tlskit keeps its names"), add `From<cryptokit::Error> for Error` |
+| `tests/docs_sync.rs`, `tests/path_map_sync.rs`, `tests/path_map.tsv` | they expect a `pub mod` and a source file per module; teach them about re-exports |
+| `ROADMAP.md`, `docs/compliance`, `tests/roadmap_rows.rs` | rows whose tests move must cite this crate or be retired, with their issues |
+| the four manifests | 0.2.0, and each member's `tlskit` requirement |
+
+Release order is the one below: `cryptokit` 0.1.0 is on crates.io before `tlskit` is tagged.
+
 ## Versions and release order
 
 1. `cryptokit` 0.1.0: the moved code and its vectors, gates green, published.
