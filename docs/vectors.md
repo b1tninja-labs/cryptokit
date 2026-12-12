@@ -50,7 +50,7 @@ files need none. A test that finds no data fails; it never skips.
 | NIST ACVP LMS | `tests/data/lms/acvp` | carried |
 | RFC vectors (LMS, XMSS certificates, GCM, FFDHE primes, SHA-3 oracle) | `tests/data` | carried |
 | Extra Wycheproof files | `tests/data/wycheproof_extra` | part of the one set |
-| Wider Wycheproof coverage not on `main` | branch `wycheproof-full-backup` (`61617d4`, four commits ahead) | check before moving |
+| Wider Wycheproof coverage not on `main` | branch `wycheproof-full-backup` (`61617d4`, four commits ahead) | check before moving: it has `aes_cbc_pkcs5`, `rsa_signature_2048_sha512` and `rsa_signature_3072_sha256`, which `main` does not |
 | Upstream drift check, weekly | `.github/workflows/wycheproof-drift.yml` | carried |
 | Constant-time, leak and second-reader tests | `constant_time`, `noleak`, `timing`, `second_reader` | the primitive cases carried |
 | CAVP and ACVP through `primarysource` | not used | `docs/extras.md` |

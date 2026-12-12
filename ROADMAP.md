@@ -84,9 +84,8 @@ document; the section citations travel with the moved code and are recorded in `
 - **D4, the name.** Decided 2026-12-12 by the owner: `cryptokit` (`docs/names.md`), knowing that Apple and OCaml have
   libraries of that name and that PyPI and npm hold it. Trademarks are unchecked and nothing is reserved until something
   is published.
-- **D5, when to move.** `tlskit` is changing (ML-KEM, SHA-3, LMS and XMSS, CNSA 2.0). Recommended: agree a commit with
-  its session, move the primitive modules in one step, and take no parallel edits to them until `tlskit` depends on
-  this crate.
+- **D5, when to move.** Agreed with the `tlskit` session on 2026-12-12: copy from `3e0632a`. Nothing needs to land
+  first, and it has no unfinished or planned work on the moving modules.
 - **D6, legacy primitives.** MD4, RC4 and DES come from `rdpkit`, whose published 0.1.0 exposes them and has no
   dependency. Recommended: they live here behind their features; `rdpkit` adopting them is a later decision of its own.
 - **D7, new primitives.** Recommended: Ed25519, AES-CTR, the MODP groups and `bcrypt_pbkdf` are written here, not in
