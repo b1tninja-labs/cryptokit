@@ -1,7 +1,7 @@
 //! The public-key rows of `ROADMAP.md`: one test per built row, and ignored stubs for the unbuilt ones (fill them in;
 //! never delete them).
 
-#[cfg(any(feature = "x25519", feature = "ecc"))]
+#[cfg(any(feature = "x25519", feature = "ed25519", feature = "ecc"))]
 #[path = "common/json.rs"]
 mod json;
 #[cfg(all(feature = "rsa", feature = "sha1", feature = "sha2"))]
@@ -111,7 +111,7 @@ fn x25519() {
     assert!(diffie_hellman(&a, &one).is_err());
 }
 
-#[cfg(feature = "x25519")]
+#[cfg(any(feature = "x25519", feature = "ed25519"))]
 fn hex32(s: &str) -> [u8; 32] {
     json::unhex(s).try_into().expect("32 octets")
 }
@@ -236,8 +236,179 @@ fn modp() {
     panic!("not implemented: pk.modp");
 }
 
+/// `pk.ed25519` (RFC 8032 section 7.1, RFC 8463 appendix A): every Ed25519 vector signs and verifies exactly, no
+/// flipped bit verifies, and the DKIM example's `ed25519-sha256` signature is reproduced. More in
+/// `tests/wycheproof_ed25519.rs`.
+#[cfg(feature = "ed25519")]
 #[test]
-#[ignore = "not implemented: pk.ed25519"]
 fn ed25519() {
-    panic!("not implemented: pk.ed25519");
+    ed25519_rfc8032();
+    ed25519_refusals();
+    ed25519_rfc8463();
+}
+
+/// Seed, public key, message and signature.
+#[cfg(feature = "ed25519")]
+type Ed25519Vector = ([u8; 32], [u8; 32], Vec<u8>, [u8; 64]);
+
+/// The vectors of RFC 8032 section 7.1.
+#[cfg(feature = "ed25519")]
+fn ed25519_vectors() -> Vec<Ed25519Vector> {
+    include_str!("data/rfc8032_ed25519.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .skip(1)
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            (
+                hex32(c[1]),
+                hex32(c[2]),
+                json::unhex(c[3]),
+                json::unhex(c[4]).try_into().expect("64 octets"),
+            )
+        })
+        .collect()
+}
+
+#[cfg(feature = "ed25519")]
+fn ed25519_rfc8032() {
+    use cryptokit::ed25519::{SecretKey, verify};
+    let vectors = ed25519_vectors();
+    assert_eq!(vectors.len(), 5);
+    for (seed, public, message, signature) in vectors {
+        let key = SecretKey::from_seed(seed);
+        assert_eq!(key.public_key(), public);
+        assert_eq!(format!("{key:?}"), "Ed25519 SecretKey(..)");
+        assert_eq!(key.sign(&message), signature);
+        verify(&public, &message, &signature).unwrap();
+    }
+}
+
+#[cfg(feature = "ed25519")]
+fn ed25519_refusals() {
+    use cryptokit::ed25519::verify;
+    let (_, public, message, signature) = ed25519_vectors().remove(2);
+    for bit in 0..8 * 64 {
+        let mut bad = signature;
+        bad[bit / 8] ^= 1 << (bit % 8);
+        assert!(verify(&public, &message, &bad).is_err(), "signature {bit}");
+    }
+    for bit in 0..8 * 32 {
+        let mut bad = public;
+        bad[bit / 8] ^= 1 << (bit % 8);
+        assert!(verify(&bad, &message, &signature).is_err(), "key {bit}");
+    }
+    for bit in 0..8 * message.len() {
+        let mut bad = message.clone();
+        bad[bit / 8] ^= 1 << (bit % 8);
+        assert!(verify(&public, &bad, &signature).is_err(), "message {bit}");
+    }
+    // S + L names the same multiple of B and is refused as out of range.
+    let order = json::unhex("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
+    let mut high = signature;
+    let mut carry = 0u16;
+    for (s, l) in high[32..].iter_mut().zip(order) {
+        let sum = u16::from(*s) + u16::from(l) + carry;
+        *s = sum.to_le_bytes()[0];
+        carry = sum >> 8;
+    }
+    assert_eq!(
+        verify(&public, &message, &high),
+        Err(cryptokit::Error::Invalid(
+            "Ed25519 signature S is not below the group order"
+        ))
+    );
+    // Under the identity as a key, R = identity and S = 0 would sign every message.
+    let mut identity = [0; 32];
+    identity[0] = 1;
+    let mut forged = [0; 64];
+    forged[0] = 1;
+    assert_eq!(
+        verify(&identity, b"anything", &forged),
+        Err(cryptokit::Error::Invalid(
+            "Ed25519 public key of small order"
+        ))
+    );
+}
+
+/// `ed25519-sha256` (RFC 8463 section 3): the signed message is the SHA-256 hash of the header fields in the
+/// relaxed canonical form of RFC 6376 section 3.4.2, the `DKIM-Signature` field last, its `b=` empty and with no
+/// final CRLF (section 3.7). The key, header fields and signature are those of RFC 8463 appendix A, whose secret
+/// key is the one of RFC 8032 test 1. The second `from`, `subject` and `date` of `h=` name no field (RFC 6376
+/// section 5.4).
+#[cfg(feature = "ed25519")]
+fn ed25519_rfc8463() {
+    use cryptokit::ed25519::{SecretKey, verify};
+    use cryptokit::sha2::sha256;
+
+    fn relaxed(field: &str) -> String {
+        let (name, value) = field.split_once(':').expect("a header field");
+        let words: Vec<&str> = value.split_ascii_whitespace().collect();
+        format!("{}:{}", name.trim().to_ascii_lowercase(), words.join(" "))
+    }
+
+    let signed = [
+        "From: Joe SixPack <joe@football.example.com>",
+        "To: Suzie Q <suzie@shopping.example.net>",
+        "Subject: Is dinner ready?",
+        "Date: Fri, 11 Jul 2003 21:00:37 -0700 (PDT)",
+        "Message-ID: <20030712040037.46341.5F8J@football.example.com>",
+    ];
+    let dkim = concat!(
+        "DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed;\r\n",
+        " d=football.example.com; i=@football.example.com;\r\n",
+        " q=dns/txt; s=brisbane; t=1528637909; h=from : to :\r\n",
+        " subject : date : message-id : from : subject : date;\r\n",
+        " bh=2jUSOH9NhtVGCQWNr9BrIAPreKQjO6Sn7XIkfJVOzv8=;\r\n",
+        " b=",
+    );
+    let mut input = String::new();
+    for field in signed {
+        input.push_str(&relaxed(field));
+        input.push_str("\r\n");
+    }
+    input.push_str(&relaxed(dkim));
+    let digest = sha256(input.as_bytes());
+
+    // A.1 and A.2, and the `b=` value of A.3, decoded from base64.
+    let seed = hex32("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
+    let public = hex32("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+    assert_eq!(
+        base64(&seed),
+        "nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A="
+    );
+    assert_eq!(
+        base64(&public),
+        "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+    );
+    let key = SecretKey::from_seed(seed);
+    assert_eq!(key.public_key(), public);
+    let signature = key.sign(&digest);
+    assert_eq!(
+        base64(&signature),
+        concat!(
+            "/gCrinpcQOoIfuHNQIbq4pgh9kyIK3AQUdt9OdqQehSwhEIug4D11Bus",
+            "Fa3bT3FY5OsU7ZbnKELq+eXdp1Q1Dw==",
+        )
+    );
+    verify(&public, &digest, &signature).unwrap();
+}
+
+#[cfg(feature = "ed25519")]
+fn base64(octets: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in octets.chunks(3) {
+        let mut wide = [0u8; 4];
+        wide[1..=chunk.len()].copy_from_slice(chunk);
+        let n = u32::from_be_bytes(wide);
+        for i in 0..4 {
+            out.push(if i <= chunk.len() {
+                char::from(ALPHABET[(n >> (18 - 6 * i)) as usize & 63])
+            } else {
+                '='
+            });
+        }
+    }
+    out
 }

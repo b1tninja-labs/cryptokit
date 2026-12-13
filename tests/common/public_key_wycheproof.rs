@@ -41,6 +41,7 @@ pub const RUN: &[(&str, usize, usize, usize)] = &[
     ("ecdsa_secp521r1_sha512_test", 232, 310, 0),
     ("ecdsa_secp521r1_shake256_p1363_test", 233, 81, 0),
     ("ecdsa_secp521r1_shake256_test", 234, 302, 0),
+    ("ed25519_test", 117, 64, 29),
     ("rsa_pkcs1_1024_sig_gen_test", 0, 0, 33),
     ("rsa_pkcs1_1536_sig_gen_test", 0, 0, 32),
     ("rsa_pkcs1_2048_sig_gen_test", 32, 0, 11),

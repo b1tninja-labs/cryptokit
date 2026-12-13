@@ -26,6 +26,8 @@ pub mod chacha;
 pub mod ct;
 #[cfg(feature = "ecc")]
 pub mod ecdsa;
+#[cfg(feature = "ed25519")]
+pub mod ed25519;
 pub mod error;
 #[cfg(feature = "ffdh")]
 pub mod ffdhe;
@@ -46,7 +48,12 @@ pub mod md5;
 pub mod mldsa;
 #[cfg(feature = "mlkem")]
 pub mod mlkem;
-#[cfg(any(feature = "bignum", feature = "x25519", feature = "ecc"))]
+#[cfg(any(
+    feature = "bignum",
+    feature = "x25519",
+    feature = "ecc",
+    feature = "ed25519"
+))]
 mod mont;
 #[cfg(feature = "ecc")]
 pub mod p256;

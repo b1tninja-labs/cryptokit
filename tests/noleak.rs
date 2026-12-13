@@ -562,6 +562,12 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         "the X25519 output",
     ),
     (
+        "ed25519.rs",
+        "SecretKey",
+        Class::Secret,
+        "the Ed25519 secret scalar and nonce prefix",
+    ),
+    (
         "random.rs",
         "RandomError",
         Class::Public,
@@ -749,6 +755,24 @@ fn primitives(cov: &mut Coverage) {
     // The all-zero peer point is refused with a fixed string.
     let e = cryptokit::x25519::diffie_hellman(&sk, &[0u8; 32]).unwrap_err();
     assert_error_clean("x25519 zero point", &e, &marks);
+
+    // Ed25519: the seed, and the scalar and nonce prefix derived from it.
+    let seed: [u8; 32] = arr(9);
+    let expanded = cryptokit::sha2::sha512(&seed);
+    let mut scalar: [u8; 32] = expanded[..32].try_into().unwrap();
+    scalar[0] &= 0xf8;
+    scalar[31] &= 0x7f;
+    scalar[31] |= 0x40;
+    let marks: Marks = vec![
+        ("ed25519 seed", &seed),
+        ("ed25519 scalar", &scalar),
+        ("ed25519 prefix", &expanded[32..]),
+    ];
+    let sk = cryptokit::ed25519::SecretKey::from_seed(seed);
+    assert_debug_clean("ed25519::SecretKey", &sk, &marks);
+    cov.hit("ed25519.rs", "SecretKey");
+    let e = cryptokit::ed25519::verify(&sk.public_key(), b"m", &[0; 64]).unwrap_err();
+    assert_error_clean("ed25519 bad signature", &e, &marks);
 
     // P-256 and P-384.
     let p256_bytes = marked(7, 32);
@@ -1066,6 +1090,7 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("mldsa.rs", "MlDsaKey", Via("ct.rs", "Secret")),
     ("weier.rs", "SecretKey", Own),
     ("weier.rs", "SharedSecret", Own),
+    ("ed25519.rs", "SecretKey", Own),
     ("x25519.rs", "SecretKey", Own),
     ("x25519.rs", "SharedSecret", Own),
 ];
