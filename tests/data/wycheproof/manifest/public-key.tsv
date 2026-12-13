@@ -1,4 +1,5 @@
 file	status	reason
+ed25519_test.json	run	Ed25519 signature verification
 ecdh_secp256r1_ecpoint_test.json	run	ECDH with raw SEC1 points
 ecdh_secp256r1_pem_test.json	excluded	keys only as PEM strings; the crate parses no PEM and the file has no raw point field
 ecdh_secp256r1_test.json	excluded	public keys only as ASN.1 SubjectPublicKeyInfo DER; the crate parses no SPKI and the file has no raw point field

@@ -101,6 +101,7 @@ the error state or, where marked "always", on every call in the mode:
 | `md5::md5` and `Md5` `finalize` | always |
 | `chacha::chacha20_block`, `Poly1305::new`, `Poly1305::finalize`, `poly1305`, `poly1305_key_gen` | always |
 | `x25519::x25519`, `x25519::SecretKey::public_key` | always |
+| `ed25519::SecretKey::from_seed`, `sign` | always |
 | `rsa::RsaPrivateKey::decrypt_pkcs1_v15_fixed` | always |
 | `mlkem::generate_from_seed`, `mlkem::encapsulate_with_message` | always |
 | `mldsa::MlDsaKey::from_seed` | always |
@@ -116,6 +117,7 @@ module hash other than SHA-256, for one), or if another thread latches the error
 | ChaCha20, Poly1305, ChaCha20-Poly1305 | not an approved algorithm; the IG does not mention it |
 | MD5, and HMAC or HKDF over it | not a hash of FIPS 180-4 or FIPS 202 |
 | X25519 | IG C.K: not compliant with SP 800-56A r3 |
+| Ed25519, verification included (`ed25519::verify` returns `Error::Fips`) | no self-test is written for it (IG 10.3.A); approving it needs one first |
 | AES-GCM encryption (`seal`) | IG C.H: the IV must be made under the module's control; here the caller gives the nonce |
 | an AES-GCM tag shorter than 128 bits | this crate's choice, stricter than needed |
 | RSAES-PKCS1-v1_5 encryption and decryption | IG D.G: the key transport allowance ended 31 December 2023 |

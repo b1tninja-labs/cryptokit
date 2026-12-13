@@ -132,8 +132,7 @@ ecdsa_secp256k1_shake128_p1363_test.json	excluded	the curve is not implemented
 ecdsa_secp256k1_shake128_test.json	excluded	the curve is not implemented
 ecdsa_secp256k1_shake256_p1363_test.json	excluded	the curve is not implemented
 ecdsa_secp256k1_shake256_test.json	excluded	the curve is not implemented
-ed25519_test.json	excluded	Ed25519 is not built (row pk.ed25519)
-ed25519_to_x25519_test.json	excluded	Ed25519 is not built (row pk.ed25519)
+ed25519_to_x25519_test.json	excluded	no conversion of an Ed25519 key to X25519 is built
 ed448_test.json	excluded	the curve is not implemented
 hmac_sm3_test.json	excluded	SM3 is not implemented
 hpke_mlkem1024_decrypt_test.json	excluded	HPKE is not implemented

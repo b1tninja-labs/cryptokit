@@ -20,6 +20,9 @@ makes a product compliant.
 
 What both do and do not do: `docs/notes/fips-selftests.md`.
 
+Ed25519 (feature `ed25519`): signing from a 32-octet seed and cofactored verification; see `cryptokit::ed25519` for
+exactly which signatures and keys are accepted.
+
 ## Develop
 
     cargo fmt --check

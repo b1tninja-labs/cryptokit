@@ -376,6 +376,21 @@ Table lookups: none. `Backend::BitslicedConstantTime` matches the code. Early re
 | `diffie_hellman` | result | `fold(0, or)` then `if acc == 0` | yes, on "is zero" | zero occurs exactly for a small-order peer (public); a valid exchange never takes it |
 | `SecretKey`, `SharedSecret` | key | wipe on drop; redacted `Debug` | no | |
 
+### `ed25519`
+
+Added 2026-12-13, read against its own source; written here, not carried from `tlskit`. The 17 branch sites are all in
+`Point::decode`, `Point::has_small_order` and `verify`, which see public values only (one of them is the `?` of the
+FIPS-mode refusal).
+
+| Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
+|---|---|---|---|---|
+| `SecretKey::from_seed` | seed | SHA-512, clamp, `[s]B`, encode | no | the digest is a guard; the parameter copy of the seed is cleared, the caller's is theirs |
+| `SecretKey::sign` | prefix, `s`, `r` | hash to `r`, `[r]B`, `(r + k s) mod L` | no | `message` length is public; `r`, `s` and the point are guards |
+| `Point::mul`, `lookup` | scalar | 64 windows of four doublings and one complete addition; all 16 entries read, chosen by `mask` | no | the same operations for every scalar (`signing_performs_the_same_operations_for_every_secret`). The selected entry is wiped; copies of the running point on the stack are not reached |
+| `reduce_wide`, `mul_add` | nonce, `s` | `Field` multiply and add modulo `L` | no | masked final subtraction in `mont.rs` |
+| `Point::encode` | projective coordinates of `[s]B`, `[r]B` | `inv(z)` by a public exponent, then octets | no | the result is published |
+| `Point::decode`, `has_small_order`, `verify` | none | square root, range checks, equation | yes, VT | public key, signature and message |
+
 ### `weier`, `p256`, `p384`, `p521` (macro `nist_curve_api`)
 
 `p521` (branch `groups`) is the same macro over `Field<9>`; the only additions are `$top_mask` (the seven high bits of the first
@@ -509,6 +524,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/chacha.rs` | secret | 28 | 1 |
 | `src/ct.rs` | secret | 13 | 0 |
 | `src/ecdsa.rs` | secret | 47 | 0 |
+| `src/ed25519.rs` | secret | 17 | 0 |
 | `src/error.rs` | public | - | 0 |
 | `src/ffdhe.rs` | secret | 31 | 1 |
 | `src/fips.rs` | public | - | 0 |

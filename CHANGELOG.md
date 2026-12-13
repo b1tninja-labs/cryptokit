@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ed25519 (RFC 8032 PureEdDSA), feature `ed25519`, on by default: signing from a seed and verification.
 - Weekly mutation testing and Miri runs, and tests for the gaps the first mutation run found.
 - `selftest` feature (in `full`): known-answer tests of the approved algorithms, run on demand, with a latched error
   state.

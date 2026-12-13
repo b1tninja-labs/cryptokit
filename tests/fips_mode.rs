@@ -21,7 +21,7 @@ use cryptokit::random::{Random, RandomError};
 use cryptokit::rsa::{HashAlg, RsaPrivateKey, RsaPublicKey};
 use cryptokit::sha2::{Sha256, Sha384, sha256};
 use cryptokit::{chacha, ecdsa, ffdhe, gcm, hkdf, lms, md5, mldsa, mlkem, p256, p384, p521};
-use cryptokit::{x25519, xmss};
+use cryptokit::{ed25519, x25519, xmss};
 
 struct Counter(u64);
 
@@ -64,6 +64,7 @@ struct Setup {
     poly1305: Mutex<Option<chacha::Poly1305>>,
     chacha: chacha::ChaCha20Poly1305,
     x25519: x25519::SecretKey,
+    ed25519: (ed25519::SecretKey, [u8; 64]),
 }
 
 const KEY: [u8; 32] = [7; 32];
@@ -106,6 +107,11 @@ fn build() -> Setup {
         poly1305: Mutex::new(Some(chacha::Poly1305::new(&KEY))),
         chacha: chacha::ChaCha20Poly1305::new(&KEY).unwrap(),
         x25519: x25519::SecretKey::from_random_octets(KEY),
+        ed25519: {
+            let key = ed25519::SecretKey::from_seed(KEY);
+            let signature = key.sign(MESSAGE);
+            (key, signature)
+        },
     }
 }
 
@@ -273,6 +279,11 @@ fn algorithms_that_are_not_approved_are_refused() {
         x25519::diffie_hellman(&setup.x25519, &KEY),
         Err(Error::Fips(_))
     ));
+    // Ed25519 has no self-test, so nothing of it runs: a key and a good signature made before the mode included.
+    let (key, signature) = &setup.ed25519;
+    panics("ed25519 from_seed", || ed25519::SecretKey::from_seed(KEY));
+    panics("ed25519 sign", || key.sign(MESSAGE));
+    refused(ed25519::verify(&key.public_key(), MESSAGE, signature));
 }
 
 #[test]
