@@ -546,6 +546,142 @@ mod tests {
         assert_eq!(verify(&key.public, message, &signature), Ok(()));
     }
 
+    /// The eight points whose order divides 8, `[i]T` for a `T` of order 8. Computed, not listed: `[L]Q` is such a
+    /// point for every `Q` of the curve.
+    fn torsion() -> [Point; 8] {
+        let mut l = [0u8; 32];
+        limbs_to_le(&ORDER.m, &mut l);
+        let identity = Point::identity().encode();
+        for y in 2..=u8::MAX {
+            let mut bytes = [0; 32];
+            bytes[0] = y;
+            let Some(q) = Point::decode(&bytes) else {
+                continue;
+            };
+            let t = q.mul(&l);
+            if t.double().double().encode() != identity {
+                let mut all = [Point::identity(); 8];
+                for i in 1..8 {
+                    all[i] = all[i - 1].add(&t);
+                }
+                return all;
+            }
+        }
+        panic!("no point of order 8 found");
+    }
+
+    /// `R` and `S = r + k a` for the key `public` whose part in the prime-order group is `[a]B`.
+    fn signature_with(
+        a: &[u8; 32],
+        public: &[u8; 32],
+        message: &[u8],
+        r: u64,
+        big_r: Point,
+    ) -> [u8; 64] {
+        let encoded = big_r.encode();
+        let k = reduce_wide(&sha512(&[&encoded, public, message]));
+        let s = mul_add(&k, &limbs_from_le::<4>(a), &[r, 0, 0, 0]);
+        let mut signature = [0; 64];
+        signature[..32].copy_from_slice(&encoded);
+        limbs_to_le(&s, &mut signature[32..]);
+        signature
+    }
+
+    fn times_base(r: u64) -> Point {
+        let mut k = [0; 32];
+        limbs_to_le(&[r, 0, 0, 0], &mut k);
+        Point::base().mul(&k)
+    }
+
+    #[test]
+    fn every_point_of_small_order_is_refused_as_a_key() {
+        let points = torsion();
+        let mut encodings = points.map(|p| p.encode());
+        // R = identity and S = 0: under a key of small order the equation would hold for every message.
+        let mut forged = [0; 64];
+        forged[0] = 1;
+        for (point, encoding) in points.iter().zip(&encodings) {
+            assert!(point.has_small_order());
+            assert!(!Point::base().add(point).has_small_order());
+            assert_eq!(
+                verify(encoding, b"anything", &forged),
+                Err(Error::Invalid("Ed25519 public key of small order"))
+            );
+        }
+        encodings.sort_unstable();
+        assert!(encodings.windows(2).all(|w| w[0] != w[1]));
+    }
+
+    /// The cofactor is 8 and not 2 or 4: `R` may carry a component of any order dividing 8.
+    #[test]
+    fn an_r_with_a_component_of_small_order_verifies() {
+        let key = SecretKey::from_seed([3; 32]);
+        let base = times_base(5);
+        for (i, t) in torsion().iter().enumerate() {
+            let signature = signature_with(&key.scalar, &key.public, b"m", 5, base.add(t));
+            assert_eq!(verify(&key.public, b"m", &signature), Ok(()), "[{i}]T");
+        }
+    }
+
+    /// A key of mixed order, `[a]B` plus a point of small order, is not a key of small order.
+    #[test]
+    fn a_key_of_mixed_order_is_accepted() {
+        let key = SecretKey::from_seed([3; 32]);
+        let a = Point::decode(&key.public).unwrap();
+        let big_r = times_base(5);
+        for (i, t) in torsion().iter().enumerate().skip(1) {
+            let public = a.add(t).encode();
+            let mut signature = signature_with(&key.scalar, &public, b"m", 5, big_r);
+            assert_eq!(verify(&public, b"m", &signature), Ok(()), "[{i}]T");
+            signature[32] ^= 1;
+            assert_eq!(
+                verify(&public, b"m", &signature),
+                Err(Error::Invalid("Ed25519 signature does not verify"))
+            );
+        }
+    }
+
+    /// A `y` decodes exactly when `x^2 = (y^2 - 1) / (d y^2 + 1)` has a root, told by Euler's criterion, and a root
+    /// of zero takes no sign bit.
+    #[test]
+    fn decoding_agrees_with_the_curve_equation() {
+        // (p - 1) / 2.
+        let mut half = P.m;
+        for i in 0..4 {
+            half[i] >>= 1;
+            if i < 3 {
+                half[i] |= P.m[i + 1] << 63;
+            }
+        }
+        let (mut on, mut off) = (0, 0);
+        for n in 0..24u8 {
+            let yy = P.sqr(&small(u64::from(n)));
+            let u = P.sub(&yy, &P.one());
+            let xx = P.mul(&u, &P.inv(&P.add(&P.mul(&D, &yy), &P.one())));
+            let square = u == [0; 4] || P.pow(&xx, &half) == P.one();
+            for sign in [0, 0x80] {
+                let mut bytes = [0; 32];
+                bytes[0] = n;
+                bytes[31] = sign;
+                let point = Point::decode(&bytes);
+                assert_eq!(
+                    point.is_some(),
+                    square && !(u == [0; 4] && sign != 0),
+                    "y = {n}, sign {sign:#x}"
+                );
+                match point {
+                    Some(point) => {
+                        assert_eq!(P.sqr(&point.x), xx);
+                        assert_eq!(point.encode(), bytes);
+                        on += 1;
+                    }
+                    None => off += 1,
+                }
+            }
+        }
+        assert!(on > 8 && off > 8, "{on} on the curve, {off} off it");
+    }
+
     #[test]
     fn signing_performs_the_same_operations_for_every_secret() {
         let message = [0x5a; 100];

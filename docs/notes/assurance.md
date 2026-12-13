@@ -55,6 +55,22 @@ What survives: changes that cannot alter an output, two ECDSA cases no valid inp
 code cannot observe (11 in ECDSA and the curve code, 3 `forget`s in the hash finalizers). The pass predates the FIPS
 mode and the wiping changes, and it is not repeated by the weekly run.
 
+### Ed25519 (2026-12-13)
+
+`src/ed25519.rs` of `120cf83` has 64 mutants and no `macro_rules!`: 49 caught, 15 unviable, none missed, before the new
+tests and after. A second pass changed 26 things the tool does not (the range of `S`, the small-order refusal, the
+cofactor, the decoding checks, clamping, the FIPS gates, the wipes):
+
+| Hand mutants | Survived before | Survive with the new tests |
+|---|---|---|
+| 26 | 7 | 4 |
+
+The three gaps: `S = L` was let through to the equation, and the decoder could drop or widen its `y < p` check. A
+fourth, the refusal of a `y` with no point, was caught only by the test that reads the source. `tests/mutants_ed25519.rs`
+and four unit tests close them; no bug was found. The four that survive are wipes safe code cannot observe: the table
+entry in `Point::mul`, the seed, and the scalar and prefix in `Drop` (`tests/noleak.rs` sees that there is a wiping
+`Drop`, not which fields it reaches).
+
 ## Miri
 
 `.github/workflows/assurance-miri.yml` runs in 16 jobs. Before Ed25519 and the last mutation tests were added it
