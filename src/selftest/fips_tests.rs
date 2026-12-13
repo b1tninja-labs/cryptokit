@@ -28,7 +28,8 @@ use crate::random::{Random, RandomError};
 use crate::rsa::{HashAlg, RsaPrivateKey};
 use crate::sha2::Sha256;
 use crate::{
-    aes, cbc, ecdsa, ffdhe, gcm, hkdf, hmac, lms, mldsa, mlkem, p256, sha1, sha2, sha3, xmss,
+    aes, cbc, ecdsa, ed25519, ffdhe, gcm, hkdf, hmac, lms, mldsa, mlkem, p256, sha1, sha2, sha3,
+    xmss,
 };
 
 const CHILD: &str = "CRYPTOKIT_FIPS_CHILD";
@@ -70,6 +71,8 @@ fn zeros(out: &mut [u8]) -> crate::error::Result<()> {
 #[cfg_attr(miri, ignore = "starts a process")]
 fn each_service_runs_its_self_test_before_first_use() {
     alone("each_service_runs_its_self_test_before_first_use", || {
+        // a key made with the mode off, so that signing with it is what needs the signing test
+        let ed_before = ed25519::SecretKey::from_seed([1; 32]);
         fips::enable();
         assert!(TESTS.iter().all(|&test| !fips::passed(test)));
         // each step: what it is the first to need, then the service
@@ -99,6 +102,15 @@ fn each_service_runs_its_self_test_before_first_use() {
         });
         first(&[Test::Hkdf], &|| {
             let _ = hkdf::extract::<Sha256>(b"", &[1; 32]);
+        });
+        let ed = &vectors::ED25519;
+        let public = ed.public.try_into().unwrap();
+        let signature = ed.signature.try_into().unwrap();
+        first(&[Test::Ed25519Verify], &|| {
+            ed25519::verify(public, ed.message, signature).unwrap();
+        });
+        first(&[Test::Ed25519Sign], &|| {
+            let _ = ed_before.sign(ed.message);
         });
         let key = aes::Aes::new(&[1; 16]).unwrap();
         first(&[Test::AesEncrypt], &|| key.encrypt_block(&mut [0; 16]));
@@ -169,6 +181,12 @@ fn every_generated_key_pair_is_tested_before_it_is_returned() {
                 let after = fips::PAIRWISE_RUNS.load(Ordering::SeqCst);
                 assert_eq!(after, before + 1, "{what}");
             };
+            // the one constructor, for a new key and an imported one: its first use runs both self-tests
+            assert!(!fips::passed(Test::Ed25519Sign) && !fips::passed(Test::Ed25519Verify));
+            tested("Ed25519", &|| {
+                let _ = ed25519::SecretKey::from_seed([1; 32]);
+            });
+            assert!(fips::passed(Test::Ed25519Sign) && fips::passed(Test::Ed25519Verify));
             tested("P-256", &|| {
                 let _ = p256::SecretKey::from_random_octets(&[1; 32]).unwrap();
             });
@@ -242,6 +260,10 @@ fn a_failed_pair_wise_test_blocks_every_operation() {
         let (ciphertext, _) = mlkem::encapsulate_with_message(&ek, &[3; 32]);
         let dsa = MlDsaKey::from_seed(mldsa::ParameterSet::MlDsa44, &[4; 32]);
         let dsa_signature = dsa.sign_deterministic(b"message", b"").unwrap();
+        let ed = &vectors::ED25519;
+        let ed_public = ed.public.try_into().unwrap();
+        let ed_signature = ed.signature.try_into().unwrap();
+        let ed_key = ed25519::SecretKey::from_seed([1; 32]);
         let l = &vectors::HSS_VERIFY;
         let mut lms_started = lms::Verifier::hss(l.public_key, l.signature).unwrap();
         lms_started.update(l.message);
@@ -379,6 +401,15 @@ fn a_failed_pair_wise_test_blocks_every_operation() {
         );
         refused("verify_mu", public.verify_mu(&[0; 64], &dsa_signature));
 
+        panics("Ed25519 key from a seed", || {
+            ed25519::SecretKey::from_seed([1; 32])
+        });
+        panics("Ed25519 sign", || ed_key.sign(b"m"));
+        refused(
+            "Ed25519 verify",
+            ed25519::verify(ed_public, ed.message, ed_signature),
+        );
+
         refused("LMS", lms::verify(l.public_key, l.message, l.signature));
         let parsed = lms::HssPublicKey::parse(l.public_key).unwrap();
         refused("HSS public key", parsed.verify(l.message, l.signature));
@@ -426,6 +457,11 @@ fn the_pair_wise_tests_fail_for_keys_that_do_not_match() {
     let b = MlDsaKey::from_seed(set, &[7; 32]);
     assert!(a.signs_for(a.public_key()));
     assert!(!a.signs_for(b.public_key()));
+
+    let a = ed25519::SecretKey::from_seed([8; 32]);
+    let b = ed25519::SecretKey::from_seed([9; 32]);
+    assert!(a.signs_for(&a.public_key()));
+    assert!(!a.signs_for(&b.public_key()));
 }
 
 #[test]

@@ -856,3 +856,15 @@ pub(super) const XMSSMT_VERIFY: Signed<'static> = Signed {
          f0c723b34f86901a5a168e070d24d1ee03989f"
     ),
 };
+
+#[cfg(feature = "ed25519")]
+/// Ed25519, RFC 8032 section 7.1, "TEST 3": seed (the RFC's secret key), public key, the two-octet message and the
+/// signature, as in `tests/data/rfc8032_ed25519.tsv`. A published test key: it protects nothing.
+pub(super) const ED25519: EddsaSign<'static> = EddsaSign {
+    seed: hx!("c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7"),
+    public: hx!("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"),
+    message: hx!("af82"),
+    signature: hx!(
+        "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"
+    ),
+};

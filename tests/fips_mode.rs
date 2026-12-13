@@ -279,11 +279,21 @@ fn algorithms_that_are_not_approved_are_refused() {
         x25519::diffie_hellman(&setup.x25519, &KEY),
         Err(Error::Fips(_))
     ));
-    // Ed25519 has no self-test, so nothing of it runs: a key and a good signature made before the mode included.
-    let (key, signature) = &setup.ed25519;
-    panics("ed25519 from_seed", || ed25519::SecretKey::from_seed(KEY));
-    panics("ed25519 sign", || key.sign(MESSAGE));
-    refused(ed25519::verify(&key.public_key(), MESSAGE, signature));
+}
+
+#[test]
+fn ed25519_in_the_mode() {
+    let (before, signature) = &enter().ed25519;
+    ed25519::verify(&before.public_key(), MESSAGE, signature).unwrap();
+    // loading the same seed passes the pair-wise consistency test; signing is deterministic
+    let key = ed25519::SecretKey::from_seed(KEY);
+    assert_eq!(&key.sign(MESSAGE), signature);
+    assert_eq!(before.sign(MESSAGE), *signature);
+    assert!(matches!(
+        ed25519::verify(&key.public_key(), b"another message", signature),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(fips::status(), Ok(()));
 }
 
 #[test]

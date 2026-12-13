@@ -28,10 +28,6 @@ use crate::mont::{
 };
 use crate::sha2::Sha512;
 
-/// Why the FIPS mode refuses Ed25519: it runs an algorithm only behind its self-test, and none is written.
-#[cfg(feature = "fips-mode")]
-const NO_SELF_TEST: &str = "FIPS mode: Ed25519 has no self-test (FIPS 140-3 IG 10.3.A)";
-
 /// Octets in a private key seed (the RFC's "private key").
 pub const SEED_LEN: usize = 32;
 
@@ -255,7 +251,8 @@ fn sha512(parts: &[&[u8]]) -> Secret<[u8; 64]> {
         h.update(part);
     }
     let mut out = Secret::new([0u8; 64]);
-    out.copy_from_slice(h.finalize().as_bytes());
+    // the gate of the FIPS mode is at the public functions here, which require the SHA-512 self-test too
+    out.copy_from_slice(h.finalize_unchecked().as_bytes());
     out
 }
 
@@ -300,12 +297,28 @@ impl SecretKey {
     ///
     /// # Panics
     ///
-    /// With `fips-mode`, after `fips::enable`: Ed25519 has no self-test.
+    /// With `fips-mode`, after `fips::enable`: in the error state, or if a self-test or the pair-wise consistency
+    /// test of the key fails.
     pub fn from_seed(mut seed: [u8; SEED_LEN]) -> Self {
         #[cfg(feature = "fips-mode")]
-        crate::fips::forbid(NO_SELF_TEST);
-        let h = sha512(&[&seed]);
+        crate::fips::assert(crate::fips::needs::ED25519_KEY);
+        let key = Self::from_seed_unchecked(&seed);
         zeroize(&mut seed);
+        // a new key and an imported one come in the same way, so each is tested (IG 10.3.A Additional Comment 1)
+        #[cfg(feature = "fips-mode")]
+        if crate::fips::is_enabled() {
+            let consistent = key.signs_for(&key.public);
+            assert!(
+                crate::fips::pairwise(crate::selftest::Test::Ed25519Sign, consistent).is_ok(),
+                "cryptokit: FIPS mode: the module is in the error state"
+            );
+        }
+        key
+    }
+
+    /// [`from_seed`](Self::from_seed) without the gate of the FIPS mode, for that mode's own self-tests.
+    pub(crate) fn from_seed_unchecked(seed: &[u8; SEED_LEN]) -> Self {
+        let h = sha512(&[seed]);
         let mut key = Self {
             scalar: Secret::new([0; 32]),
             prefix: Secret::new([0; 32]),
@@ -331,11 +344,23 @@ impl SecretKey {
     ///
     /// # Panics
     ///
-    /// With `fips-mode`, after `fips::enable`: Ed25519 has no self-test.
+    /// With `fips-mode`, after `fips::enable`: in the error state.
     #[must_use]
     pub fn sign(&self, message: &[u8]) -> [u8; SIGNATURE_LEN] {
         #[cfg(feature = "fips-mode")]
-        crate::fips::forbid(NO_SELF_TEST);
+        crate::fips::assert(crate::fips::needs::ED25519_SIGN);
+        self.sign_unchecked(message)
+    }
+
+    /// Whether `public` verifies a signature of this key.
+    #[cfg(feature = "fips-mode")]
+    pub(crate) fn signs_for(&self, public: &[u8; PUBLIC_KEY_LEN]) -> bool {
+        const MESSAGE: &[u8] = b"pair-wise consistency test";
+        verify_unchecked(public, MESSAGE, &self.sign_unchecked(MESSAGE)).is_ok()
+    }
+
+    /// [`sign`](Self::sign) without the gate of the FIPS mode.
+    pub(crate) fn sign_unchecked(&self, message: &[u8]) -> [u8; SIGNATURE_LEN] {
         let r = reduce_wide(&sha512(&[&*self.prefix, message]));
         let mut r_bytes = Secret::new([0u8; 32]);
         limbs_to_le(&r, &mut *r_bytes);
@@ -357,14 +382,23 @@ impl SecretKey {
 ///
 /// [`Error::Invalid`] for a public key that does not decode or has small order, an `R` that does not decode, an
 /// `S` not below the group order, or a signature that does not satisfy the equation. With `fips-mode`, after
-/// `fips::enable`, `Error::Fips` for every input: Ed25519 has no self-test.
+/// `fips::enable`, `Error::Fips` in the error state.
 pub fn verify(
     public: &[u8; PUBLIC_KEY_LEN],
     message: &[u8],
     signature: &[u8; SIGNATURE_LEN],
 ) -> Result<(), Error> {
     #[cfg(feature = "fips-mode")]
-    crate::fips::restrict(false, NO_SELF_TEST)?;
+    crate::fips::require(crate::fips::needs::ED25519_VERIFY)?;
+    verify_unchecked(public, message, signature)
+}
+
+/// [`verify`] without the gate of the FIPS mode.
+pub(crate) fn verify_unchecked(
+    public: &[u8; PUBLIC_KEY_LEN],
+    message: &[u8],
+    signature: &[u8; SIGNATURE_LEN],
+) -> Result<(), Error> {
     let a = Point::decode(public).ok_or(Error::Invalid("Ed25519 public key encoding"))?;
     if a.has_small_order() {
         return Err(Error::Invalid("Ed25519 public key of small order"));

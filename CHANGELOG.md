@@ -8,6 +8,8 @@
   state.
 - `fips-mode` feature (in neither `default` nor `full`): an opt-in mode that runs the tests before first use, refuses
   what is not approved and runs pair-wise consistency tests on new keys. **Not a FIPS 140-3 validation.**
+- Ed25519 has signing and verification self-tests (RFC 8032 section 7.1), so the FIPS mode allows it (FIPS 186-5
+  section 7). `SecretKey::from_seed` runs a pair-wise consistency test in the mode.
 - `Error::Fips` is new (`Error` is `non_exhaustive`). With `fips-mode`, `MlKemError` has a `Fips` variant, which an
   exhaustive match must cover.
 - Temporaries holding secrets are wiped (`docs/notes/secret-flow.md`, "Wiping of temporaries"). `Aes` keeps its key

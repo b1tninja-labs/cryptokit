@@ -36,6 +36,7 @@ each constant.
 | 10: RSA generation and verification (Note13: `e` and `d` correspond) | `rsa_sign`, `rsa_verify` | RSASSA-PKCS1-v1_5, 2048 bits, SHA-256 | Wycheproof `rsa_pkcs1_2048_sig_gen_test.json` (Apache-2.0, `tests/data/wycheproof`) |
 | 10: ECDSA generation and verification (Note17: one NIST prime curve) | `ecdsa_sign`, `ecdsa_verify` | P-256, given nonce | RFC 6979 appendix A.2.5 |
 | 10, Note9, Note10: deterministic ECDSA has its own | `ecdsa_sign_deterministic` | P-256 with HMAC-SHA-256 | RFC 6979 appendix A.2.5 |
+| 10 (EdDSA): generation and verification each (Note11, Note12: HashEdDSA and Ed448 are not built) | `ed25519_sign`, `ed25519_verify` | Ed25519: the key from its seed, then the signature; verification of the same signature | RFC 8032 section 7.1, TEST 3 |
 | 11, IG D.F: the shared secret, one ECC and one FFC | `ecdh`, `ffdh` | P-256; ffdhe2048 | ECDH: RFC 5903 section 8.1; FFDH: the RFC 7919 appendix A.1 prime with fixed exponents, computed with Python `pow` |
 | 14: ML-KEM key generation, encapsulation, decapsulation (Note21: both paths) | `mlkem_keygen`, `mlkem_encaps`, `mlkem_decaps` | ML-KEM-512; a valid and a modified ciphertext | NIST ACVP keyGen and encapDecap vectors |
 | 15: ML-DSA key generation, signing, verification (Note23: rejection paths) | `mldsa_keygen`, `mldsa_sign`, `mldsa_verify` | ML-DSA-44; the signing input takes all four rejection checks | NIST ACVP keyGen and sigVer; signing: row 0 of Table 1 of the ACVP ML-DSA specification |
@@ -60,9 +61,9 @@ in the mode of the first use of each algorithm.
 | AES, AES-GCM | under 0.005 each | ML-KEM-512 (three) | 0.02, 0.03, 0.07 |
 | RSA sign, verify | 3.9, 0.04 | ML-DSA-44 (three) | 0.07, 0.45, 0.09 |
 | ECDSA sign, deterministic, verify | 0.11, 0.13, 0.14 | HSS (keygen, sign, verify) | 56, 107, 2.5 |
-| | | XMSS^MT (keygen, sign, verify) | 50, 195, 1.4 |
+| Ed25519 sign, verify (measured separately) | 0.13, 0.13 | XMSS^MT (keygen, sign, verify) | 50, 195, 1.4 |
 
-All 29 together: about 400 ms, of which the four HSS and XMSS^MT generation and signing tests are nearly all.
+All 31 together: about 400 ms, of which the four HSS and XMSS^MT generation and signing tests are nearly all.
 
 ## The FIPS mode
 
@@ -98,10 +99,10 @@ the error state or, where marked "always", on every call in the mode:
 | `Aes::encrypt_block`, `encrypt_blocks`, `decrypt_block`, `decrypt_blocks` | error state |
 | `p256`, `p384`, `p521` and `ffdhe` `SecretKey::public_key` | error state |
 | `mldsa::PublicKey::tr` | error state |
+| `ed25519::SecretKey::from_seed`, `sign` | error state; `from_seed` also when its pair-wise consistency test fails |
 | `md5::md5` and `Md5` `finalize` | always |
 | `chacha::chacha20_block`, `Poly1305::new`, `Poly1305::finalize`, `poly1305`, `poly1305_key_gen` | always |
 | `x25519::x25519`, `x25519::SecretKey::public_key` | always |
-| `ed25519::SecretKey::from_seed`, `sign` | always |
 | `rsa::RsaPrivateKey::decrypt_pkcs1_v15_fixed` | always |
 | `mlkem::generate_from_seed`, `mlkem::encapsulate_with_message` | always |
 | `mldsa::MlDsaKey::from_seed` | always |
@@ -117,7 +118,6 @@ module hash other than SHA-256, for one), or if another thread latches the error
 | ChaCha20, Poly1305, ChaCha20-Poly1305 | not an approved algorithm; the IG does not mention it |
 | MD5, and HMAC or HKDF over it | not a hash of FIPS 180-4 or FIPS 202 |
 | X25519 | IG C.K: not compliant with SP 800-56A r3 |
-| Ed25519, verification included (`ed25519::verify` returns `Error::Fips`) | no self-test is written for it (IG 10.3.A); approving it needs one first |
 | AES-GCM encryption (`seal`) | IG C.H: the IV must be made under the module's control; here the caller gives the nonce |
 | an AES-GCM tag shorter than 128 bits | this crate's choice, stricter than needed |
 | RSAES-PKCS1-v1_5 encryption and decryption | IG D.G: the key transport allowance ended 31 December 2023 |
@@ -147,15 +147,26 @@ module hash other than SHA-256, for one), or if another thread latches the error
 | `mldsa::MlDsaKey::generate` | sign and verify |
 | `p256`, `p384`, `p521` `SecretKey::from_random_octets` | ECDH both ways with a fixed key pair (the scalar 2), same secret (footnote 2 there) |
 | `ffdhe::SecretKey::from_random_octets` | the same with a fixed exponent |
+| `ed25519::SecretKey::from_seed` | sign and verify; a failure panics, the function has no error to return |
 | LMS, XMSS | key generation is refused |
 | RSA | the crate generates no RSA key |
 
-The IG asks for none on an imported key (`from_bytes`, `from_private_key_bytes`), and none is run.
+The IG asks for none on an imported key (`from_bytes`, `from_private_key_bytes`), and none is run. Ed25519 has one
+constructor, `from_seed`, for a new key and a stored one alike, so it runs the test on both: once more than asked for a
+stored key, at the price of a signature and a verification per load.
+
+### Ed25519
+
+FIPS 186-5 section 7 approves EdDSA as RFC 8032 specifies it, on edwards25519 with SHA-512 (section 7.1; IG C.K). The
+crate builds that: signing as in section 7.6, and verification as in section 7.7 with the cofactored equation, refusing
+in addition a public key of small order. HashEdDSA (section 7.8), Ed25519ctx and Ed448 are not built, so there is
+nothing of theirs to test or refuse.
 
 ### What the mode cannot see
 
-* **Randomness.** The crate draws none. FIPS 203 and 204 want an approved random bit generator; the mode cannot tell
-  what the caller's source is. There is no DRBG and no entropy source here, so IG 10.3.A items 6 and 7 have nothing to
+* **Randomness.** The crate draws none. FIPS 186-5 appendix A.2.3 wants an Ed25519 private key from an approved DRBG of
+  at least 128 bits of security strength, and FIPS 203 and 204 want an approved random bit generator; the mode cannot
+  tell what the caller's source is. There is no DRBG and no entropy source here, so IG 10.3.A items 6 and 7 have nothing to
   apply to, and a validated module would need both.
 * **Digests.** ECDSA and RSA take a digest. The mode cannot tell which hash made it.
 * **RSA public exponents** on verification are not restricted.

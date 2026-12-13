@@ -172,6 +172,15 @@ vector!(
     }
 );
 vector!(
+    #[cfg(feature = "ed25519")]
+    EddsaSign {
+        seed,
+        public,
+        message,
+        signature
+    }
+);
+vector!(
     #[cfg(any(feature = "ecc", feature = "ffdh"))]
     Agreement {
         private,
@@ -258,7 +267,7 @@ vector!(
     }
 );
 vector!(
-    #[cfg(any(feature = "lms", feature = "xmss"))]
+    #[cfg(any(feature = "ed25519", feature = "lms", feature = "xmss"))]
     Signed {
         public_key,
         message,
@@ -294,6 +303,12 @@ const ECDSA_VERIFY: EcdsaVerify<'static> = EcdsaVerify {
     public: vectors::ECDSA_P256.public,
     digest: vectors::ECDSA_P256.digest,
     signature: vectors::ECDSA_P256.signature,
+};
+#[cfg(feature = "ed25519")]
+const ED25519_VERIFY: Signed<'static> = Signed {
+    public_key: vectors::ED25519.public,
+    message: vectors::ED25519.message,
+    signature: vectors::ED25519.signature,
 };
 
 #[cfg(all(feature = "hkdf", feature = "sha1", not(feature = "sha2")))]
@@ -471,6 +486,23 @@ mod check {
         crate::p256::PublicKey::from_sec1_uncompressed(v.public)
             .and_then(|key| crate::ecdsa::p256::verify_unchecked(&key, v.digest, v.signature))
             .is_ok()
+    }
+
+    #[cfg(feature = "ed25519")]
+    pub(super) fn ed25519_sign(v: &EddsaSign<'_>) -> bool {
+        let Ok(seed) = v.seed.try_into() else {
+            return false;
+        };
+        let key = crate::ed25519::SecretKey::from_seed_unchecked(seed);
+        ct::eq(&key.public_key(), v.public) && ct::eq(&key.sign_unchecked(v.message), v.signature)
+    }
+
+    #[cfg(feature = "ed25519")]
+    pub(super) fn ed25519_verify(v: &Signed<'_>) -> bool {
+        let (Ok(public), Ok(signature)) = (v.public_key.try_into(), v.signature.try_into()) else {
+            return false;
+        };
+        crate::ed25519::verify_unchecked(public, v.message, signature).is_ok()
     }
 
     #[cfg(feature = "ecc")]
@@ -749,6 +781,12 @@ tests! {
     /// ECDSA P-256 verification of a known signature.
     #[cfg(feature = "ecc")]
     EcdsaVerify, ecdsa_verify, "ECDSA P-256 signature verification", ECDSA_VERIFY;
+    /// Ed25519 key derivation from a seed and signing, known-answer test.
+    #[cfg(feature = "ed25519")]
+    Ed25519Sign, ed25519_sign, "Ed25519 signature generation", vectors::ED25519;
+    /// Ed25519 verification of a known signature.
+    #[cfg(feature = "ed25519")]
+    Ed25519Verify, ed25519_verify, "Ed25519 signature verification", ED25519_VERIFY;
     /// ECDH P-256 shared secret known-answer test.
     #[cfg(feature = "ecc")]
     Ecdh, ecdh, "ECDH P-256", vectors::ECDH_P256;
@@ -956,6 +994,10 @@ mod tests {
             }
             #[cfg(feature = "ecc")]
             Test::EcdsaVerify => corrupt!(test, ECDSA_VERIFY, check::ecdsa_verify),
+            #[cfg(feature = "ed25519")]
+            Test::Ed25519Sign => corrupt!(test, vectors::ED25519, check::ed25519_sign),
+            #[cfg(feature = "ed25519")]
+            Test::Ed25519Verify => corrupt!(test, ED25519_VERIFY, check::ed25519_verify),
             #[cfg(feature = "ecc")]
             Test::Ecdh => corrupt!(test, vectors::ECDH_P256, check::ecdh),
             #[cfg(feature = "ffdh")]

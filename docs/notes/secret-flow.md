@@ -379,9 +379,10 @@ Table lookups: none. `Backend::BitslicedConstantTime` matches the code. Early re
 
 ### `ed25519`
 
-Added 2026-12-13, read against its own source; written here, not carried from `tlskit`. The 17 branch sites are all in
-`Point::decode`, `Point::has_small_order` and `verify`, which see public values only (one of them is the `?` of the
-FIPS-mode refusal).
+Added 2026-12-13, read against its own source; written here, not carried from `tlskit`. Of the 18 branch sites, 17 are in
+`Point::decode`, `Point::has_small_order`, `verify` and `verify_unchecked`, which see public values only (one of them is
+the `?` of the FIPS-mode gate). The other is in `from_seed` and reads the FIPS-mode switch; the pair-wise consistency
+test behind it verifies a signature of a fixed message under the new public key, so its verdict is public.
 
 | Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
 |---|---|---|---|---|
@@ -525,7 +526,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/chacha.rs` | secret | 28 | 1 |
 | `src/ct.rs` | secret | 13 | 0 |
 | `src/ecdsa.rs` | secret | 47 | 0 |
-| `src/ed25519.rs` | secret | 17 | 0 |
+| `src/ed25519.rs` | secret | 18 | 0 |
 | `src/error.rs` | public | - | 0 |
 | `src/ffdhe.rs` | secret | 31 | 1 |
 | `src/fips.rs` | public | - | 0 |
@@ -544,7 +545,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/p521.rs` | secret | 0 | 0 |
 | `src/random.rs` | public | - | 0 |
 | `src/rsa.rs` | secret | 132 | 4 |
-| `src/selftest.rs` | public | - | 26 |
+| `src/selftest.rs` | public | - | 28 |
 | `src/sha1.rs` | secret | 1 | 0 |
 | `src/sha2.rs` | secret | 0 | 0 |
 | `src/sha3.rs` | secret | 17 | 0 |
