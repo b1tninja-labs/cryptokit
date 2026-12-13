@@ -38,9 +38,11 @@
 //!
 //! # Secrets
 //!
-//! [`DecapsulationKey`] and [`SharedSecret`] have a redacting `Debug` and are overwritten when dropped, as is every
-//! intermediate secret of the algorithms (the vectors `s`, `y`, `e`, `e1`, `e2`, the message, `K` and `r`).
-//! The overwrite is best effort, as everywhere in this crate (`crate::ct`).
+//! [`DecapsulationKey`] and [`SharedSecret`] have a redacting `Debug` and are overwritten when dropped, as are the
+//! secret intermediates the code names (the vectors `s`, `y`, `e`, `e1`, the polynomial `e2`, the message, `K`, `r`,
+//! the partial sums and the re-encrypted ciphertext). The overwrite is best effort, as everywhere in this crate
+//! (`crate::ct`): values moved, held in registers or spilled by the compiler are not reached
+//! (`docs/notes/secret-flow.md`).
 
 #![allow(clippy::cast_possible_truncation)] // every narrowing cast is on a value whose range is argued beside it
 #![allow(clippy::many_single_char_names)] // FIPS 203's own names: A, s, e, y, t, u, v, m, r, c, d, z, p
@@ -328,16 +330,6 @@ fn decompress(d: u32, y: u32) -> u32 {
 
 // ---- wiping ----------------------------------------------------------------------------------------------------
 
-impl Wipe for [u32; N] {
-    fn wipe(&mut self) {
-        ct::zeroize_u32(self);
-    }
-    #[cfg(test)]
-    fn is_zero(&self) -> bool {
-        self.iter().all(|&b| b == 0)
-    }
-}
-
 impl<const K: usize> Wipe for [Poly; K] {
     fn wipe(&mut self) {
         for p in self.iter_mut() {
@@ -457,33 +449,24 @@ fn inverse_ntt(f: &mut Poly) {
     }
 }
 
-/// Algorithms 11 and 12: the product of two NTT representations, `a x b` in `T_q`.
-fn multiply_ntts(a: &Poly, b: &Poly) -> Poly {
+// The polynomial operations below write into a caller-owned polynomial and return none: a returned array would
+// leave a copy of a secret on the stack that nothing wipes.
+
+/// Algorithms 11 and 12: adds the product of two NTT representations, `a x b` in `T_q`, to `acc`.
+fn multiply_accumulate(acc: &mut Poly, a: &Poly, b: &Poly) {
     ev(op::MULTIPLY);
-    let mut h = [0u32; N];
     for i in 0..128 {
         let (a0, a1, b0, b1) = (a[2 * i], a[2 * i + 1], b[2 * i], b[2 * i + 1]);
         // `a1 b1 gamma`: reduce the first product so the sum below stays under 2^25, inside `reduce`'s range.
-        h[2 * i] = reduce(a0 * b0 + mul(a1, b1) * GAMMAS[i]);
-        h[2 * i + 1] = reduce(a0 * b1 + a1 * b0);
+        acc[2 * i] = add(acc[2 * i], reduce(a0 * b0 + mul(a1, b1) * GAMMAS[i]));
+        acc[2 * i + 1] = add(acc[2 * i + 1], reduce(a0 * b1 + a1 * b0));
     }
-    h
 }
 
-fn poly_add(a: &Poly, b: &Poly) -> Poly {
-    let mut r = [0u32; N];
+fn add_assign(acc: &mut Poly, b: &Poly) {
     for i in 0..N {
-        r[i] = add(a[i], b[i]);
+        acc[i] = add(acc[i], b[i]);
     }
-    r
-}
-
-fn poly_sub(a: &Poly, b: &Poly) -> Poly {
-    let mut r = [0u32; N];
-    for i in 0..N {
-        r[i] = sub(a[i], b[i]);
-    }
-    r
 }
 
 // ---- encoding and sampling (sections 4.2.1 and 4.2.2) ---------------------------------------------------------
@@ -507,9 +490,8 @@ fn byte_encode(f: &Poly, d: u32, out: &mut [u8]) {
 }
 
 /// Algorithm 6, `ByteDecode_d`: reads `32 d` octets; for `d = 12` every 12-bit value is reduced modulo `q`.
-fn byte_decode(input: &[u8], d: u32) -> Poly {
+fn byte_decode(input: &[u8], d: u32, f: &mut Poly) {
     ev(op::DECODE);
-    let mut f = [0u32; N];
     let mut acc = 0u32;
     let mut bits = 0u32;
     let mut idx = 0;
@@ -527,11 +509,10 @@ fn byte_decode(input: &[u8], d: u32) -> Poly {
     }
     if d == 12 {
         // A 12-bit value is below 4096, inside the range of `reduce`.
-        for c in &mut f {
+        for c in f {
             *c = reduce(*c);
         }
     }
-    f
 }
 
 /// Algorithm 7, `SampleNTT`: rejection sampling from SHAKE128 over the public `rho || j || i`. The loop length depends on
@@ -567,10 +548,9 @@ fn sample_ntt(rho: &[u8; 32], j: u8, i: u8) -> Poly {
 }
 
 /// Algorithm 8, `SamplePolyCBD_eta`, over `64 eta` octets (`eta` is 2 or 3). The index is public; the value is not.
-fn sample_poly_cbd(eta: usize, bytes: &[u8]) -> Poly {
+fn sample_poly_cbd(eta: usize, bytes: &[u8], f: &mut Poly) {
     ev(op::CBD);
     let bit = |pos: usize| u32::from((bytes[pos >> 3] >> (pos & 7)) & 1);
-    let mut f = [0u32; N];
     for (i, c) in f.iter_mut().enumerate() {
         let mut x = 0;
         let mut y = 0;
@@ -581,7 +561,6 @@ fn sample_poly_cbd(eta: usize, bytes: &[u8]) -> Poly {
         // `x - y mod q` with `0 <= x, y <= 3`: `x + q - y` is below `2q`.
         *c = csubq(x + Q - y);
     }
-    f
 }
 
 /// `PRF_eta(s, b) = SHAKE256(s || b, 8 * 64 * eta)` (equation 4.3), into the first `64 eta` octets.
@@ -635,12 +614,12 @@ fn k_pke_keygen<const K: usize>(p: ParameterSet, d: &[u8; 32]) -> (Vec<u8>, Secr
     let mut n = 0u8;
     let mut s = Secret::new([[0u32; N]; K]);
     for si in s.iter_mut() {
-        *si = sample_poly_cbd(p.eta1(), &prf(p.eta1(), &sigma, n)[..64 * p.eta1()]);
+        sample_poly_cbd(p.eta1(), &prf(p.eta1(), &sigma, n)[..64 * p.eta1()], si);
         n += 1;
     }
     let mut e = Secret::new([[0u32; N]; K]);
     for ei in e.iter_mut() {
-        *ei = sample_poly_cbd(p.eta1(), &prf(p.eta1(), &sigma, n)[..64 * p.eta1()]);
+        sample_poly_cbd(p.eta1(), &prf(p.eta1(), &sigma, n)[..64 * p.eta1()], ei);
         n += 1;
     }
     for si in s.iter_mut() {
@@ -652,11 +631,12 @@ fn k_pke_keygen<const K: usize>(p: ParameterSet, d: &[u8; 32]) -> (Vec<u8>, Secr
     // `t = A s + e` in the NTT domain.
     let mut ek = alloc::vec![0u8; 384 * K + 32];
     for i in 0..K {
-        let mut t = [0u32; N];
+        // `t` is public once `e` is added; the partial sums before that are not.
+        let mut t = Secret::new([0u32; N]);
         for j in 0..K {
-            t = poly_add(&t, &multiply_ntts(&a[i][j], &s[j]));
+            multiply_accumulate(&mut t, &a[i][j], &s[j]);
         }
-        let t = poly_add(&t, &e[i]);
+        add_assign(&mut t, &e[i]);
         byte_encode(&t, 12, &mut ek[384 * i..384 * (i + 1)]);
     }
     ek[384 * K..].copy_from_slice(&rho);
@@ -677,7 +657,7 @@ fn k_pke_encrypt<const K: usize>(
     ev(op::ENCRYPT);
     let mut t_hat = [[0u32; N]; K];
     for (i, t) in t_hat.iter_mut().enumerate() {
-        *t = byte_decode(&ek[384 * i..384 * (i + 1)], 12);
+        byte_decode(&ek[384 * i..384 * (i + 1)], 12, t);
     }
     let mut rho = [0u8; 32];
     rho.copy_from_slice(&ek[384 * K..384 * K + 32]);
@@ -686,16 +666,16 @@ fn k_pke_encrypt<const K: usize>(
     let mut n = 0u8;
     let mut y = Secret::new([[0u32; N]; K]);
     for yi in y.iter_mut() {
-        *yi = sample_poly_cbd(p.eta1(), &prf(p.eta1(), r, n)[..64 * p.eta1()]);
+        sample_poly_cbd(p.eta1(), &prf(p.eta1(), r, n)[..64 * p.eta1()], yi);
         n += 1;
     }
     let mut e1 = Secret::new([[0u32; N]; K]);
     for ei in e1.iter_mut() {
-        *ei = sample_poly_cbd(p.eta2(), &prf(p.eta2(), r, n)[..64 * p.eta2()]);
+        sample_poly_cbd(p.eta2(), &prf(p.eta2(), r, n)[..64 * p.eta2()], ei);
         n += 1;
     }
     let mut e2 = Secret::new([0u32; N]);
-    *e2 = sample_poly_cbd(p.eta2(), &prf(p.eta2(), r, n)[..64 * p.eta2()]);
+    sample_poly_cbd(p.eta2(), &prf(p.eta2(), r, n)[..64 * p.eta2()], &mut e2);
 
     for yi in y.iter_mut() {
         ntt(yi);
@@ -703,26 +683,27 @@ fn k_pke_encrypt<const K: usize>(
     // `u = NTT^-1(A^T y) + e1`; `A^T[i][j] = A[j][i]`.
     let mut u = Secret::new([[0u32; N]; K]);
     for i in 0..K {
-        let mut acc = [0u32; N];
         for j in 0..K {
-            acc = poly_add(&acc, &multiply_ntts(&a[j][i], &y[j]));
+            multiply_accumulate(&mut u[i], &a[j][i], &y[j]);
         }
-        inverse_ntt(&mut acc);
-        u[i] = poly_add(&acc, &e1[i]);
+        inverse_ntt(&mut u[i]);
+        add_assign(&mut u[i], &e1[i]);
     }
     // `mu = Decompress_1(ByteDecode_1(m))`.
-    let mut mu = Secret::new(byte_decode(m, 1));
+    let mut mu = Secret::new([0u32; N]);
+    byte_decode(m, 1, &mut mu);
     ev(op::DECOMPRESS);
     for c in mu.iter_mut() {
         *c = decompress(1, *c);
     }
     // `v = NTT^-1(t^T y) + e2 + mu`.
-    let mut acc = Secret::new([0u32; N]);
+    let mut v = Secret::new([0u32; N]);
     for j in 0..K {
-        *acc = poly_add(&acc, &multiply_ntts(&t_hat[j], &y[j]));
+        multiply_accumulate(&mut v, &t_hat[j], &y[j]);
     }
-    inverse_ntt(&mut acc);
-    let v = Secret::new(poly_add(&poly_add(&acc, &e2), &mu));
+    inverse_ntt(&mut v);
+    add_assign(&mut v, &e2);
+    add_assign(&mut v, &mu);
 
     let (du, dv) = (p.du(), p.dv());
     let mut c = alloc::vec![0u8; p.ciphertext_len()];
@@ -752,29 +733,34 @@ fn k_pke_decrypt<const K: usize>(p: ParameterSet, dk_pke: &[u8], c: &[u8]) -> Se
     let mut u = [[0u32; N]; K];
     ev(op::DECOMPRESS);
     for (i, ui) in u.iter_mut().enumerate() {
-        *ui = byte_decode(&c[c1_len * i..c1_len * (i + 1)], du);
+        byte_decode(&c[c1_len * i..c1_len * (i + 1)], du, ui);
         for x in ui.iter_mut() {
             *x = decompress(du, *x);
         }
     }
     ev(op::DECOMPRESS);
-    let mut v = byte_decode(&c[c1_len * K..c1_len * K + 32 * dv as usize], dv);
+    let mut v = [0u32; N];
+    byte_decode(&c[c1_len * K..c1_len * K + 32 * dv as usize], dv, &mut v);
     for x in &mut v {
         *x = decompress(dv, *x);
     }
     let mut s = Secret::new([[0u32; N]; K]);
     for (i, si) in s.iter_mut().enumerate() {
-        *si = byte_decode(&dk_pke[384 * i..384 * (i + 1)], 12);
+        byte_decode(&dk_pke[384 * i..384 * (i + 1)], 12, si);
     }
     for ui in &mut u {
         ntt(ui);
     }
     let mut acc = Secret::new([0u32; N]);
     for j in 0..K {
-        *acc = poly_add(&acc, &multiply_ntts(&s[j], &u[j]));
+        multiply_accumulate(&mut acc, &s[j], &u[j]);
     }
     inverse_ntt(&mut acc);
-    let mut w = Secret::new(poly_sub(&v, &acc));
+    // `w = v - NTT^-1(s^T u)`.
+    let mut w = Secret::new([0u32; N]);
+    for i in 0..N {
+        w[i] = sub(v[i], acc[i]);
+    }
     ev(op::COMPRESS);
     for x in w.iter_mut() {
         *x = compress(1, *x);
@@ -841,7 +827,8 @@ fn decaps_internal<const K: usize>(p: ParameterSet, dk: &[u8], c: &[u8]) -> Secr
         h.absorb(c);
         h.finalize_xof().squeeze(&mut *k_bar);
     }
-    let c_prime = k_pke_encrypt::<K>(p, ek_pke, &m_prime, &r_prime);
+    // For a rejected ciphertext `c'` is the encryption of a secret-dependent message: wiped like the rest.
+    let c_prime = Secret::new(k_pke_encrypt::<K>(p, ek_pke, &m_prime, &r_prime));
     ev(op::COMPARE);
     let same = ct::eq(c, &c_prime);
     // The implicit rejection flag is destroyed with this frame: it is never returned or branched on.
@@ -885,7 +872,9 @@ impl EncapsulationKey {
         let mut ok = true;
         let mut buf = [0u8; 384];
         for chunk in bytes[..384 * params.k()].chunks_exact(384) {
-            byte_encode(&byte_decode(chunk, 12), 12, &mut buf);
+            let mut t = [0u32; N];
+            byte_decode(chunk, 12, &mut t);
+            byte_encode(&t, 12, &mut buf);
             ok &= ct::eq(&buf, chunk);
         }
         if !ok {
@@ -1292,6 +1281,25 @@ mod tests {
         }
     }
 
+    // By-value forms of the helpers that write into the caller's polynomial, for the tests below.
+    fn multiply_ntts(a: &Poly, b: &Poly) -> Poly {
+        let mut h = [0u32; N];
+        multiply_accumulate(&mut h, a, b);
+        h
+    }
+
+    fn byte_decode(input: &[u8], d: u32) -> Poly {
+        let mut f = [0u32; N];
+        super::byte_decode(input, d, &mut f);
+        f
+    }
+
+    fn sample_poly_cbd(eta: usize, bytes: &[u8]) -> Poly {
+        let mut f = [0u32; N];
+        super::sample_poly_cbd(eta, bytes, &mut f);
+        f
+    }
+
     #[test]
     fn byte_encode_and_decode_round_trip_for_every_width() {
         for d in 1..=12u32 {
@@ -1392,7 +1400,10 @@ mod tests {
         // One decapsulation wipes every intermediate it held.
         let (_, dk) = generate_from_seed(ParameterSet::MlKem512, &[1u8; 32], &[2u8; 32]);
         let before = ct::observe::nonzero_drops();
+        let octets = ct::observe::vec_octets();
         let out = decapsulate(&dk, &c).unwrap();
+        // The only byte vector among them is the re-encrypted ciphertext `c'`.
+        assert_eq!(ct::observe::vec_octets() - octets, c.len(), "c'");
         let wiped = ct::observe::nonzero_drops() - before;
         assert_eq!(
             wiped, 20,

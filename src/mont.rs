@@ -337,7 +337,8 @@ impl<const N: usize> Field<N> {
     /// `a ^ e` for a public exponent `e`: fixed 4-bit windows. Which table entry is read, and whether a
     /// multiplication happens, depend on the bits of `e` only; `a` may be secret.
     pub(crate) fn pow(&self, a: &[u64; N], e: &[u64; N]) -> [u64; N] {
-        let mut table = [self.one; 16];
+        // Powers of `a`, which may be secret (a nonce, a projective `Z`), so the table is wiped on return.
+        let mut table = crate::ct::Secret::new([self.one; 16]);
         table[1] = *a;
         for i in 2..16 {
             table[i] = if i % 2 == 0 {

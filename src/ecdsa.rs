@@ -39,7 +39,7 @@ macro_rules! ecdsa_curve {
             use crate::ct::Secret;
             use crate::error::Error;
             use crate::mont::{
-                SecretLimbs, is_zero_bit, limbs_from_be, limbs_to_be, lt, wipe,
+                SecretLimbs, is_zero_bit, limbs_from_be, limbs_to_be, lt,
             };
             use alloc::vec::Vec;
 
@@ -88,8 +88,9 @@ macro_rules! ecdsa_curve {
             fn sign_scalar(d: &SecretKey, e: &[u64; $n], k: &[u64; $n]) -> Option<([u64; $n], [u64; $n])> {
                 // `rp = k * G` and its affine y are functions of the nonce; only `x` (as `r`) is published.
                 let rp = Secret::new(CURVE.mul(k, &CURVE.generator()));
-                let (x, y) = CURVE.to_affine(&rp)?;
-                let _y = SecretLimbs::<$n>::new(y);
+                let mut x = SecretLimbs::<$n>::new([0; $n]);
+                let mut y = SecretLimbs::<$n>::new([0; $n]);
+                CURVE.to_affine_into(&rp, &mut x, &mut y)?;
                 let r = x_mod_n(&x);
                 if is_zero_bit(&r) == 1 {
                     return None;
@@ -204,41 +205,30 @@ macro_rules! ecdsa_curve {
                 let mut h_oct = [0u8; $len];
                 limbs_to_be(&e, &mut h_oct);
 
-                let mut v = alloc::vec![1u8; hlen];
-                let mut kk = alloc::vec![0u8; hlen];
+                // `K` and `V` of RFC 6979: each is wiped when it is replaced and on every exit.
+                let mut v = Secret::new(alloc::vec![1u8; hlen]);
+                let mut kk = Secret::new(alloc::vec![0u8; hlen]);
                 for tag in [0u8, 1u8] {
-                    let nk = hmac.mac(&kk, &[&v, &[tag], &x[..], &h_oct]);
-                    wipe(&mut kk);
-                    kk = nk;
-                    let nv = hmac.mac(&kk, &[&v]);
-                    wipe(&mut v);
-                    v = nv;
+                    kk = Secret::new(hmac.mac(&kk, &[&v, &[tag], &x[..], &h_oct]));
+                    v = Secret::new(hmac.mac(&kk, &[&v]));
                 }
                 let result = loop {
-                    let mut t: Vec<u8> = Vec::with_capacity($len + hlen);
+                    let mut t = Secret::new(Vec::with_capacity($len + hlen));
                     while t.len() < $len {
-                        let nv = hmac.mac(&kk, &[&v]);
-                        wipe(&mut v);
-                        v = nv;
+                        v = Secret::new(hmac.mac(&kk, &[&v]));
                         t.extend_from_slice(&v);
                     }
                     // RFC 6979 3.2 step h.3: `k = bits2int(T)`, the leftmost `qlen` bits of `T`.
                     let k = SecretLimbs::<$n>::new(drop_excess_bits(limbs_from_be::<$n>(&t[..$len])));
-                    wipe(&mut t);
+                    drop(t);
                     if in_range(&k) {
                         if let Some((r, s)) = sign_scalar(key, &e, &k) {
                             break pack(&r, &s);
                         }
                     }
-                    let nk = hmac.mac(&kk, &[&v, &[0u8]]);
-                    wipe(&mut kk);
-                    kk = nk;
-                    let nv = hmac.mac(&kk, &[&v]);
-                    wipe(&mut v);
-                    v = nv;
+                    kk = Secret::new(hmac.mac(&kk, &[&v, &[0u8]]));
+                    v = Secret::new(hmac.mac(&kk, &[&v]));
                 };
-                wipe(&mut kk);
-                wipe(&mut v);
                 Ok(result)
             }
 
@@ -385,8 +375,11 @@ macro_rules! ecdsa_curve {
                     let before = crate::ct::observe::nonzero_drops();
                     let sig = super::sign_deterministic(&key, &digest, &FakeMac).expect("signs");
                     let wiped = crate::ct::observe::nonzero_drops() - before;
-                    // x (key copy), k, rp, y, km, kinv, dm and the `limbs()` it came from, sm.
-                    assert_eq!(wiped, 9, "guards that held a secret when dropped");
+                    // x (key copy), k, rp, the two of `Curve::mul` (running point, selected entry), x, y, the inverse
+                    // of Z and the power table behind it, km, kinv and its power table, dm and the `limbs()` it came
+                    // from, sm (15). Then `V` after the first round of step d-g, `K` and `V` after the second, one `V`
+                    // per 32 octets of `T`, `T` itself, and the final `K` and `V`.
+                    assert_eq!(wiped, 15 + 6 + usize::div_ceil($len, 32), "guards that held a secret when dropped");
                     let again = super::sign_deterministic(&key, &digest, &FakeMac).expect("signs");
                     assert_eq!(sig, again, "deterministic");
                     assert!(super::verify(&key.public_key(), &digest, &sig).is_ok());
@@ -400,8 +393,9 @@ macro_rules! ecdsa_curve {
                     let before = crate::ct::observe::nonzero_drops();
                     let sig = super::sign_with_nonce(&key, &[7u8; 32], &k).expect("signs");
                     let wiped = crate::ct::observe::nonzero_drops() - before;
-                    // kl, rp, y, km, kinv, dm and its `limbs()`, sm.
-                    assert_eq!(wiped, 8);
+                    // kl, rp, the two of `Curve::mul`, x, y, the inverse of Z and its power table, km, kinv and its
+                    // power table, dm and its `limbs()`, sm.
+                    assert_eq!(wiped, 14);
                     assert!(super::verify(&key.public_key(), &[7u8; 32], &sig).is_ok());
                 }
 
@@ -478,16 +472,31 @@ macro_rules! ecdsa_curve {
                 }
 
                 #[test]
+                fn key_import_and_public_key_wipe_the_scalar_and_the_projective_point() {
+                    let mut d = [0x5au8; $len];
+                    d[0] = 0x11 & $top;
+                    let before = crate::ct::observe::nonzero_drops();
+                    let key = super::SecretKey::from_bytes(&d).expect("in range");
+                    assert_eq!(crate::ct::observe::nonzero_drops() - before, 1, "the limbs of d");
+                    let before = crate::ct::observe::nonzero_drops();
+                    let _ = key.public_key();
+                    // the scalar limbs, the two of `Curve::mul`, `d * G`, the inverse of Z and its power table.
+                    assert_eq!(crate::ct::observe::nonzero_drops() - before, 6);
+                }
+
+                #[test]
                 fn ecdh_wipes_the_scalar_copy_and_the_shared_point() {
                     let a = test_key();
                     let mut other = [0x77u8; $len];
                     other[0] = 0x01;
                     let b = super::SecretKey::from_bytes(&other).expect("in range");
+                    let peer = b.public_key();
                     let before = crate::ct::observe::nonzero_drops();
-                    let s1 = crate::$curve::ecdh(&a, &b.public_key()).expect("agrees");
-                    let wiped = crate::ct::observe::nonzero_drops() - before - 1; // minus `b.public_key()`'s scalar copy
-                    // the scalar limbs, the shared point, its affine x and y, the plain x.
-                    assert_eq!(wiped, 5);
+                    let s1 = crate::$curve::ecdh(&a, &peer).expect("agrees");
+                    let wiped = crate::ct::observe::nonzero_drops() - before;
+                    // the scalar limbs, the two of `Curve::mul`, the shared point, the inverse of Z and its power
+                    // table, the affine x and y, the plain x.
+                    assert_eq!(wiped, 9);
                     let s2 = crate::$curve::ecdh(&b, &a.public_key()).expect("agrees");
                     assert_eq!(s1.as_bytes(), s2.as_bytes());
                 }

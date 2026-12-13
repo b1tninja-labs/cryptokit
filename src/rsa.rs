@@ -441,7 +441,8 @@ impl RsaPublicKey {
         if ps.len() != self.k - msg.len() - 3 || ps.contains(&0) {
             return Err(Error::Invalid("rsa padding string"));
         }
-        let mut em = Vec::with_capacity(self.k);
+        // The padded plaintext: allocated at its final size, so no growth leaves a copy, and wiped on every exit.
+        let mut em = Secret::new(Vec::with_capacity(self.k));
         em.extend_from_slice(&[0, 2]);
         em.extend_from_slice(ps);
         em.push(0);
@@ -845,17 +846,31 @@ mod tests {
         let before = crate::ct::observe::nonzero_drops();
         assert_eq!(key.decrypt_pkcs1_v15_fixed(&c, &fallback), b"secret!!");
         let blocks = crate::ct::observe::nonzero_drops() - before;
-        // The ladder and re-check guards (16) plus the decrypted block itself.
-        assert_eq!(blocks, 17);
+        // The ladder and re-check guards (17) plus the decrypted block itself.
+        assert_eq!(blocks, 18);
         let mut bad = em.clone();
         bad[1] = 1;
         let c = encrypt_block(&key, &bad);
         let before = crate::ct::observe::nonzero_drops(); // after the public-key encryption, which has guards too
         assert_eq!(key.decrypt_pkcs1_v15_fixed(&c, &fallback), fallback);
-        assert_eq!(crate::ct::observe::nonzero_drops() - before, 17);
+        assert_eq!(crate::ct::observe::nonzero_drops() - before, 18);
         // The generic form decrypts the same block and also wipes it.
         let c = encrypt_block(&key, &em);
         assert_eq!(key.decrypt_pkcs1_v15(&c).unwrap(), b"secret!!");
+    }
+
+    /// Encryption wipes the padded plaintext and what the public exponentiation derives from it.
+    #[test]
+    fn encryption_wipes_the_padded_block() {
+        use crate::ct::observe;
+        let key = key();
+        let k = key.public.k;
+        let ps = vec![0x11; k - 8 - 3];
+        let (drops, octets) = (observe::nonzero_drops(), observe::vec_octets());
+        key.public.encrypt_pkcs1_v15(b"secret!!", &ps).unwrap();
+        // The block, `to_mont`'s padded base, the scratch space, the base and two accumulators.
+        assert_eq!(observe::nonzero_drops() - drops, 6);
+        assert_eq!(observe::vec_octets() - octets, k, "the padded block");
     }
 
     /// The private operation performs the same Montgomery products and selects whatever the padded block

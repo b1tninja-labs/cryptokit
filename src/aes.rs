@@ -484,8 +484,9 @@ fn sub_word(w: [u8; 4]) -> [u8; 4] {
 
 /// An expanded AES key. The key schedule is wiped on drop (best effort, see `ct::zeroize`).
 pub struct Aes {
-    /// Round keys as bit planes, the 16-byte key repeated in all eight lanes.
-    round_keys: [Planes; 15],
+    /// Round keys as bit planes, the 16-byte key repeated in all eight lanes. Boxed so that moving an `Aes` (out of
+    /// [`Aes::new`]'s `Result`, into a mode's struct) moves a pointer and leaves no copy of the schedule behind.
+    round_keys: alloc::boxed::Box<[Planes; 15]>,
     rounds: usize,
 }
 
@@ -497,7 +498,7 @@ impl core::fmt::Debug for Aes {
 
 impl Drop for Aes {
     fn drop(&mut self) {
-        for rk in &mut self.round_keys {
+        for rk in &mut *self.round_keys {
             wipe_planes(rk);
         }
     }
@@ -538,8 +539,12 @@ impl Aes {
                 w[i][j] = prev[j] ^ t[j];
             }
         }
-        let mut round_keys = [[V::ZERO; 8]; 15];
-        for (r, planes) in round_keys.iter_mut().enumerate().take(rounds + 1) {
+        // Expanded in place on the heap.
+        let mut aes = Self {
+            round_keys: alloc::boxed::Box::new([[V::ZERO; 8]; 15]),
+            rounds,
+        };
+        for (r, planes) in aes.round_keys.iter_mut().enumerate().take(rounds + 1) {
             let mut rk = [0u8; 128];
             for c in 0..4 {
                 for lane in 0..LANES {
@@ -552,7 +557,7 @@ impl Aes {
         for word in &mut w {
             ct::zeroize(word);
         }
-        Ok(Self { round_keys, rounds })
+        Ok(aes)
     }
 
     /// The key length in bytes this schedule was built from.

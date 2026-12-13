@@ -19,6 +19,7 @@
     clippy::wrong_self_convention
 )]
 
+use crate::ct::Secret;
 use crate::mont::{Field, hex_limbs, is_zero_bit, mask, to_mont_const};
 
 /// A projective point with coordinates in Montgomery form.
@@ -227,10 +228,10 @@ impl<const N: usize> Curve<N> {
 
     /// `t[digit]` for `digit < 16`, reading every entry and combining them with masks, so the memory
     /// access pattern does not depend on `digit`.
-    fn select_entry(t: &[Proj<N>; 16], digit: u64) -> Proj<N> {
+    fn select_entry(t: &[Proj<N>; 16], digit: u64, out: &mut Proj<N>) {
         #[cfg(test)]
         crate::mont::trace::event(6);
-        let mut out = Proj {
+        *out = Proj {
             x: [0; N],
             y: [0; N],
             z: [0; N],
@@ -244,7 +245,6 @@ impl<const N: usize> Curve<N> {
                 out.z[j] |= e.z[j] & m;
             }
         }
-        out
     }
 
     /// `k * p` for a plain-integer scalar `k` (little-endian limbs), which may be **secret**.
@@ -257,14 +257,18 @@ impl<const N: usize> Curve<N> {
         let table = self.window_table(p);
         let digit = |w: usize| (k[w / 16] >> (4 * (w % 16))) & 15;
         let top = 16 * N - 1;
-        let mut acc = Self::select_entry(&table, digit(top));
+        // Which entry was selected, and every partial product, are functions of `k`.
+        let mut acc = Secret::new(self.infinity());
+        let mut sel = Secret::new(self.infinity());
+        Self::select_entry(&table, digit(top), &mut acc);
         for w in (0..top).rev() {
             for _ in 0..4 {
-                acc = self.double(&acc);
+                *acc = self.double(&acc);
             }
-            acc = self.add(&acc, &Self::select_entry(&table, digit(w)));
+            Self::select_entry(&table, digit(w), &mut sel);
+            *acc = self.add(&acc, &sel);
         }
-        acc
+        *acc
     }
 
     /// `u * p + v * q` for **public** scalars (Shamir's trick: one shared chain of doublings, 4-bit windows
@@ -304,11 +308,26 @@ impl<const N: usize> Curve<N> {
 
     /// Affine coordinates in Montgomery form, or `None` for the identity.
     pub(crate) fn to_affine(&self, p: &Proj<N>) -> Option<([u64; N], [u64; N])> {
+        let (mut x, mut y) = ([0; N], [0; N]);
+        self.to_affine_into(p, &mut x, &mut y).map(|()| (x, y))
+    }
+
+    /// [`Curve::to_affine`] written into the caller's limbs, for coordinates that are secret: `[u64; N]` is
+    /// `Copy`, so a returned pair would leave originals behind the caller's guards. `None` for the identity,
+    /// with `x` and `y` untouched.
+    pub(crate) fn to_affine_into(
+        &self,
+        p: &Proj<N>,
+        x: &mut [u64; N],
+        y: &mut [u64; N],
+    ) -> Option<()> {
         if is_zero_bit(&p.z) == 1 {
             return None;
         }
-        let zi = self.fp.inv(&p.z);
-        Some((self.fp.mul(&p.x, &zi), self.fp.mul(&p.y, &zi)))
+        let zi = Secret::new(self.fp.inv(&p.z));
+        *x = self.fp.mul(&p.x, &zi);
+        *y = self.fp.mul(&p.y, &zi);
+        Some(())
     }
 }
 
@@ -357,7 +376,7 @@ macro_rules! nist_curve_api {
                 if bytes.len() > SCALAR_LEN {
                     return Err(Error::TooLong("private scalar"));
                 }
-                let d = limbs_from_be::<$n>(bytes);
+                let d = SecretLimbs::<$n>::new(limbs_from_be::<$n>(bytes));
                 if is_zero_bit(&d) == 1 || !lt(&d, CURVE.order()) {
                     return Err(Error::Invalid("private scalar outside [1, n-1]"));
                 }
@@ -438,7 +457,8 @@ macro_rules! nist_curve_api {
 
             /// [`public_key`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
             pub(crate) fn public_key_unchecked(&self) -> PublicKey {
-                let q = CURVE.mul(&self.limbs(), &CURVE.generator());
+                // The projective `Z` of `d * G` says more about `d` than the affine point does.
+                let q = Secret::new(CURVE.mul(&self.limbs(), &CURVE.generator()));
                 let (x, y) = CURVE
                     .to_affine(&q)
                     .expect("d in [1, n-1] cannot give the identity");
@@ -567,10 +587,11 @@ macro_rules! nist_curve_api {
         ) -> Result<SharedSecret, Error> {
             let (x, y) = peer.affine_mont();
             let shared = Secret::new(CURVE.mul(&secret.limbs(), &CURVE.from_affine(&x, &y)));
-            let Some((sx, sy)) = CURVE.to_affine(&shared) else {
+            let mut sx = SecretLimbs::<$n>::new([0; $n]);
+            let mut sy = SecretLimbs::<$n>::new([0; $n]);
+            let Some(()) = CURVE.to_affine_into(&shared, &mut sx, &mut sy) else {
                 return Err(Error::Invalid("shared point is the identity"));
             };
-            let (sx, _sy) = (SecretLimbs::<$n>::new(sx), SecretLimbs::<$n>::new(sy));
             let plain = SecretLimbs::<$n>::new(CURVE.fp.from_mont(&sx));
             let mut out = [0u8; SCALAR_LEN];
             limbs_to_be(&plain, &mut out);

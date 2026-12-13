@@ -179,7 +179,10 @@ impl<'a> Ghash<'a> {
     fn finish(mut self, aad_len: u64, ct_len: u64) -> u128 {
         let lens = (u128::from(aad_len) * 8) << 64 | (u128::from(ct_len) * 8);
         self.y = gf_mul(self.y ^ to_field(lens), self.h);
-        to_field(self.y)
+        let out = to_field(self.y);
+        self.y = 0;
+        core::hint::black_box(&self.y);
+        out
     }
 }
 
@@ -198,12 +201,12 @@ impl Gcm {
         let aes = Aes::new(key)?;
         let mut zero = [0u8; 16];
         aes.encrypt_block(&mut zero);
-        let h = to_field(u128::from_be_bytes(zero));
+        let mut h = to_field(u128::from_be_bytes(zero));
         ct::zeroize(&mut zero);
-        Ok(Self {
-            aes,
-            h: HKey::new(h),
-        })
+        let key = HKey::new(h);
+        h = 0;
+        core::hint::black_box(&h);
+        Ok(Self { aes, h: key })
     }
 
     fn check(nonce: &[u8], aad: &[u8], data: &[u8], tag_len: usize) -> Result<(), Error> {
@@ -224,10 +227,9 @@ impl Gcm {
 
     /// `GCTR` from the counter block after J0, i.e. starting at inc32(J0); eight blocks per AES pass. With
     /// `with_mask`, the block `E(K, J0)` that masks the tag rides in the first pass (the first group then carries
-    /// seven data blocks), saving a pass; it is returned, and is zero otherwise.
-    fn ctr_xor(&self, nonce: &[u8], data: &mut [u8], with_mask: bool) -> [u8; 16] {
+    /// seven data blocks), saving a pass; it is written to `mask`, which is otherwise untouched.
+    fn ctr_xor(&self, nonce: &[u8], data: &mut [u8], with_mask: bool, mask: &mut [u8; 16]) {
         const GROUP: usize = 8;
-        let mut mask = [0u8; 16];
         let mut ctr = if with_mask { 1u32 } else { 2u32 };
         let mut rest = data;
         let mut lead = usize::from(with_mask);
@@ -243,7 +245,7 @@ impl Gcm {
             }
             self.aes.encrypt_blocks(&mut blocks[..n]);
             if lead == 1 {
-                mask = blocks[0];
+                *mask = blocks[0];
             }
             for (d, k) in group.iter_mut().zip(blocks[lead..].iter().flatten()) {
                 *d ^= k;
@@ -254,44 +256,53 @@ impl Gcm {
             rest = tail;
             lead = 0;
             if rest.is_empty() {
-                return mask;
+                return;
             }
         }
     }
 
     /// The tag over `aad` and `ct`, masked with `E(K, J0)`.
-    fn tag_with(&self, mask: [u8; 16], aad: &[u8], ct: &[u8]) -> [u8; 16] {
+    fn tag_with(&self, mask: &[u8; 16], aad: &[u8], ct: &[u8]) -> [u8; 16] {
         let mut gh = Ghash::new(&self.h);
         gh.update_padded(aad);
         gh.update_padded(ct);
-        let s = gh.finish(len_u64(aad.len()), len_u64(ct.len()));
-        (s ^ u128::from_be_bytes(mask)).to_be_bytes()
+        let mut s = gh.finish(len_u64(aad.len()), len_u64(ct.len()));
+        // XORed octet by octet, so that the mask is read where it is and never copied out as an integer.
+        let mut tag = s.to_be_bytes();
+        for (t, m) in tag.iter_mut().zip(mask) {
+            *t ^= m;
+        }
+        s = 0;
+        core::hint::black_box(&s);
+        tag
     }
 
-    /// `E(K, J0)`, for a caller that verifies before it decrypts.
-    fn j0_mask(&self, nonce: &[u8]) -> [u8; 16] {
-        let mut j0 = [0u8; 16];
+    /// `E(K, J0)` into `j0`, for a caller that verifies before it decrypts.
+    fn j0_mask(&self, nonce: &[u8], j0: &mut [u8; 16]) {
         j0[..12].copy_from_slice(nonce);
-        j0[15] = 1;
-        self.aes.encrypt_block(&mut j0);
-        j0
+        j0[12..].copy_from_slice(&1u32.to_be_bytes());
+        self.aes.encrypt_block(j0);
     }
 
     fn seal(&self, nonce: &[u8], aad: &[u8], data: &mut [u8], tag: &mut [u8]) -> Result<(), Error> {
         Self::check(nonce, aad, data, tag.len())?;
-        let mask = self.ctr_xor(nonce, data, true);
-        tag.copy_from_slice(&self.tag_with(mask, aad, data));
+        // `E(K, J0)` with a published tag gives the GHASH output, and two of those give `H`.
+        let mut mask = ct::Secret::new([0u8; 16]);
+        self.ctr_xor(nonce, data, true, &mut mask);
+        tag.copy_from_slice(&self.tag_with(&mask, aad, data));
         Ok(())
     }
 
     fn open(&self, nonce: &[u8], aad: &[u8], data: &mut [u8], tag: &[u8]) -> Result<(), Error> {
         Self::check(nonce, aad, data, tag.len())?;
-        let expected = ct::Secret::new(self.tag_with(self.j0_mask(nonce), aad, data));
+        let mut mask = ct::Secret::new([0u8; 16]);
+        self.j0_mask(nonce, &mut mask);
+        let expected = ct::Secret::new(self.tag_with(&mask, aad, data));
         if !ct::eq(&*expected, tag) {
             return Err(Error::Invalid("authentication failed"));
         }
         drop(expected);
-        self.ctr_xor(nonce, data, false);
+        self.ctr_xor(nonce, data, false, &mut mask);
         Ok(())
     }
 }
@@ -409,13 +420,16 @@ gcm_type!(
 mod tests {
     use super::*;
 
-    /// The recomputed tag (valid for the supplied data) is wiped after the comparison, on both outcomes.
+    /// The recomputed tag (valid for the supplied data) is wiped after the comparison, on both outcomes, and the
+    /// tag mask `E(K, J0)` on sealing and opening.
     #[test]
     fn open_wipes_the_expected_tag() {
         let g = Aes128Gcm::new(&[3u8; 16]).unwrap();
         let (nonce, mut data, mut tag) = ([1u8; 12], *b"some plaintext!!", [0u8; 16]);
+        let before = ct::observe::nonzero_drops();
         g.seal_detached(&nonce, b"aad", &mut data, &mut tag)
             .unwrap();
+        assert_eq!(ct::observe::nonzero_drops() - before, 1, "the mask");
         let mut bad = tag;
         bad[0] ^= 1;
         let before = ct::observe::nonzero_drops();
@@ -423,9 +437,9 @@ mod tests {
             g.open_detached(&nonce, b"aad", &mut data.clone(), &bad)
                 .is_err()
         );
-        assert_eq!(ct::observe::nonzero_drops() - before, 1);
-        g.open_detached(&nonce, b"aad", &mut data, &tag).unwrap();
         assert_eq!(ct::observe::nonzero_drops() - before, 2);
+        g.open_detached(&nonce, b"aad", &mut data, &tag).unwrap();
+        assert_eq!(ct::observe::nonzero_drops() - before, 4);
         assert_eq!(&data, b"some plaintext!!");
     }
 

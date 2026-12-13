@@ -465,11 +465,12 @@ fn chain(family: Family, x: &[u8], start: u32, steps: u32, seed: &[u8], adrs: &m
     let n = family.n();
     let mut tmp = [0u8; MAX_N];
     tmp[..n].copy_from_slice(&x[..n]);
+    // `masked` gives away the secret chain value it masks (the mask derives from the public `SEED`).
+    let mut masked = crate::ct::Secret::new([0u8; MAX_N]);
     for step in start..start + steps {
         adrs.set_word6(step); // hash address
         let key = prf_adrs(family, seed, adrs, 0);
         let bm = prf_adrs(family, seed, adrs, 1);
-        let mut masked = [0u8; MAX_N];
         for i in 0..n {
             masked[i] = tmp[i] ^ bm[i];
         }
@@ -1592,5 +1593,13 @@ mod tests {
                 "xmss: public key identifier differs from the parameter set"
             ))
         ));
+    }
+
+    /// The masked chain value, which gives away the value it masks, is wiped.
+    #[test]
+    fn the_chain_wipes_the_masked_value() {
+        let before = crate::ct::observe::nonzero_drops();
+        let _ = chain(Family::Sha256, &[7; 32], 0, 3, &[9; 32], &mut Adrs([0; 8]));
+        assert_eq!(crate::ct::observe::nonzero_drops() - before, 1);
     }
 }

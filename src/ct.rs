@@ -168,8 +168,32 @@ impl<const N: usize> Wipe for [u64; N] {
     }
 }
 
+impl<const N: usize> Wipe for [u32; N] {
+    fn wipe(&mut self) {
+        zeroize_u32(self);
+    }
+    #[cfg(test)]
+    fn is_zero(&self) -> bool {
+        self.iter().all(|&b| b == 0)
+    }
+}
+
+impl<const N: usize, const M: usize> Wipe for [[u64; N]; M] {
+    fn wipe(&mut self) {
+        for limbs in self.iter_mut() {
+            zeroize_u64(limbs);
+        }
+    }
+    #[cfg(test)]
+    fn is_zero(&self) -> bool {
+        self.iter().all(|l| l.iter().all(|&b| b == 0))
+    }
+}
+
 impl Wipe for alloc::vec::Vec<u8> {
     fn wipe(&mut self) {
+        #[cfg(test)]
+        observe::record_octets(self.len());
         zeroize(self);
     }
     #[cfg(test)]
@@ -198,6 +222,7 @@ pub(crate) mod observe {
     std::thread_local! {
         static DROPS: Cell<usize> = const { Cell::new(0) };
         static NONZERO: Cell<usize> = const { Cell::new(0) };
+        static OCTETS: Cell<usize> = const { Cell::new(0) };
     }
 
     pub(super) fn record(was_nonzero: bool) {
@@ -205,6 +230,16 @@ pub(crate) mod observe {
         if was_nonzero {
             NONZERO.with(|c| c.set(c.get() + 1));
         }
+    }
+
+    pub(super) fn record_octets(n: usize) {
+        OCTETS.with(|c| c.set(c.get() + n));
+    }
+
+    /// Octets of the byte vectors wiped on this thread so far: tells a test that a buffer of a given length was
+    /// among them.
+    pub(crate) fn vec_octets() -> usize {
+        OCTETS.with(Cell::get)
     }
 
     /// Guards dropped on this thread so far.

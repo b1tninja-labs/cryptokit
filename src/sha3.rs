@@ -112,9 +112,11 @@ const RHO_OFFSETS: [u32; 25] = build_rho_offsets();
 /// KECCAK-f[1600] = KECCAK-p[1600, 24] on the state as 25 lanes, lane `x + 5 y` being `A[x, y, *]` with bit `z` of the lane
 /// the bit `64 (5 y + x) + z` of the string (section 3.1.2): the lanes are the string read in 64-bit little-endian words.
 fn keccak_f(a: &mut [u64; 25]) {
+    // Scratch copies of the state, which may hold a secret: outside the loop so that they are wiped once.
+    let mut b = [0u64; 25];
+    let mut c = [0u64; 5];
     for rc in ROUND_CONSTANTS {
         // θ (Algorithm 1): C[x] is the parity of column x, D[x] = C[x-1] ^ rot(C[x+1], 1).
-        let mut c = [0u64; 5];
         for (x, cx) in c.iter_mut().enumerate() {
             *cx = a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20];
         }
@@ -125,7 +127,6 @@ fn keccak_f(a: &mut [u64; 25]) {
             }
         }
         // ρ (Algorithm 2) and π (Algorithm 3): A'[x, y] = rot(A[(x + 3y) mod 5, x], offset of that lane).
-        let mut b = [0u64; 25];
         for y in 0..5 {
             for x in 0..5 {
                 let src = (x + 3 * y) % 5 + 5 * x;
@@ -141,6 +142,8 @@ fn keccak_f(a: &mut [u64; 25]) {
         // ι (Algorithm 6).
         a[0] ^= rc;
     }
+    ct::zeroize_u64(&mut b);
+    ct::zeroize_u64(&mut c);
 }
 
 /// The sponge of Algorithm 8 over KECCAK-f[1600], absorbing and squeezing whole octets.

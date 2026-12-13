@@ -16,6 +16,7 @@
     clippy::wrong_self_convention
 )]
 
+use crate::ct::Secret;
 use crate::error::Error;
 use crate::mont::{Field, cswap, limbs_from_le, limbs_to_le, mask, wipe};
 
@@ -58,6 +59,18 @@ pub fn x25519(k: &[u8; KEY_LEN], u: &[u8; KEY_LEN]) -> [u8; KEY_LEN] {
     let mut x3 = x1;
     let mut z3 = f.one();
     let mut swap = 0u64;
+    // The ladder's intermediates live outside the loop so that they can be wiped with the rest of its state.
+    let [
+        mut a,
+        mut aa,
+        mut b,
+        mut bb,
+        mut e,
+        mut c,
+        mut d,
+        mut da,
+        mut cb,
+    ] = [[0u64; 4]; 9];
     for t in (0..255).rev() {
         let kt = u64::from((kc[t / 8] >> (t % 8)) & 1);
         swap ^= kt;
@@ -66,15 +79,15 @@ pub fn x25519(k: &[u8; KEY_LEN], u: &[u8; KEY_LEN]) -> [u8; KEY_LEN] {
         cswap(m, &mut z2, &mut z3);
         swap = kt;
 
-        let a = f.add(&x2, &z2);
-        let aa = f.sqr(&a);
-        let b = f.sub(&x2, &z2);
-        let bb = f.sqr(&b);
-        let e = f.sub(&aa, &bb);
-        let c = f.add(&x3, &z3);
-        let d = f.sub(&x3, &z3);
-        let da = f.mul(&d, &a);
-        let cb = f.mul(&c, &b);
+        a = f.add(&x2, &z2);
+        aa = f.sqr(&a);
+        b = f.sub(&x2, &z2);
+        bb = f.sqr(&b);
+        e = f.sub(&aa, &bb);
+        c = f.add(&x3, &z3);
+        d = f.sub(&x3, &z3);
+        da = f.mul(&d, &a);
+        cb = f.mul(&c, &b);
         x3 = f.sqr(&f.add(&da, &cb));
         z3 = f.mul(&x1, &f.sqr(&f.sub(&da, &cb)));
         x2 = f.mul(&aa, &bb);
@@ -83,12 +96,17 @@ pub fn x25519(k: &[u8; KEY_LEN], u: &[u8; KEY_LEN]) -> [u8; KEY_LEN] {
     let m = mask(swap);
     cswap(m, &mut x2, &mut x3);
     cswap(m, &mut z2, &mut z3);
-    let mut out = f.from_mont(&f.mul(&x2, &f.inv(&z2)));
+    let zi = Secret::new(f.inv(&z2));
+    let um = Secret::new(f.mul(&x2, &zi));
+    let mut out = f.from_mont(&um);
     let mut bytes = [0u8; KEY_LEN];
     limbs_to_le(&out, &mut bytes);
     wipe(&mut kc);
     // Ladder state and the unreduced result are functions of the scalar.
-    for limbs in [&mut x2, &mut z2, &mut x3, &mut z3, &mut out] {
+    for limbs in [
+        &mut x2, &mut z2, &mut x3, &mut z3, &mut out, &mut a, &mut aa, &mut b, &mut bb, &mut e,
+        &mut c, &mut d, &mut da, &mut cb,
+    ] {
         crate::ct::zeroize_u64(limbs);
     }
     bytes
@@ -168,4 +186,19 @@ pub fn diffie_hellman(secret: &SecretKey, peer: &[u8; KEY_LEN]) -> Result<Shared
     let shared = SharedSecret(out);
     wipe(&mut out); // `out` is `Copy`: the guard holds its own copy, this one is cleared here
     Ok(shared)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ct::observe;
+
+    /// The power table of the inversion, the inverse of `z2` and the product `x2 / z2` are wiped. The ladder's
+    /// own intermediates are plain locals overwritten at the end, which no test can observe.
+    #[test]
+    fn the_inversion_and_the_product_are_wiped() {
+        let before = observe::nonzero_drops();
+        let _ = x25519(&[0x42; KEY_LEN], &BASEPOINT);
+        assert_eq!(observe::nonzero_drops() - before, 3);
+    }
 }

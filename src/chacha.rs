@@ -10,7 +10,8 @@
 //! time. The one-time Poly1305 key must never be reused, which the AEAD below guarantees by deriving it per nonce;
 //! the nonce must not repeat under one key (RFC 8439 section 4).
 
-use crate::{aead::Aead, ct, error::Error};
+use crate::ct::{self, Secret, Wipe};
+use crate::{aead::Aead, error::Error};
 
 /// Key length of `ChaCha20` and of the AEAD.
 pub const KEY_LEN: usize = 32;
@@ -50,8 +51,8 @@ fn le32(b: &[u8]) -> u32 {
     u32::from_le_bytes([b[0], b[1], b[2], b[3]])
 }
 
-fn initial_state(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u32; 16] {
-    let mut s = [0u32; 16];
+/// Writes the state into `s`, the caller's wiped buffer: a returned array would leave a copy of the key behind.
+fn initial_state(key: &[u8; 32], counter: u32, nonce: &[u8; 12], s: &mut [u32; 16]) {
     s[0] = 0x6170_7865;
     s[1] = 0x3320_646e;
     s[2] = 0x7962_2d32;
@@ -63,7 +64,6 @@ fn initial_state(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u32; 16] {
     for i in 0..3 {
         s[13 + i] = le32(&nonce[4 * i..]);
     }
-    s
 }
 
 /// The 20-round `ChaCha` block function (RFC 8439 section 2.3): 64 bytes of keystream.
@@ -71,8 +71,10 @@ fn initial_state(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u32; 16] {
 pub fn chacha20_block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64] {
     #[cfg(feature = "fips-mode")]
     crate::fips::forbid("FIPS mode: ChaCha20 and Poly1305 are not approved");
-    let init = initial_state(key, counter, nonce);
-    let mut s = init;
+    let mut init = Secret::new([0u32; 16]);
+    initial_state(key, counter, nonce, &mut init);
+    let mut s = Secret::new([0u32; 16]);
+    s.copy_from_slice(&*init);
     for _ in 0..10 {
         quarter_round(&mut s, 0, 4, 8, 12);
         quarter_round(&mut s, 1, 5, 9, 13);
@@ -95,6 +97,18 @@ pub fn chacha20_block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64
 /// form.
 #[derive(Clone, Copy)]
 struct W4([u32; 4]);
+
+impl Wipe for [W4; 16] {
+    fn wipe(&mut self) {
+        for w in self.iter_mut() {
+            ct::zeroize_u32(&mut w.0);
+        }
+    }
+    #[cfg(test)]
+    fn is_zero(&self) -> bool {
+        self.iter().all(|w| w.0 == [0; 4])
+    }
+}
 
 impl W4 {
     #[inline]
@@ -135,9 +149,13 @@ fn keystream4(init: &[u32; 16], counter: u32, out: &mut [u8; 256]) {
         counter.wrapping_add(2),
         counter.wrapping_add(3),
     ]);
-    let mut start: [W4; 16] = core::array::from_fn(|i| W4::splat(init[i]));
+    let mut start = Secret::new([W4::splat(0); 16]);
+    for (w, &x) in start.iter_mut().zip(init) {
+        *w = W4::splat(x);
+    }
     start[12] = lanes;
-    let mut s = start;
+    let mut s = Secret::new([W4::splat(0); 16]);
+    s.copy_from_slice(&*start);
     for _ in 0..10 {
         quarter_round4(&mut s, 0, 4, 8, 12);
         quarter_round4(&mut s, 1, 5, 9, 13);
@@ -148,7 +166,7 @@ fn keystream4(init: &[u32; 16], counter: u32, out: &mut [u8; 256]) {
         quarter_round4(&mut s, 2, 7, 8, 13);
         quarter_round4(&mut s, 3, 4, 9, 14);
     }
-    for (i, (word, first)) in s.iter().zip(&start).enumerate() {
+    for (i, (word, first)) in s.iter().zip(start.iter()).enumerate() {
         let sum = word.add(*first);
         for (j, v) in sum.0.iter().enumerate() {
             out[64 * j + 4 * i..64 * j + 4 * i + 4].copy_from_slice(&v.to_le_bytes());
@@ -174,7 +192,8 @@ pub fn chacha20_xor(
     if blocks > u64::from(u32::MAX) - u64::from(counter) + 1 {
         return Err(Error::TooLong("ChaCha20 block counter would wrap"));
     }
-    let init = initial_state(key, counter, nonce);
+    let mut init = Secret::new([0u32; 16]);
+    initial_state(key, counter, nonce, &mut init);
     let mut ctr = counter;
     let mut rest = buf;
     // Four blocks per call while more than two blocks remain, then single blocks.
@@ -528,7 +547,18 @@ impl Aead for ChaCha20Poly1305 {
 mod tests {
     use super::*;
 
-    /// The recomputed tag (valid for the supplied data) is wiped after the comparison, on both outcomes.
+    /// The recomputed tag (valid for the supplied data) is wiped after the comparison, on both outcomes, as are
+    /// the states of the block function that hold the key.
+    /// The four-block path wipes its two states of splatted key words.
+    #[test]
+    fn the_four_block_path_wipes_its_states() {
+        let mut buf = [0u8; 256];
+        let before = ct::observe::nonzero_drops();
+        chacha20_xor(&[9u8; 32], 1, &[2u8; 12], &mut buf).unwrap();
+        // The initial state, then the starting and working states of `keystream4`.
+        assert_eq!(ct::observe::nonzero_drops() - before, 3);
+    }
+
     #[test]
     fn open_wipes_the_expected_tag() {
         let c = ChaCha20Poly1305::new(&[9u8; 32]).unwrap();
@@ -542,9 +572,11 @@ mod tests {
             c.open_detached(&nonce, b"aad", &mut data.clone(), &bad)
                 .is_err()
         );
-        assert_eq!(ct::observe::nonzero_drops() - before, 1);
+        // The one-time key's block (initial and working state) and the expected tag.
+        assert_eq!(ct::observe::nonzero_drops() - before, 3);
         c.open_detached(&nonce, b"aad", &mut data, &tag).unwrap();
-        assert_eq!(ct::observe::nonzero_drops() - before, 2);
+        // The same three again, then decryption: the initial state and one block's two states.
+        assert_eq!(ct::observe::nonzero_drops() - before, 9);
         assert_eq!(&data, b"some plaintext!!");
     }
 }

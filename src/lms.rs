@@ -1265,7 +1265,8 @@ impl<S: StateStore> HssPrivateKey<S> {
         if master.len() != lms.m {
             return Err(SignError::Invalid("master secret length is not n"));
         }
-        let mut seeds = Vec::new();
+        // At its final size: growing would free an earlier allocation with seeds in it, which nothing wipes.
+        let mut seeds = Vec::with_capacity(levels.len());
         for l in 0..levels.len() {
             let level = u8::try_from(l).unwrap_or(u8::MAX);
             let mut seed = derive(lms.hash, master, TAG_LEVEL_SEED, level, 0);
@@ -1560,5 +1561,31 @@ impl<S: StateStore> HssPrivateKey<S> {
             out.extend_from_slice(&tree.sign(leaf, message, c));
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Zero;
+
+    impl StateStore for Zero {
+        fn reserve(&mut self, _: u64) -> core::result::Result<u64, StoreError> {
+            Ok(0)
+        }
+    }
+
+    /// A `Vec` that grows frees its earlier allocation unwiped. Five levels is the first count at which pushing
+    /// onto an empty vector reallocates, and leaves a capacity above five.
+    #[test]
+    fn generate_allocates_the_level_seeds_once() {
+        // LMS_SHA256_M32_H5 with LMOTS_SHA256_N32_W1, the cheapest set.
+        let levels: [LevelParams; 5] = core::array::from_fn(|_| LevelParams {
+            lms_type: 5,
+            lmots_type: 1,
+        });
+        let key = HssPrivateKey::generate(&levels, &[7; 32], Zero, 1).unwrap();
+        assert_eq!(key.seeds.capacity(), 5);
     }
 }

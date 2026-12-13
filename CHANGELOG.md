@@ -9,6 +9,8 @@
   what is not approved and runs pair-wise consistency tests on new keys. **Not a FIPS 140-3 validation.**
 - `Error::Fips` is new (`Error` is `non_exhaustive`). With `fips-mode`, `MlKemError` has a `Fips` variant, which an
   exhaustive match must cover.
+- Temporaries holding secrets are wiped (`docs/notes/secret-flow.md`, "Wiping of temporaries"). `Aes` keeps its key
+  schedule on the heap.
 
 ## 0.1.0 - 2026-12-12
 

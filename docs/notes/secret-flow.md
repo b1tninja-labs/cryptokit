@@ -93,7 +93,7 @@ not a register or stack slot the compiler copied it to, not the products inside 
 earlier allocation after growth, not what a caller's `Hmac` keeps. A compiler that can prove the buffer dead
 may still elide it; nothing here proves otherwise.
 
-**Observability.** Wiping cannot be read back from safe Rust. Under `cfg(test)` every guard that drops records
+**Observability.** (The counts below are those of the `wipe` branch; the tests hold the current ones.) Wiping cannot be read back from safe Rust. Under `cfg(test)` every guard that drops records
 whether it held a non-zero value and asserts that it is all zero after the wipe (`ct::observe`). Unit tests
 assert exact counts: nine guards for `sign_deterministic`, eight for `sign_with_nonce`, five for `ecdh`, nine
 for the ladder, sixteen for `rsa_private_block` plus its result block, one for the `expected` tag of each AEAD,
@@ -112,6 +112,36 @@ same record); ChaCha20-Poly1305 seal 64 B 0.238 to 0.240 and 1 KiB 1.39 to 1.39;
 `decrypt_pkcs1_v15_fixed` 526.8 to 523.3 (the fixed-width re-check replaces a `Uint` one and is no slower). The
 one measurable slowdown is the padding helper, where `black_box` inside the 255-iteration loop stops the compiler
 vectorising it.
+
+## Wiping of temporaries (2026-12-13)
+
+The requirement is that temporary sensitive security parameters are zeroised when no longer needed (ISO/IEC 19790
+7.9.7 as quoted in FIPS 140-3 IG 9.7.B; FIPS 203 section 3.3; FIPS 204 section 3.6.3; FIPS 186-5 for the per-message
+secret). This pass met it for the values the code can name; it does not meet it for copies the compiler makes.
+
+Now wiped: the power table of `Field::pow`; the AES key schedule, which is expanded in place in a boxed array so that
+moving an `Aes` moves a pointer; the ML-KEM re-encrypted ciphertext, with the polynomial operations writing into the
+caller's buffers instead of returning arrays; the padded plaintext of RSA encryption and the public exponentiation's
+base, accumulators, window table and scratch space; the `ChaCha20` states; `d` on import, the ECDH coordinates, and
+the running point and selected entry of `Curve::mul`; the X25519 ladder temporaries, inverse and product; the GCM tag
+mask, GHASH state and output; the KECCAK scratch lanes; the XMSS masked chain value; the ML-DSA formatted message,
+commitment hash and challenge (`w1` was already in a wiped vector); RFC 6979 `K`, `V` and `T`. The HSS level seeds
+are allocated once at their final size.
+
+**What safe Rust cannot guarantee**, and what therefore may remain:
+
+* registers, and stack slots the optimiser spills them to;
+* copies made by a move or a by-value return, for instance a `Secret` returned from `prf` or `hash_g`, a digest
+  returned by `finalize`, or a key type moved by its owner;
+* unnamed temporaries inside the arithmetic: the accumulator of `Field::mul`, the locals of `Curve::add` and `double`,
+  the nested calls in the X25519 ladder step;
+* the store itself: without a volatile write, `fill(0)` followed by `black_box` and a fence can still be elided;
+* what a caller's `Hmac` or buffers keep.
+
+Guards are counted by unit tests under `cfg(test)`, which shows that a guard dropped, not that no other copy exists.
+The plain `zeroize` calls (the X25519 ladder, KECCAK, GHASH) have no test. A dead-stack and freed-heap scan outside
+the repository, which needs `unsafe`, found the targeted copies before the change and none after, on one x86-64
+release build; it covers the values it searched for and no others.
 
 ## Findings that are real defects, ranked
 
@@ -272,7 +302,7 @@ Columns: secret input, operation, branch / index / variable-time, why acceptable
 | `mul`, `invert`, `sub_bytes`, `inv_sub_bytes` | state | bitsliced GF(2^8) multiply (and, xor), `x^254` by a fixed chain, affine map; `if (0x63 >> j) & 1` flips a plane | yes, on a constant | the branch is on the constant `0x63` or `0x05`, not on data; no table; all 64 bytes advance at once |
 | `shift_rows`, `inv_shift_rows`, `rows_up`, `mix_columns`, `inv_mix_columns`, `xtime_planes` | state | masks (`pos_mask`, `REP`), shifts, xor | no | compile-time masks |
 | `add_round_key` | state, round key | xor | no | |
-| `Aes::new` | key | length `match` (16, 24, 32); schedule loop with `i % nk == 0` and `nk > 6 && i % nk == 4`; `rcon = xtime(rcon)`; `sub_word` through the same planes | yes, on key length and loop index | both public; words and round keys wiped |
+| `Aes::new` | key | length `match` (16, 24, 32); schedule loop with `i % nk == 0` and `nk > 6 && i % nk == 4`; `rcon = xtime(rcon)`; `sub_word` through the same planes | yes, on key length and loop index | both public; words and round keys wiped (the round keys are on the heap) |
 | `run`, `encrypt_blocks`, `decrypt_blocks`, `encrypt_block`, `decrypt_block` | blocks | `chunks_mut(4)`, pack, rounds, unpack | the group size depends on the block count (public) | a fixed `rounds` loop; buffers wiped per group |
 | `Drop` | round keys | `zeroize_u64` | no | |
 
@@ -393,7 +423,7 @@ candidate shift is straight-line code over all limbs.
 ### `mlkem` (FIPS 203, 2026-12-06, `docs/notes/mlkem.md`)
 
 Read in full with the module. The secrets are the decapsulation key (`s`, the hash and `z`), the seeds `d` and `z`, the message `m`, the noise
-polynomials `y`, `e`, `e1`, `e2`, `r`, the decrypted message `m'`, `K'` and `K-bar`, and the shared secret. The 43 branch sites of `src/mlkem.rs` are:
+polynomials `y`, `e`, `e1`, `e2`, `r`, the decrypted message `m'`, `K'` and `K-bar`, and the shared secret. The 42 branch sites of `src/mlkem.rs` are:
 
 | Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
 |---|---|---|---|---|
@@ -401,11 +431,11 @@ polynomials `y`, `e`, `e1`, `e2`, `r`, the decrypted message `m'`, `K'` and `K-b
 | `pow_mod`, `bitrev7`, `ZETAS`, `GAMMAS` | none | the tables, evaluated at compile time from the definition | `while`, `if` | compile-time constants; compared with Appendix A by `computed_tables_equal_appendix_a` |
 | `div_q`, `reduce`, `compress`, `decompress` | coefficients (secret) | multiply by `ceil(2^40 / q)` and shift; no `%`, no `/` by a runtime value | no | range proof in the doc comment of `div_q`; boundary cases in `division_by_q_is_exact_at_every_boundary` and `compress_and_decompress_match_the_rational_definition` |
 | `csubq`, `add`, `sub`, `mul` | coefficients | mask from the borrow of a wrapping subtraction, behind `black_box` | no | no `if` on a value |
-| `ntt`, `inverse_ntt`, `multiply_ntts` | polynomials | the butterflies | `while len`, `while start` on public loop variables; indices `j`, `j + len`, `zeta` index `k` are loop counters | no index depends on a coefficient |
+| `ntt`, `inverse_ntt`, `multiply_accumulate` | polynomials | the butterflies | `while len`, `while start` on public loop variables; indices `j`, `j + len`, `zeta` index `k` are loop counters | no index depends on a coefficient |
 | `byte_encode`, `byte_decode` | coefficients, key octets | bit packing with an accumulator | `while bits >= 8`, `while bits >= d`, `if idx < N`, `if d == 12` on the position and the public width | the values never reach a condition |
 | `sample_ntt` (`while count < N`, `d1 < Q && count < N`, `d2 < Q && count < N`) | none at the point of use: the stream is `SHAKE128(rho \|\| j \|\| i)` | rejection sampling | VT in the output of SHAKE128 over public input | `rho` is the public seed of `ek` (FIPS 203 Appendix B); in key generation `rho` is derived from the secret `d` but is published in `ek` at once, so the number of squeezes reveals nothing `ek` does not |
 | `sample_poly_cbd` | the PRF output | popcount of bit pairs by public positions, `x + q - y` through `csubq` | no | the bit index is a function of the coefficient number only |
-| `k_pke_keygen`, `k_pke_encrypt`, `k_pke_decrypt` | `s`, `y`, `e`, `m` | straight-line over `0..K` | loops on `K` | `Secret` wipes every intermediate on every exit |
+| `k_pke_keygen`, `k_pke_encrypt`, `k_pke_decrypt` | `s`, `y`, `e`, `m` | straight-line over `0..K` | loops on `K` | `Secret` wipes the named intermediates on every exit; see "Wiping of temporaries" for what it does not reach |
 | `decaps_internal` | `dk`, `c` | re-encrypt, `ct::eq` of `c` and `c'`, `ct::select_bytes` of `K'` and `J(z \|\| c)` | no branch on the comparison | the flag is never returned or branched on; operation trace test `mlkem::tests::decapsulation_performs_the_same_operations_for_valid_and_corrupted_ciphertexts`; timing `constant_time::measure_mlkem_decapsulation_and_encapsulation_classes` |
 | `EncapsulationKey::from_bytes`, `DecapsulationKey::from_bytes`, `decapsulate` (length checks, `return Err`) | none (lengths, public `ek` and `H(ek)`) | the input checks of sections 7.2 and 7.3 | branch on public lengths and on the hash check of public values | an invalid key or ciphertext length is refused before any secret is touched; the hash check uses `ct::eq` |
 | `draw32`, `generate`, `encapsulate` (`?`) | the random octets | propagate a failed source | branch on the source's failure only | the failure does not depend on the value drawn |
@@ -476,8 +506,8 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/aes.rs` | secret | 11 | 0 |
 | `src/bignum.rs` | secret | 84 | 1 |
 | `src/cbc.rs` | secret | 7 | 0 |
-| `src/chacha.rs` | secret | 27 | 1 |
-| `src/ct.rs` | secret | 10 | 0 |
+| `src/chacha.rs` | secret | 28 | 1 |
+| `src/ct.rs` | secret | 13 | 0 |
 | `src/ecdsa.rs` | secret | 47 | 0 |
 | `src/error.rs` | public | - | 0 |
 | `src/ffdhe.rs` | secret | 31 | 1 |
@@ -489,8 +519,8 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/lib.rs` | plan | - | 0 |
 | `src/lms.rs` | secret | 139 | 2 |
 | `src/md5.rs` | secret | 7 | 0 |
-| `src/mldsa.rs` | secret | 126 | 5 |
-| `src/mlkem.rs` | secret | 54 | 4 |
+| `src/mldsa.rs` | secret | 127 | 5 |
+| `src/mlkem.rs` | secret | 53 | 4 |
 | `src/mont.rs` | secret | 16 | 0 |
 | `src/p256.rs` | secret | 0 | 0 |
 | `src/p384.rs` | secret | 0 | 0 |

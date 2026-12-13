@@ -431,10 +431,11 @@ impl Uint {
     pub fn mod_exp(&self, exp: &Self, m: &Self) -> Result<Self> {
         let mont = Mont::new(m)?;
         let k = mont.k;
-        let mut scratch = vec![0u64; 3 * k + 2];
-        let base = mont.to_mont(&self.rem(m)?, &mut scratch);
-        let mut acc = mont.one.clone();
-        let mut tmp = vec![0u64; k];
+        // The base may be secret (RSA encryption raises the padded plaintext), so everything derived from it is wiped.
+        let mut scratch = Secret::new(vec![0u64; 3 * k + 2]);
+        let base = Secret::new(mont.to_mont(&self.rem(m)?, &mut scratch));
+        let mut acc = Secret::new(mont.one.clone());
+        let mut tmp = Secret::new(vec![0u64; k]);
         if exp.bits() <= 32 {
             for i in (0..exp.bits()).rev() {
                 mont.sqr(&acc, &mut tmp, &mut scratch);
@@ -445,7 +446,7 @@ impl Uint {
                 }
             }
         } else {
-            let table = mont.window_table(&base, &mut scratch);
+            let table = Secret::new(mont.window_table(&base, &mut scratch));
             for w in (0..exp.bits().div_ceil(WINDOW)).rev() {
                 for _ in 0..WINDOW {
                     mont.sqr(&acc, &mut tmp, &mut scratch);
@@ -882,7 +883,7 @@ impl Mont {
         let mut table = vec![0u64; 16 * k];
         table[..k].copy_from_slice(&self.one);
         table[k..2 * k].copy_from_slice(x);
-        let mut tmp = vec![0u64; k];
+        let mut tmp = Secret::new(vec![0u64; k]);
         for i in 2..16 {
             self.mul(&table[(i - 1) * k..i * k], x, &mut tmp, scratch);
             table[i * k..(i + 1) * k].copy_from_slice(&tmp);
@@ -982,7 +983,8 @@ mod tests {
     }
 
     /// The ladder's exponent copy, window table, base, selected entry, accumulator, spare accumulator and
-    /// scratch space, and the result, are all in guards (`secret_pow`), plus the padded base in `to_mont`.
+    /// scratch space, and the result, are all in guards (`secret_pow`), plus the padded base in `to_mont` and
+    /// the scratch product of `window_table`.
     /// `rsa_private_block` adds the re-check's scratch, padded input, base, accumulators, the re-encrypted
     /// block, and the result bytes. A guard removed from either lowers the count.
     #[test]
@@ -992,14 +994,14 @@ mod tests {
         let before = ct::observe::nonzero_drops();
         let _ = c.mod_exp_secret(&d, &n).unwrap();
         let ladder = ct::observe::nonzero_drops() - before;
-        // e, scratch, base, table, sel, acc, tmp, result, and `to_mont`'s padded base.
-        assert_eq!(ladder, 9);
+        // e, scratch, base, table, sel, acc, tmp, result, `to_mont`'s padded base and `window_table`'s product.
+        assert_eq!(ladder, 10);
         let before = ct::observe::nonzero_drops();
         let block = c.rsa_private_block(&d, &e, &n).unwrap();
         let all = ct::observe::nonzero_drops() - before;
-        // the ladder's 9 (its result is the `m` limbs, dropped inside), then scratch, padded, base, acc, tmp,
+        // the ladder's 10 (its result is the `m` limbs, dropped inside), then scratch, padded, base, acc, tmp,
         // back, back_bytes; the output block is still alive.
-        assert_eq!(all, 9 + 7);
+        assert_eq!(all, 10 + 7);
         let live = block.iter().any(|&b| b != 0);
         assert!(live);
         let before = ct::observe::nonzero_drops();

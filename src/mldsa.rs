@@ -70,7 +70,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::sync::atomic::{Ordering, compiler_fence};
 
-use crate::ct::{self, Secret};
+use crate::ct::{self, Secret, Wipe};
 use crate::error::{Error, Result};
 use crate::sha2::{Sha224, Sha256, Sha384, Sha512, Sha512_224, Sha512_256};
 use crate::sha3::{Sha3_224, Sha3_256, Sha3_384, Sha3_512, Shake128, Shake256};
@@ -333,6 +333,16 @@ fn wipe_i32(buf: &mut [i32]) {
     buf.fill(0);
     core::hint::black_box(&mut *buf);
     compiler_fence(Ordering::SeqCst);
+}
+
+impl Wipe for Poly {
+    fn wipe(&mut self) {
+        wipe_i32(self);
+    }
+    #[cfg(test)]
+    fn is_zero(&self) -> bool {
+        self.iter().all(|&b| b == 0)
+    }
 }
 
 /// A vector of polynomials, wiped when dropped. Public and secret values both use it; wiping a public one is harmless.
@@ -831,7 +841,7 @@ fn expand_mask(rho2: &Secret<[u8; 64]>, kappa: u32, p: &Params) -> Vector {
 }
 
 /// Algorithm 29, `SampleInBall`: the challenge `c` with `tau` coefficients `+-1` from the public commitment hash.
-fn sample_in_ball(ctilde: &[u8], tau: usize) -> Result<Poly> {
+fn sample_in_ball(ctilde: &[u8], tau: usize, c: &mut Poly) -> Result<()> {
     let mut xof = {
         let mut h = Shake256::new();
         h.absorb(ctilde);
@@ -841,7 +851,7 @@ fn sample_in_ball(ctilde: &[u8], tau: usize) -> Result<Poly> {
     xof.squeeze(&mut signs);
     let mut h = u64::from_le_bytes(signs);
     let mut drawn = 8usize;
-    let mut c = [0i32; N];
+    c.fill(0);
     for i in (N - tau)..N {
         let j = loop {
             if drawn >= SAMPLE_IN_BALL_MAX_OCTETS {
@@ -858,7 +868,10 @@ fn sample_in_ball(ctilde: &[u8], tau: usize) -> Result<Poly> {
         c[j] = 1 - 2 * (h & 1) as i32;
         h >>= 1;
     }
-    Ok(c)
+    ct::zeroize(&mut signs);
+    h = 0;
+    core::hint::black_box(&h);
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1112,9 +1125,11 @@ impl<'a> Signer<'a> {
         let (w, w1) = self.commitment(&y);
         // Step 15: c~ = H(mu || w1Encode(w1), lambda / 4); step 16: c = SampleInBall(c~).
         let w1e = Secret::new(w1_encode(&w1, p));
-        let mut ctilde = vec![0u8; p.ctilde];
+        // `c~` and the challenge of a rejected attempt are never published, so they are wiped with the rest.
+        let mut ctilde = Secret::new(vec![0u8; p.ctilde]);
         h_into(&[mu, &w1e], &mut ctilde);
-        let mut ch = sample_in_ball(&ctilde, p.tau)?;
+        let mut ch = Secret::new([0i32; N]);
+        sample_in_ball(&ctilde, p.tau, &mut ch)?;
         ntt(&mut ch);
 
         let mut z_norm = 0i32;
@@ -1251,8 +1266,8 @@ fn verify_core(p: &Params, pk: &[u8], mu: &[u8; 64], sig: &[u8]) -> Result<()> {
         return Err(BAD_SIGNATURE);
     }
     let a = expand_a(&rho, p.k, p.l)?;
-    let c = sample_in_ball(ctilde, p.tau)?;
-    let mut ch = c;
+    let mut ch = [0i32; N];
+    sample_in_ball(ctilde, p.tau, &mut ch)?;
     ntt(&mut ch);
     // z mod q in [0, q) for the NTT (the values are small and may be negative).
     let mut zh = Vector::zero(p.l);
@@ -1422,11 +1437,12 @@ impl PreHash {
 
 /// The formatted message of the pure interface: `M' = 0 || len(ctx) || ctx || M` (Algorithm 2, step 10; Algorithm 3,
 /// step 5). Refuses a context longer than 255 octets (Algorithm 2, steps 1 to 3).
-fn format_pure(ctx: &[u8], msg: &[u8]) -> Result<Vec<u8>> {
+fn format_pure(ctx: &[u8], msg: &[u8]) -> Result<Secret<Vec<u8>>> {
     if ctx.len() > 255 {
         return Err(CTX_TOO_LONG);
     }
-    let mut m = Vec::with_capacity(2 + ctx.len() + msg.len());
+    // A copy of the message: wiped by the guard, and at its final size so that no growth leaves another.
+    let mut m = Secret::new(Vec::with_capacity(2 + ctx.len() + msg.len()));
     m.push(0);
     m.push(ctx.len() as u8);
     m.extend_from_slice(ctx);
@@ -1435,12 +1451,12 @@ fn format_pure(ctx: &[u8], msg: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// The formatted message of `HashML-DSA`: `M' = 1 || len(ctx) || ctx || OID || PH(M)` (Algorithm 4, step 23).
-fn format_prehash(ctx: &[u8], msg: &[u8], ph: PreHash) -> Result<Vec<u8>> {
+fn format_prehash(ctx: &[u8], msg: &[u8], ph: PreHash) -> Result<Secret<Vec<u8>>> {
     if ctx.len() > 255 {
         return Err(CTX_TOO_LONG);
     }
-    let digest = ph.digest(msg);
-    let mut m = Vec::with_capacity(2 + ctx.len() + 11 + digest.len());
+    let digest = Secret::new(ph.digest(msg));
+    let mut m = Secret::new(Vec::with_capacity(2 + ctx.len() + 11 + digest.len()));
     m.push(1);
     m.push(ctx.len() as u8);
     m.extend_from_slice(ctx);
@@ -2562,4 +2578,27 @@ mod tests {
             assert!(attempt_rejected(p, 0, 0, p.gamma2, p.omega as u32 + 1));
         }
     }
+
+    /// The formatted message `M'` (a copy of the message) and, on every attempt, rejected ones included, the
+    /// commitment hash `c~` and the challenge are wiped.
+    #[test]
+    fn signing_wipes_the_message_copy_and_each_attempts_challenge() {
+        use crate::ct::observe;
+        let key = MlDsaKey::from_seed(ParameterSet::MlDsa44, &[5; 32]);
+        let msg = [6u8; 64];
+        // `M' = 0 || 0 || M`; each attempt wipes `w1Encode(w1)` (768 octets) and `c~` (32).
+        let (m_prime, per_attempt) = (2 + msg.len(), 768 + 32);
+        let (drops, octets) = (observe::nonzero_drops(), observe::vec_octets());
+        key.sign_deterministic(&msg, b"").unwrap();
+        let drops = observe::nonzero_drops() - drops;
+        let octets = observe::vec_octets() - octets;
+        assert_eq!((octets - m_prime) % per_attempt, 0, "{octets}");
+        let attempts = (octets - m_prime) / per_attempt;
+        assert!(attempts > 1, "the case must include a rejected attempt");
+        assert_eq!(drops, DROPS_PER_SIGNATURE + DROPS_PER_ATTEMPT * attempts);
+    }
+    /// `K` from the private key, `mu`, `rho''` and `M'`.
+    const DROPS_PER_SIGNATURE: usize = 4;
+    /// The `ExpandMask` output, `w1Encode(w1)`, `c~` and the challenge.
+    const DROPS_PER_ATTEMPT: usize = 4;
 }
