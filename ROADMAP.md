@@ -64,6 +64,26 @@ document; the section citations travel with the moved code and are recorded in `
 | [ok] | `pq.lms`: LM-OTS, LMS and HSS verification, and signing only through a state store that reserves before it signs | RFC 8554; SP 800-208 | `tests/pq.rs::lms` |
 | [ok] | `pq.xmss`: XMSS and XMSS^MT, with the same rule for state | RFC 8391; SP 800-208 | `tests/pq.rs::xmss` |
 
+## Self-tests (`selftest` feature, `docs/notes/fips-selftests.md`)
+
+| Status | Obligation | Anchor | Test |
+|---|---|---|---|
+| [ok] | `selftest.kats`: a known-answer test for every approved algorithm of the build, run one at a time or all at once | FIPS 140-3 IG 10.3.A | `tests/base.rs::selftest` |
+| [ok] | `selftest.detects`: a wrong bit in any input or expected value of a test is a failure | FIPS 140-3 IG 10.3.A; ISO/IEC 19790 AS10.01, AS10.02 as quoted there | `src/selftest.rs::a_corrupted_public_key_vector_is_detected_and_latched` |
+| [ok] | `selftest.error_state`: a failure latches, names the failed test, and no later test runs; without `fips-mode` nothing outside the module is gated | SP 800-140 section 6.10; FIPS 140-3 IG 10.3.D | `src/selftest.rs::the_error_state_latches_the_most_recent_failure_and_runs_nothing_more` |
+
+## FIPS mode (`fips-mode` feature, `docs/notes/fips-selftests.md`)
+
+**Not a FIPS 140-3 validation**: no certificate, no software integrity test.
+
+| Status | Obligation | Anchor | Test |
+|---|---|---|---|
+| [ok] | `fips.switch`: the feature alone changes nothing; the mode is entered at run time and cannot be left | this crate | `src/selftest/fips_tests.rs::without_the_switch_the_feature_changes_nothing` |
+| [ok] | `fips.first_use`: each approved service runs the self-tests of its algorithm before it first produces output | FIPS 140-3 IG 10.3.A GeneralNote4, GeneralNote8 | `src/selftest/fips_tests.rs::each_service_runs_its_self_test_before_first_use` |
+| [ok] | `fips.error_state`: after a failure no gated operation produces output | SP 800-140 section 6.10 (AS10.07); AS03.07 as cited in FIPS 140-3 IG 1.B (on hybrid modules) | `src/selftest/fips_tests.rs::a_failed_pair_wise_test_blocks_every_operation` |
+| [ok] | `fips.pct`: a generated key pair passes a pair-wise consistency test before it is returned | FIPS 140-3 IG 10.3.A Additional Comment 1 | `src/selftest/fips_tests.rs::every_generated_key_pair_is_tested_before_it_is_returned` |
+| [ok] | `fips.refusals`: algorithms, sizes and caller-chosen randomness that are not approved are refused | SP 800-131A r2; FIPS 186-5; FIPS 203; FIPS 204; FIPS 140-3 IG C.H, C.K, C.N, D.G | `tests/fips_mode.rs::uses_that_are_not_approved_are_refused` |
+
 ## Test vectors (M1 to M3, `docs/vectors.md`)
 
 | Status | Obligation | Anchor | Test |
@@ -96,3 +116,10 @@ document; the section citations travel with the moved code and are recorded in `
   implementation; another backend is something a consumer names. The interface itself (`docs/backends.md`: separate
   backend crates behind provider traits, written once a CNG prototype exists, outside `tlskit` 0.2.0) is recommended and
   not decided.
+- **D10, AES-GCM encryption in the FIPS mode.** The mode refuses `seal`, because the caller gives the nonce (IG C.H), so
+  nothing approved encrypts with GCM. A sealing type that owns the nonce (a protocol rule or a module counter) has to be
+  designed with `tlskit`. Not decided.
+- **D11, seeds and randomness in the FIPS mode.** Seed expansion (`generate_from_seed`, `MlDsaKey::from_seed`) is
+  refused although FIPS 203 and FIPS 204 allow keeping seeds, and the crate has no DRBG. Not decided.
+- **D12, a software integrity test.** Not built: it needs a module boundary and a built artifact
+  (`docs/notes/fips-selftests.md`). Nothing here is FIPS 140-3 validated.

@@ -475,33 +475,35 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/aead.rs` | public | - | 0 |
 | `src/aes.rs` | secret | 11 | 0 |
 | `src/bignum.rs` | secret | 84 | 1 |
-| `src/cbc.rs` | secret | 5 | 0 |
-| `src/chacha.rs` | secret | 23 | 1 |
+| `src/cbc.rs` | secret | 7 | 0 |
+| `src/chacha.rs` | secret | 27 | 1 |
 | `src/ct.rs` | secret | 10 | 0 |
-| `src/ecdsa.rs` | secret | 39 | 0 |
+| `src/ecdsa.rs` | secret | 47 | 0 |
 | `src/error.rs` | public | - | 0 |
-| `src/ffdhe.rs` | secret | 25 | 0 |
-| `src/gcm.rs` | secret | 23 | 1 |
+| `src/ffdhe.rs` | secret | 31 | 1 |
+| `src/fips.rs` | public | - | 0 |
+| `src/gcm.rs` | secret | 27 | 1 |
 | `src/hash.rs` | secret | 6 | 1 |
-| `src/hkdf.rs` | secret | 5 | 0 |
-| `src/hmac.rs` | secret | 1 | 1 |
+| `src/hkdf.rs` | secret | 9 | 0 |
+| `src/hmac.rs` | secret | 2 | 1 |
 | `src/lib.rs` | plan | - | 0 |
-| `src/lms.rs` | secret | 127 | 2 |
+| `src/lms.rs` | secret | 139 | 2 |
 | `src/md5.rs` | secret | 7 | 0 |
-| `src/mldsa.rs` | secret | 102 | 2 |
-| `src/mlkem.rs` | secret | 43 | 3 |
+| `src/mldsa.rs` | secret | 126 | 5 |
+| `src/mlkem.rs` | secret | 54 | 4 |
 | `src/mont.rs` | secret | 16 | 0 |
 | `src/p256.rs` | secret | 0 | 0 |
 | `src/p384.rs` | secret | 0 | 0 |
 | `src/p521.rs` | secret | 0 | 0 |
 | `src/random.rs` | public | - | 0 |
-| `src/rsa.rs` | secret | 108 | 4 |
+| `src/rsa.rs` | secret | 132 | 4 |
+| `src/selftest.rs` | public | - | 26 |
 | `src/sha1.rs` | secret | 1 | 0 |
 | `src/sha2.rs` | secret | 0 | 0 |
 | `src/sha3.rs` | secret | 17 | 0 |
-| `src/weier.rs` | secret | 29 | 0 |
-| `src/x25519.rs` | secret | 2 | 0 |
-| `src/xmss.rs` | secret | 54 | 1 |
+| `src/weier.rs` | secret | 35 | 1 |
+| `src/x25519.rs` | secret | 3 | 0 |
+| `src/xmss.rs` | secret | 62 | 1 |
 
 ## What `tests/timing.rs` and `tests/constant_time.rs` do and do not show
 
@@ -540,6 +542,13 @@ deterministic operation count (`Hmac::verify` hashes the same amount whatever th
   canonical blocks built from the public digest; both comparisons always run (`|`, not `||`) and neither input is secret. `digest_info_prefix_without_null` is a table of constants.
 * `rsa.rs` (+9 sites, +1 `ct::eq`): `verify_pkcs1_v15_raw` and `emsa_pkcs1_v15_raw` work on public values (a signature and what it must say); `sign_pkcs1_v15_raw` goes through the
   same `private_block` as the existing signers.
+
+## Added with the self-tests (`selftest`)
+
+* `selftest.rs` (class `public`): every key, seed and nonce in it is a published or fixed test value
+  (`docs/notes/fips-selftests.md`), so nothing it compares or branches on is secret. It uses `ct::eq` all the same. The
+  constants are in `src/selftest/vectors.rs`, which the inventory does not scan (it lists the files directly under
+  `src/`) and which holds no code.
 
 ## The `tlskit` ROADMAP rows this note closed
 
@@ -612,3 +621,12 @@ Read against the questions above when the signing half of `lms` (and, with it, o
 7. Not applicable (no RSA).
 8. The timing harness was not run: the claim is structural. The randomized message hash and the chain are not secret-dependent in time; the measured claim would need the harness extended to a signer.
 9. Inventory updated: `src/lms.rs` is class `secret` with 127 branch sites and 2 `ct::eq` sites (the verification half's comparisons); the signing half has none, it compares no secret.
+
+## Added with the FIPS mode (`fips-mode`)
+
+`src/fips.rs` holds gates and no secret: it reads the mode switch, the record of passed self-tests and the error state,
+all public. The gates added to the other modules branch on the switch, on lengths, on public key sizes, on the hash
+implementation in use and on the verdict of a self-test. Two compare a value that is secret or may be: ML-DSA refuses
+signing randomness other than 32 zero octets with `ct::eq`, and the pair-wise consistency tests of ECDH, FFDH and
+ML-KEM compare two shared secrets with `ct::eq`; the branch is on the verdict, which is public. Each gated function
+that a self-test needs was split into a gate and an `_unchecked` body; the bodies are unchanged.

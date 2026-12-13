@@ -180,6 +180,8 @@ impl Hash for Md5 {
     }
 
     fn finalize(mut self) -> Digest {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::forbid("FIPS mode: MD5 is not an approved hash");
         let bits = self.total.wrapping_mul(8).to_le_bytes();
         self.buf[self.used] = 0x80;
         self.used += 1;

@@ -147,6 +147,9 @@ impl ParameterSet {
 /// Why an ML-KEM operation refused its input (FIPS 203 sections 7.1 to 7.3). Carries no input octets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MlKemError {
+    /// The FIPS mode refused (the `fips-mode` feature, after `fips::enable`).
+    #[cfg(feature = "fips-mode")]
+    Fips(&'static str),
     /// The encapsulation key is not `384k + 32` octets (type check, section 7.2).
     EncapsulationKeyLength,
     /// An encapsulation key coefficient is not below `q`: `ByteEncode12(ByteDecode12(t)) != t` (modulus check,
@@ -163,6 +166,15 @@ pub enum MlKemError {
 }
 
 impl MlKemError {
+    /// The mode's refusal as an ML-KEM error.
+    #[cfg(feature = "fips-mode")]
+    fn from_fips(error: crate::error::Error) -> Self {
+        match error {
+            crate::error::Error::Fips(why) => Self::Fips(why),
+            _ => Self::Fips("FIPS mode: refused"),
+        }
+    }
+
     const fn message(self) -> &'static str {
         match self {
             Self::EncapsulationKeyLength => "ML-KEM encapsulation key has the wrong length",
@@ -175,6 +187,8 @@ impl MlKemError {
             }
             Self::CiphertextLength => "ML-KEM ciphertext has the wrong length",
             Self::RandomSource => "random source failed",
+            #[cfg(feature = "fips-mode")]
+            Self::Fips(why) => why,
         }
     }
 }
@@ -187,6 +201,10 @@ impl fmt::Display for MlKemError {
 
 impl From<MlKemError> for crate::error::Error {
     fn from(e: MlKemError) -> Self {
+        #[cfg(feature = "fips-mode")]
+        if let MlKemError::Fips(why) = e {
+            return Self::Fips(why);
+        }
         Self::Invalid(e.message())
     }
 }
@@ -918,6 +936,8 @@ impl DecapsulationKey {
     /// [`MlKemError::DecapsulationKeyLength`] if `bytes` is not `768k + 96` octets,
     /// [`MlKemError::DecapsulationKeyHash`] if `H(dk[384k : 768k + 32])` differs from `dk[768k + 32 : 768k + 64]`.
     pub fn from_bytes(params: ParameterSet, bytes: &[u8]) -> Result<Self, MlKemError> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::SHA3).map_err(MlKemError::from_fips)?;
         let k = params.k();
         if bytes.len() != params.decapsulation_key_len() {
             return Err(MlKemError::DecapsulationKeyLength);
@@ -995,15 +1015,63 @@ pub fn generate(
     params: ParameterSet,
     rng: &mut dyn Random,
 ) -> Result<(EncapsulationKey, DecapsulationKey), MlKemError> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::require(crate::fips::needs::MLKEM_KEYGEN).map_err(MlKemError::from_fips)?;
     let d = draw32(rng)?;
     let z = draw32(rng)?;
-    Ok(generate_from_seed(params, &d, &z))
+    let keys = generate_from_seed_unchecked(params, &d, &z);
+    #[cfg(feature = "fips-mode")]
+    check_new_keys(&keys.0, &keys.1, rng)?;
+    Ok(keys)
+}
+
+/// The pair-wise consistency test of a new key pair (IG 10.3.A Additional Comment 1): what is encapsulated to `ek` is
+/// what `dk` decapsulates.
+#[cfg(feature = "fips-mode")]
+pub(crate) fn pairwise_consistent(
+    ek: &EncapsulationKey,
+    dk: &DecapsulationKey,
+    m: &[u8; 32],
+) -> bool {
+    let (c, sent) = encapsulate_with_message_unchecked(ek, m);
+    decapsulate_unchecked(dk, &c).is_ok_and(|received| ct::eq(sent.as_bytes(), received.as_bytes()))
+}
+
+/// In the mode, tests a new key pair before it is handed out.
+#[cfg(feature = "fips-mode")]
+fn check_new_keys(
+    ek: &EncapsulationKey,
+    dk: &DecapsulationKey,
+    rng: &mut dyn Random,
+) -> Result<(), MlKemError> {
+    if !crate::fips::is_enabled() {
+        return Ok(());
+    }
+    let m = draw32(rng)?;
+    crate::fips::pairwise(
+        crate::selftest::Test::MlKemKeyGen,
+        pairwise_consistent(ek, dk, &m),
+    )
+    .map_err(MlKemError::from_fips)
 }
 
 /// `ML-KEM.KeyGen_internal(d, z)` (Algorithm 16): the key pair for a seed. Deterministic; the seed is as sensitive as
 /// the decapsulation key (section 7.1). For the known-answer tests and for re-expanding a stored seed only.
 #[must_use]
 pub fn generate_from_seed(
+    params: ParameterSet,
+    d: &[u8; 32],
+    z: &[u8; 32],
+) -> (EncapsulationKey, DecapsulationKey) {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::forbid(
+        "FIPS mode: ML-KEM.KeyGen_internal is not for applications (FIPS 203 section 3.3)",
+    );
+    generate_from_seed_unchecked(params, d, z)
+}
+
+/// [`generate_from_seed`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+pub(crate) fn generate_from_seed_unchecked(
     params: ParameterSet,
     d: &[u8; 32],
     z: &[u8; 32],
@@ -1025,14 +1093,28 @@ pub fn encapsulate(
     ek: &EncapsulationKey,
     rng: &mut dyn Random,
 ) -> Result<(Vec<u8>, SharedSecret), MlKemError> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::require(crate::fips::needs::MLKEM_ENCAPS).map_err(MlKemError::from_fips)?;
     let m = draw32(rng)?;
-    Ok(encapsulate_with_message(ek, &m))
+    Ok(encapsulate_with_message_unchecked(ek, &m))
 }
 
 /// `ML-KEM.Encaps_internal(ek, m)` (Algorithm 17): deterministic encapsulation of the message `m`. For the
 /// known-answer tests only; a repeated or guessable `m` gives a repeated or guessable shared secret.
 #[must_use]
 pub fn encapsulate_with_message(ek: &EncapsulationKey, m: &[u8; 32]) -> (Vec<u8>, SharedSecret) {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::forbid(
+        "FIPS mode: ML-KEM.Encaps_internal is not for applications (FIPS 203 section 3.3)",
+    );
+    encapsulate_with_message_unchecked(ek, m)
+}
+
+/// [`encapsulate_with_message`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+pub(crate) fn encapsulate_with_message_unchecked(
+    ek: &EncapsulationKey,
+    m: &[u8; 32],
+) -> (Vec<u8>, SharedSecret) {
     let (c, key) = by_params!(ek.params, encaps_internal, &ek.bytes, m);
     (c, SharedSecret(key))
 }
@@ -1044,6 +1126,16 @@ pub fn encapsulate_with_message(ek: &EncapsulationKey, m: &[u8; 32]) -> (Vec<u8>
 ///
 /// [`MlKemError::CiphertextLength`] if `ciphertext` is not `32(d_u k + d_v)` octets.
 pub fn decapsulate(dk: &DecapsulationKey, ciphertext: &[u8]) -> Result<SharedSecret, MlKemError> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::require(crate::fips::needs::MLKEM_DECAPS).map_err(MlKemError::from_fips)?;
+    decapsulate_unchecked(dk, ciphertext)
+}
+
+/// [`decapsulate`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+pub(crate) fn decapsulate_unchecked(
+    dk: &DecapsulationKey,
+    ciphertext: &[u8],
+) -> Result<SharedSecret, MlKemError> {
     if ciphertext.len() != dk.params.ciphertext_len() {
         return Err(MlKemError::CiphertextLength);
     }

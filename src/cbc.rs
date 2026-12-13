@@ -17,6 +17,8 @@ const BATCH: usize = 32;
 ///
 /// [`Error::Invalid`] unless the length of `buf` is a multiple of 16.
 pub fn encrypt_in_place(aes: &Aes, iv: &[u8; 16], buf: &mut [u8]) -> Result<(), Error> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::require(crate::fips::needs::AES_ENCRYPT)?;
     if buf.len() % BLOCK_LEN != 0 {
         return Err(Error::Invalid(
             "CBC length not a multiple of the block size",
@@ -42,6 +44,8 @@ pub fn encrypt_in_place(aes: &Aes, iv: &[u8; 16], buf: &mut [u8]) -> Result<(), 
 ///
 /// [`Error::Invalid`] unless the length of `buf` is a multiple of 16.
 pub fn decrypt_in_place(aes: &Aes, iv: &[u8; 16], buf: &mut [u8]) -> Result<(), Error> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::require(crate::fips::needs::AES_DECRYPT)?;
     if buf.len() % BLOCK_LEN != 0 {
         return Err(Error::Invalid(
             "CBC length not a multiple of the block size",

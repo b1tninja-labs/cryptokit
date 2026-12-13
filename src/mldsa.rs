@@ -1456,6 +1456,8 @@ fn format_prehash(ctx: &[u8], msg: &[u8], ph: PreHash) -> Result<Vec<u8>> {
 ///
 /// [`Error::TooLong`] when `ctx` is longer than 255 octets.
 pub fn compute_mu(tr: &[u8; 64], ctx: &[u8], msg: &[u8]) -> Result<[u8; 64]> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::require(crate::fips::needs::SHA3)?;
     let m = format_pure(ctx, msg)?;
     let mut mu = [0u8; 64];
     h_into(&[tr, &m], &mut mu);
@@ -1468,6 +1470,8 @@ pub fn compute_mu(tr: &[u8; 64], ctx: &[u8], msg: &[u8]) -> Result<[u8; 64]> {
 ///
 /// [`Error::TooLong`] when `ctx` is longer than 255 octets.
 pub fn compute_mu_prehash(tr: &[u8; 64], ctx: &[u8], msg: &[u8], ph: PreHash) -> Result<[u8; 64]> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::require(crate::fips::needs::SHA3)?;
     let m = format_prehash(ctx, msg, ph)?;
     let mut mu = [0u8; 64];
     h_into(&[tr, &m], &mut mu);
@@ -1554,8 +1558,15 @@ impl PublicKey {
     /// [`Error::TooLong`] for a context over 255 octets, [`Error::Invalid`] for a signature of the wrong length, a
     /// malformed hint or a signature that does not verify.
     pub fn verify(&self, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<()> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::MLDSA_VERIFY)?;
+        self.verify_unchecked(msg, ctx, sig)
+    }
+
+    /// [`verify`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn verify_unchecked(&self, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<()> {
         let m = format_pure(ctx, msg)?;
-        self.verify_internal(&m, sig)
+        self.verify_internal_unchecked(&m, sig)
     }
 
     /// `HashML-DSA.Verify` (Algorithm 5).
@@ -1564,8 +1575,15 @@ impl PublicKey {
     ///
     /// As [`verify`](Self::verify).
     pub fn verify_prehash(&self, msg: &[u8], ctx: &[u8], ph: PreHash, sig: &[u8]) -> Result<()> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::MLDSA_VERIFY)?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            ph.is_strong_enough_for(self.parameter_set()),
+            "FIPS mode: the pre-hash is weaker than the parameter set (FIPS 204 section 5.4)",
+        )?;
         let m = format_prehash(ctx, msg, ph)?;
-        self.verify_internal(&m, sig)
+        self.verify_internal_unchecked(&m, sig)
     }
 
     /// `ML-DSA.Verify_internal` (Algorithm 8) over a formatted message `M'`.
@@ -1574,6 +1592,16 @@ impl PublicKey {
     ///
     /// [`Error::Invalid`] as for [`verify`](Self::verify).
     pub fn verify_internal(&self, m_prime: &[u8], sig: &[u8]) -> Result<()> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: ML-DSA internal interfaces are not for applications (FIPS 204 section 6)",
+        )?;
+        self.verify_internal_unchecked(m_prime, sig)
+    }
+
+    /// [`verify_internal`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn verify_internal_unchecked(&self, m_prime: &[u8], sig: &[u8]) -> Result<()> {
         let mut mu = [0u8; 64];
         h_into(&[&self.tr(), m_prime], &mut mu);
         verify_core(self.set.params(), &self.bytes, &mu, sig)
@@ -1585,6 +1613,8 @@ impl PublicKey {
     ///
     /// [`Error::Invalid`] as for [`verify`](Self::verify).
     pub fn verify_mu(&self, mu: &[u8; 64], sig: &[u8]) -> Result<()> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::MLDSA_VERIFY)?;
         verify_core(self.set.params(), &self.bytes, mu, sig)
     }
 }
@@ -1631,9 +1661,36 @@ impl MlDsaKey {
         set: ParameterSet,
         rng: &mut impl FnMut(&mut [u8]) -> Result<()>,
     ) -> Result<Self> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::MLDSA_KEYGEN)?;
         let mut xi = Secret::new([0u8; 32]);
         rng(&mut xi[..])?;
-        Ok(Self::from_seed(set, &xi))
+        let key = Self::try_from_seed_unchecked(set, &xi)?;
+        #[cfg(feature = "fips-mode")]
+        key.check_new_key()?;
+        Ok(key)
+    }
+
+    /// In the mode, the pair-wise consistency test of a new key (IG 10.3.A Additional Comment 1): it signs, and its
+    /// public key verifies.
+    #[cfg(feature = "fips-mode")]
+    fn check_new_key(&self) -> Result<()> {
+        if !crate::fips::is_enabled() {
+            return Ok(());
+        }
+        crate::fips::pairwise(
+            crate::selftest::Test::MlDsaKeyGen,
+            self.signs_for(&self.public),
+        )
+    }
+
+    /// Whether `public` verifies a signature of this key.
+    #[cfg(feature = "fips-mode")]
+    pub(crate) fn signs_for(&self, public: &PublicKey) -> bool {
+        const MESSAGE: &[u8] = b"pair-wise consistency test";
+        format_pure(&[], MESSAGE)
+            .and_then(|m| self.sign_internal_unchecked(&m, &[0; 32]))
+            .is_ok_and(|signature| public.verify_unchecked(MESSAGE, &[], &signature).is_ok())
     }
 
     /// `ML-DSA.KeyGen_internal` (Algorithm 6) from the seed `xi`.
@@ -1644,7 +1701,11 @@ impl MlDsaKey {
     /// function panics rather than return a key (use [`try_from_seed`](Self::try_from_seed) to receive the error).
     #[must_use]
     pub fn from_seed(set: ParameterSet, xi: &[u8; 32]) -> Self {
-        Self::try_from_seed(set, xi).expect("ML-DSA sampling bound reached")
+        #[cfg(feature = "fips-mode")]
+        crate::fips::forbid(
+            "FIPS mode: ML-DSA.KeyGen_internal is not for applications (FIPS 204 section 6); use generate",
+        );
+        Self::try_from_seed_unchecked(set, xi).expect("ML-DSA sampling bound reached")
     }
 
     /// As [`from_seed`](Self::from_seed), returning the error of the sampling bounds of Appendix C instead of panicking.
@@ -1653,6 +1714,16 @@ impl MlDsaKey {
     ///
     /// [`Error::Invalid`] when a rejection sampler reaches its bound (probability about `2^-256`).
     pub fn try_from_seed(set: ParameterSet, xi: &[u8; 32]) -> Result<Self> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: ML-DSA.KeyGen_internal is not for applications (FIPS 204 section 6); use generate",
+        )?;
+        Self::try_from_seed_unchecked(set, xi)
+    }
+
+    /// [`try_from_seed`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn try_from_seed_unchecked(set: ParameterSet, xi: &[u8; 32]) -> Result<Self> {
         let g = keygen_internal(set.params(), xi)?;
         let mut seed = Secret::new([0u8; 32]);
         seed.copy_from_slice(xi);
@@ -1673,6 +1744,8 @@ impl MlDsaKey {
     ///
     /// [`Error::Invalid`] for a wrong length or an inconsistent key.
     pub fn from_private_key_bytes(set: ParameterSet, sk: &[u8]) -> Result<Self> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::SHA3)?;
         let p = set.params();
         if sk.len() != p.sk_len() {
             return Err(Error::Invalid("ML-DSA private key length"));
@@ -1749,10 +1822,12 @@ impl MlDsaKey {
         ctx: &[u8],
         rng: &mut impl FnMut(&mut [u8]) -> Result<()>,
     ) -> Result<Vec<u8>> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::MLDSA_SIGN)?;
         let m = format_pure(ctx, msg)?;
         let mut rnd = Secret::new([0u8; 32]);
         rng(&mut rnd[..])?;
-        self.sign_internal(&m, &rnd)
+        self.sign_internal_unchecked(&m, &rnd)
     }
 
     /// `ML-DSA.Sign` with the deterministic variant: `rnd` is 32 zero octets (Algorithm 2, step 4).
@@ -1770,8 +1845,15 @@ impl MlDsaKey {
     ///
     /// As [`sign_deterministic`](Self::sign_deterministic).
     pub fn sign_with_rnd(&self, msg: &[u8], ctx: &[u8], rnd: &[u8; 32]) -> Result<Vec<u8>> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::MLDSA_SIGN)?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            crate::ct::eq(rnd, &[0; 32]),
+            "FIPS mode: ML-DSA takes no signing randomness from the caller; use sign or sign_deterministic",
+        )?;
         let m = format_pure(ctx, msg)?;
-        self.sign_internal(&m, rnd)
+        self.sign_internal_unchecked(&m, rnd)
     }
 
     /// `HashML-DSA.Sign` (Algorithm 4) with a given `rnd` (32 zero octets for the deterministic variant).
@@ -1786,8 +1868,20 @@ impl MlDsaKey {
         ph: PreHash,
         rnd: &[u8; 32],
     ) -> Result<Vec<u8>> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::MLDSA_SIGN)?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            crate::ct::eq(rnd, &[0; 32]),
+            "FIPS mode: ML-DSA takes no signing randomness from the caller; use sign or sign_deterministic",
+        )?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            ph.is_strong_enough_for(self.set),
+            "FIPS mode: the pre-hash is weaker than the parameter set (FIPS 204 section 5.4)",
+        )?;
         let m = format_prehash(ctx, msg, ph)?;
-        self.sign_internal(&m, rnd)
+        self.sign_internal_unchecked(&m, rnd)
     }
 
     /// `ML-DSA.Sign_internal` (Algorithm 7) over a formatted message `M'`. FIPS 204 section 6 says the internal
@@ -1798,7 +1892,21 @@ impl MlDsaKey {
     ///
     /// [`Error::Invalid`] if the rejection loop reaches [`MAX_SIGN_ATTEMPTS`].
     pub fn sign_internal(&self, m_prime: &[u8], rnd: &[u8; 32]) -> Result<Vec<u8>> {
-        self.sign_internal_bounded(m_prime, rnd, MAX_SIGN_ATTEMPTS)
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: ML-DSA internal interfaces are not for applications (FIPS 204 section 6)",
+        )?;
+        self.sign_internal_unchecked(m_prime, rnd)
+    }
+
+    /// [`sign_internal`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn sign_internal_unchecked(
+        &self,
+        m_prime: &[u8],
+        rnd: &[u8; 32],
+    ) -> Result<Vec<u8>> {
+        self.sign_internal_bounded_unchecked(m_prime, rnd, MAX_SIGN_ATTEMPTS)
     }
 
     /// As [`sign_internal`](Self::sign_internal) with an explicit bound on the attempts of the rejection loop (a test
@@ -1808,6 +1916,21 @@ impl MlDsaKey {
     ///
     /// [`Error::Invalid`] if the loop does not finish within `max_attempts` attempts.
     pub fn sign_internal_bounded(
+        &self,
+        m_prime: &[u8],
+        rnd: &[u8; 32],
+        max_attempts: u32,
+    ) -> Result<Vec<u8>> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: ML-DSA internal interfaces are not for applications (FIPS 204 section 6)",
+        )?;
+        self.sign_internal_bounded_unchecked(m_prime, rnd, max_attempts)
+    }
+
+    /// [`sign_internal_bounded`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn sign_internal_bounded_unchecked(
         &self,
         m_prime: &[u8],
         rnd: &[u8; 32],
@@ -1823,6 +1946,13 @@ impl MlDsaKey {
     ///
     /// [`Error::Invalid`] if the rejection loop reaches [`MAX_SIGN_ATTEMPTS`].
     pub fn sign_mu(&self, mu: &[u8; 64], rnd: &[u8; 32]) -> Result<Vec<u8>> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::MLDSA_SIGN)?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            crate::ct::eq(rnd, &[0; 32]),
+            "FIPS mode: ML-DSA takes no signing randomness from the caller; use sign or sign_deterministic",
+        )?;
         let parts = sk_decode(self.set.params(), &self.sk);
         sign_core(self.set.params(), &parts, mu, rnd, MAX_SIGN_ATTEMPTS)
     }

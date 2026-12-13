@@ -1,0 +1,1029 @@
+//! Cryptographic algorithm self-tests (CASTs): a known-answer test per approved algorithm, modelled on FIPS 140-3
+//! Implementation Guidance 10.3.A, and a latched error state.
+//!
+//! This is not FIPS 140-3 validation, which applies to one built module tested by an accredited laboratory, and these
+//! tests alone do not make this crate conform to FIPS 140-3. `docs/notes/fips-selftests.md` maps each test to the
+//! guidance and lists what is missing.
+//!
+//! What a caller gets:
+//!
+//! * one function per test (such as `sha256` or `aes_encrypt`), present when the algorithm's feature is on;
+//! * [`run`] and [`run_all`], usable as a self-test on demand, and [`TESTS`], the tests of this build;
+//! * [`status`]: once a test has failed, the error state stays for the life of the program. Every later call of this
+//!   module returns the failed test and runs nothing.
+//!
+//! What a caller does **not** get from this feature: nothing runs by itself, and no other module of this crate looks at
+//! the error state. The caller runs the tests before it uses an algorithm and stops using the crate when one fails. The
+//! `fips-mode` feature (module `fips`) adds gating on both, for a caller that asks for it. The tests compare the answer
+//! here, inside this module; a panic in the code under test is not caught.
+//!
+//! The keys, seeds and nonces of the tests are published or fixed test values. They protect nothing, and a signature of
+//! a stateful test key uses the same one-time key every time, which is harmless only because the key is public.
+
+// a build with no algorithm has no vector, and so uses none of the macros
+#![cfg_attr(not(feature = "full"), allow(unused_macros))]
+
+use core::fmt;
+use core::sync::atomic::{AtomicU32, Ordering};
+
+use crate::ct;
+
+/// The number of octets a hexadecimal literal stands for.
+const fn hex_len(s: &str) -> usize {
+    assert!(s.len() % 2 == 0, "odd number of hexadecimal digits");
+    s.len() / 2
+}
+
+/// Decodes a hexadecimal literal at compile time; a malformed one does not compile.
+const fn hex<const N: usize>(s: &str) -> [u8; N] {
+    const fn nibble(c: u8) -> u8 {
+        match c {
+            b'0'..=b'9' => c - b'0',
+            b'a'..=b'f' => c - b'a' + 10,
+            _ => panic!("not a lower-case hexadecimal digit"),
+        }
+    }
+    let s = s.as_bytes();
+    assert!(s.len() == 2 * N, "length of a hexadecimal literal");
+    let mut out = [0u8; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = (nibble(s[2 * i]) << 4) | nibble(s[2 * i + 1]);
+        i += 1;
+    }
+    out
+}
+
+macro_rules! hx {
+    ($s:literal) => {{
+        const BYTES: [u8; hex_len($s)] = hex($s);
+        &BYTES
+    }};
+}
+
+/// The inputs and expected outputs of one kind of test.
+macro_rules! vector {
+    ($(#[$cfg:meta])* $name:ident { $($field:ident),+ }) => {
+        $(#[$cfg])*
+        #[derive(Clone, Copy)]
+        struct $name<'a> {
+            $($field: &'a [u8]),+
+        }
+
+        $(#[$cfg])*
+        #[cfg(test)]
+        impl<'a> $name<'a> {
+            /// Every input and expected output, for the test that each of them matters.
+            fn fields(&mut self) -> alloc::vec::Vec<(&'static str, &mut &'a [u8])> {
+                alloc::vec![$((stringify!($field), &mut self.$field)),+]
+            }
+        }
+    };
+}
+
+vector!(
+    #[cfg(any(feature = "sha1", feature = "sha2", feature = "sha3"))]
+    Digest { input, output }
+);
+vector!(
+    #[cfg(all(feature = "hmac", any(feature = "sha1", feature = "sha2")))]
+    Mac { key, data, tag }
+);
+vector!(
+    #[cfg(all(feature = "hkdf", any(feature = "sha1", feature = "sha2")))]
+    Kdf {
+        ikm,
+        salt,
+        info,
+        prk,
+        okm
+    }
+);
+vector!(
+    #[cfg(feature = "aes")]
+    Block {
+        key,
+        plaintext,
+        ciphertext
+    }
+);
+vector!(
+    #[cfg(feature = "gcm")]
+    Gcm {
+        key,
+        nonce,
+        aad,
+        plaintext,
+        ciphertext,
+        tag
+    }
+);
+vector!(
+    #[cfg(feature = "rsa")]
+    RsaSign {
+        n,
+        e,
+        d,
+        digest,
+        signature
+    }
+);
+vector!(
+    #[cfg(feature = "rsa")]
+    RsaVerify {
+        n,
+        e,
+        digest,
+        signature
+    }
+);
+/// The one published ECDSA example, from which each ECDSA test takes its parts.
+#[cfg(feature = "ecc")]
+struct Ecdsa<'a> {
+    private: &'a [u8],
+    public: &'a [u8],
+    nonce: &'a [u8],
+    digest: &'a [u8],
+    signature: &'a [u8],
+}
+vector!(
+    #[cfg(feature = "ecc")]
+    EcdsaSign {
+        private,
+        nonce,
+        digest,
+        signature
+    }
+);
+vector!(
+    #[cfg(all(feature = "ecc", feature = "hmac", feature = "sha2"))]
+    EcdsaDeterministic {
+        private,
+        digest,
+        signature
+    }
+);
+vector!(
+    #[cfg(feature = "ecc")]
+    EcdsaVerify {
+        public,
+        digest,
+        signature
+    }
+);
+vector!(
+    #[cfg(any(feature = "ecc", feature = "ffdh"))]
+    Agreement {
+        private,
+        peer,
+        shared
+    }
+);
+vector!(
+    #[cfg(feature = "mlkem")]
+    KemKeygen { d, z, dk }
+);
+vector!(
+    #[cfg(feature = "mlkem")]
+    KemEncaps { ek, m, c, k }
+);
+vector!(
+    #[cfg(feature = "mlkem")]
+    KemDecaps {
+        dk,
+        c,
+        k,
+        dk_reject,
+        c_reject,
+        k_reject
+    }
+);
+vector!(
+    #[cfg(feature = "mldsa")]
+    DsaKeygen { seed, sk }
+);
+vector!(
+    #[cfg(feature = "mldsa")]
+    DsaSign {
+        seed,
+        message,
+        signature_sha256
+    }
+);
+vector!(
+    #[cfg(feature = "mldsa")]
+    DsaVerify {
+        pk,
+        message,
+        context,
+        signature
+    }
+);
+vector!(
+    #[cfg(feature = "lms")]
+    HssKeygen {
+        seed,
+        id,
+        public_key
+    }
+);
+vector!(
+    #[cfg(feature = "lms")]
+    HssSign {
+        seed0,
+        id0,
+        seed1,
+        id1,
+        message,
+        randomizer,
+        signature_sha256
+    }
+);
+vector!(
+    #[cfg(feature = "xmss")]
+    XmssKeygen {
+        s_xmss,
+        seed,
+        public_key
+    }
+);
+vector!(
+    #[cfg(feature = "xmss")]
+    XmssSign {
+        sk_prf,
+        s_xmss,
+        seed,
+        message,
+        signature_sha256
+    }
+);
+vector!(
+    #[cfg(any(feature = "lms", feature = "xmss"))]
+    Signed {
+        public_key,
+        message,
+        signature
+    }
+);
+
+mod vectors;
+
+/// The vectors of tests that share a published example: each takes the parts it uses.
+#[cfg(feature = "rsa")]
+const RSA_VERIFY: RsaVerify<'static> = RsaVerify {
+    n: vectors::RSA2048.n,
+    e: vectors::RSA2048.e,
+    digest: vectors::RSA2048.digest,
+    signature: vectors::RSA2048.signature,
+};
+#[cfg(feature = "ecc")]
+const ECDSA_SIGN: EcdsaSign<'static> = EcdsaSign {
+    private: vectors::ECDSA_P256.private,
+    nonce: vectors::ECDSA_P256.nonce,
+    digest: vectors::ECDSA_P256.digest,
+    signature: vectors::ECDSA_P256.signature,
+};
+#[cfg(all(feature = "ecc", feature = "hmac", feature = "sha2"))]
+const ECDSA_DETERMINISTIC: EcdsaDeterministic<'static> = EcdsaDeterministic {
+    private: vectors::ECDSA_P256.private,
+    digest: vectors::ECDSA_P256.digest,
+    signature: vectors::ECDSA_P256.signature,
+};
+#[cfg(feature = "ecc")]
+const ECDSA_VERIFY: EcdsaVerify<'static> = EcdsaVerify {
+    public: vectors::ECDSA_P256.public,
+    digest: vectors::ECDSA_P256.digest,
+    signature: vectors::ECDSA_P256.signature,
+};
+
+#[cfg(all(feature = "hkdf", feature = "sha1", not(feature = "sha2")))]
+use self::vectors::HKDF_SHA1 as HKDF;
+#[cfg(all(feature = "hkdf", feature = "sha2"))]
+use self::vectors::HKDF_SHA256 as HKDF;
+#[cfg(all(feature = "hmac", feature = "sha1", not(feature = "sha2")))]
+use self::vectors::HMAC_SHA1 as HMAC;
+/// The hash under the HMAC and HKDF tests: SHA-256, or SHA-1 in a build without SHA-2.
+#[cfg(all(feature = "hmac", feature = "sha2"))]
+use self::vectors::HMAC_SHA256 as HMAC;
+#[cfg(all(feature = "hmac", feature = "sha1", not(feature = "sha2")))]
+use crate::sha1::Sha1 as MacHash;
+#[cfg(all(feature = "hmac", feature = "sha2"))]
+use crate::sha2::Sha256 as MacHash;
+
+/// The comparisons of the tests. Each returns whether the module computed the expected answer.
+mod check {
+    #[allow(
+        clippy::wildcard_imports,
+        reason = "the vector types, whichever the features leave"
+    )]
+    use super::*;
+
+    #[cfg(feature = "sha1")]
+    pub(super) fn sha1(v: &Digest<'_>) -> bool {
+        use crate::hash::Hash;
+        let mut hash = crate::sha1::Sha1::new();
+        hash.update(v.input);
+        ct::eq(hash.finalize_unchecked().as_bytes(), v.output)
+    }
+
+    #[cfg(feature = "sha2")]
+    pub(super) fn sha256(v: &Digest<'_>) -> bool {
+        use crate::hash::Hash;
+        let mut hash = crate::sha2::Sha256::new();
+        hash.update(v.input);
+        ct::eq(hash.finalize_unchecked().as_bytes(), v.output)
+    }
+
+    #[cfg(feature = "sha2")]
+    pub(super) fn sha512(v: &Digest<'_>) -> bool {
+        use crate::hash::Hash;
+        let mut hash = crate::sha2::Sha512::new();
+        hash.update(v.input);
+        ct::eq(hash.finalize_unchecked().as_bytes(), v.output)
+    }
+
+    #[cfg(feature = "sha3")]
+    pub(super) fn shake256(v: &Digest<'_>) -> bool {
+        let mut out = [0u8; 32];
+        let mut shake = crate::sha3::Shake256::new();
+        shake.absorb(v.input);
+        shake.finalize_xof_unchecked().squeeze_unchecked(&mut out);
+        ct::eq(&out, v.output)
+    }
+
+    #[cfg(all(feature = "hmac", any(feature = "sha1", feature = "sha2")))]
+    pub(super) fn hmac(v: &Mac<'_>) -> bool {
+        let mut hmac = crate::hmac::Hmac::<MacHash>::new_unchecked(v.key);
+        hmac.update(v.data);
+        ct::eq(hmac.finalize_unchecked().as_bytes(), v.tag)
+    }
+
+    #[cfg(all(feature = "hkdf", any(feature = "sha1", feature = "sha2")))]
+    pub(super) fn hkdf(v: &Kdf<'_>) -> bool {
+        let prk = crate::hkdf::extract_unchecked::<MacHash>(v.salt, v.ikm);
+        let mut okm = alloc::vec![0u8; v.okm.len()];
+        ct::eq(prk.as_bytes(), v.prk)
+            && crate::hkdf::expand_unchecked::<MacHash>(prk.as_bytes(), v.info, &mut okm).is_ok()
+            && ct::eq(&okm, v.okm)
+    }
+
+    #[cfg(feature = "aes")]
+    fn block(key: &[u8], input: &[u8], expected: &[u8], decrypt: bool) -> bool {
+        let (Ok(aes), Ok(mut block)) = (crate::aes::Aes::new(key), <[u8; 16]>::try_from(input))
+        else {
+            return false;
+        };
+        if decrypt {
+            aes.decrypt_blocks_unchecked(core::slice::from_mut(&mut block));
+        } else {
+            aes.encrypt_blocks_unchecked(core::slice::from_mut(&mut block));
+        }
+        ct::eq(&block, expected)
+    }
+
+    #[cfg(feature = "aes")]
+    pub(super) fn aes_encrypt(v: &Block<'_>) -> bool {
+        block(v.key, v.plaintext, v.ciphertext, false)
+    }
+
+    #[cfg(feature = "aes")]
+    pub(super) fn aes_decrypt(v: &Block<'_>) -> bool {
+        block(v.key, v.ciphertext, v.plaintext, true)
+    }
+
+    #[cfg(feature = "gcm")]
+    pub(super) fn gcm_encrypt(v: &Gcm<'_>) -> bool {
+        let Ok(gcm) = crate::gcm::Aes128Gcm::new(v.key) else {
+            return false;
+        };
+        let mut data = v.plaintext.to_vec();
+        let mut tag = [0u8; 16];
+        gcm.seal_unchecked(v.nonce, v.aad, &mut data, &mut tag)
+            .is_ok()
+            && ct::eq(&data, v.ciphertext)
+            && ct::eq(&tag, v.tag)
+    }
+
+    #[cfg(feature = "gcm")]
+    pub(super) fn gcm_decrypt(v: &Gcm<'_>) -> bool {
+        let Ok(gcm) = crate::gcm::Aes128Gcm::new(v.key) else {
+            return false;
+        };
+        let mut data = v.ciphertext.to_vec();
+        gcm.open_unchecked(v.nonce, v.aad, &mut data, v.tag).is_ok() && ct::eq(&data, v.plaintext)
+    }
+
+    #[cfg(feature = "rsa")]
+    pub(super) fn rsa_sign(v: &RsaSign<'_>) -> bool {
+        use crate::rsa::{HashAlg, RsaPrivateKey};
+        RsaPrivateKey::from_be_bytes(v.n, v.e, v.d)
+            .and_then(|key| key.sign_pkcs1_v15_unchecked(HashAlg::Sha256, v.digest))
+            .is_ok_and(|signature| ct::eq(&signature, v.signature))
+    }
+
+    #[cfg(feature = "rsa")]
+    pub(super) fn rsa_verify(v: &RsaVerify<'_>) -> bool {
+        use crate::rsa::{HashAlg, RsaPublicKey};
+        RsaPublicKey::from_be_bytes(v.n, v.e)
+            .and_then(|key| {
+                key.verify_pkcs1_v15_with_policy_unchecked(
+                    HashAlg::Sha256,
+                    v.digest,
+                    v.signature,
+                    crate::rsa::RsaVerifyPolicy::Strict,
+                )
+            })
+            .is_ok()
+    }
+
+    #[cfg(feature = "ecc")]
+    pub(super) fn ecdsa_sign(v: &EcdsaSign<'_>) -> bool {
+        crate::p256::SecretKey::from_bytes(v.private)
+            .and_then(|key| crate::ecdsa::p256::sign_with_nonce_unchecked(&key, v.digest, v.nonce))
+            .is_ok_and(|signature| ct::eq(&signature, v.signature))
+    }
+
+    #[cfg(all(feature = "ecc", feature = "hmac", feature = "sha2"))]
+    pub(super) fn ecdsa_sign_deterministic(v: &EcdsaDeterministic<'_>) -> bool {
+        /// RFC 6979 takes its HMAC from the caller; this is the crate's HMAC-SHA-256.
+        struct HmacSha256;
+        impl crate::ecdsa::Hmac for HmacSha256 {
+            fn output_len(&self) -> usize {
+                32
+            }
+            fn mac(&self, key: &[u8], parts: &[&[u8]]) -> alloc::vec::Vec<u8> {
+                let mut hmac = crate::hmac::Hmac::<crate::sha2::Sha256>::new_unchecked(key);
+                for part in parts {
+                    hmac.update(part);
+                }
+                hmac.finalize_unchecked().as_bytes().to_vec()
+            }
+        }
+        crate::p256::SecretKey::from_bytes(v.private)
+            .and_then(|key| {
+                crate::ecdsa::p256::sign_deterministic_unchecked(&key, v.digest, &HmacSha256)
+            })
+            .is_ok_and(|signature| ct::eq(&signature, v.signature))
+    }
+
+    #[cfg(feature = "ecc")]
+    pub(super) fn ecdsa_verify(v: &EcdsaVerify<'_>) -> bool {
+        crate::p256::PublicKey::from_sec1_uncompressed(v.public)
+            .and_then(|key| crate::ecdsa::p256::verify_unchecked(&key, v.digest, v.signature))
+            .is_ok()
+    }
+
+    #[cfg(feature = "ecc")]
+    pub(super) fn ecdh(v: &Agreement<'_>) -> bool {
+        let (Ok(private), Ok(peer)) = (
+            crate::p256::SecretKey::from_bytes(v.private),
+            crate::p256::PublicKey::from_sec1_uncompressed(v.peer),
+        ) else {
+            return false;
+        };
+        crate::p256::ecdh_unchecked(&private, &peer).is_ok_and(|z| ct::eq(z.as_bytes(), v.shared))
+    }
+
+    #[cfg(feature = "ffdh")]
+    pub(super) fn ffdh(v: &Agreement<'_>) -> bool {
+        use crate::ffdhe::{Group, PublicKey, SecretKey, agree_unchecked};
+        let (Ok(private), Ok(peer)) = (
+            SecretKey::from_random_octets_unchecked(Group::Ffdhe2048, v.private),
+            PublicKey::from_bytes(Group::Ffdhe2048, v.peer),
+        ) else {
+            return false;
+        };
+        agree_unchecked(&private, &peer).is_ok_and(|z| ct::eq(z.as_bytes(), v.shared))
+    }
+
+    #[cfg(feature = "mlkem")]
+    pub(super) fn mlkem_keygen(v: &KemKeygen<'_>) -> bool {
+        use crate::mlkem::{ParameterSet, generate_from_seed_unchecked};
+        let (Ok(d), Ok(z)) = (v.d.try_into(), v.z.try_into()) else {
+            return false;
+        };
+        let (_, dk) = generate_from_seed_unchecked(ParameterSet::MlKem512, d, z);
+        ct::eq(dk.as_bytes(), v.dk)
+    }
+
+    #[cfg(feature = "mlkem")]
+    pub(super) fn mlkem_encaps(v: &KemEncaps<'_>) -> bool {
+        use crate::mlkem::{EncapsulationKey, ParameterSet, encapsulate_with_message_unchecked};
+        let (Ok(ek), Ok(m)) = (
+            EncapsulationKey::from_bytes(ParameterSet::MlKem512, v.ek),
+            v.m.try_into(),
+        ) else {
+            return false;
+        };
+        let (c, k) = encapsulate_with_message_unchecked(&ek, m);
+        ct::eq(&c, v.c) && ct::eq(k.as_bytes(), v.k)
+    }
+
+    #[cfg(feature = "mlkem")]
+    pub(super) fn mlkem_decaps(v: &KemDecaps<'_>) -> bool {
+        use crate::mlkem::{DecapsulationKey, ParameterSet, decapsulate_unchecked};
+        let one = |dk: &[u8], c: &[u8], k: &[u8]| {
+            DecapsulationKey::from_bytes(ParameterSet::MlKem512, dk)
+                .and_then(|dk| decapsulate_unchecked(&dk, c))
+                .is_ok_and(|shared| ct::eq(shared.as_bytes(), k))
+        };
+        // the ciphertext that re-encrypts to itself, then the one that takes the implicit-rejection path
+        one(v.dk, v.c, v.k) && one(v.dk_reject, v.c_reject, v.k_reject)
+    }
+
+    #[cfg(feature = "mldsa")]
+    fn mldsa_key(seed: &[u8]) -> Option<crate::mldsa::MlDsaKey> {
+        use crate::mldsa::{MlDsaKey, ParameterSet};
+        MlDsaKey::try_from_seed_unchecked(ParameterSet::MlDsa44, seed.try_into().ok()?).ok()
+    }
+
+    #[cfg(feature = "mldsa")]
+    pub(super) fn mldsa_keygen(v: &DsaKeygen<'_>) -> bool {
+        mldsa_key(v.seed).is_some_and(|key| ct::eq(key.private_key_bytes(), v.sk))
+    }
+
+    #[cfg(feature = "mldsa")]
+    pub(super) fn mldsa_sign(v: &DsaSign<'_>) -> bool {
+        // the answer is held as a digest, so SHA-256 is tested first (IG 10.3.A GeneralNote7)
+        sha256(&vectors::SHA256)
+            && mldsa_key(v.seed)
+                .and_then(|key| key.sign_internal_unchecked(v.message, &[0; 32]).ok())
+                .is_some_and(|signature| {
+                    ct::eq(&crate::sha2::sha256(&signature), v.signature_sha256)
+                })
+    }
+
+    #[cfg(feature = "mldsa")]
+    pub(super) fn mldsa_verify(v: &DsaVerify<'_>) -> bool {
+        crate::mldsa::PublicKey::from_bytes(v.pk)
+            .and_then(|key| key.verify_unchecked(v.message, v.context, v.signature))
+            .is_ok()
+    }
+
+    /// The state of a test key: the key is public and its signature is only compared, so an index may be used again.
+    #[cfg(any(feature = "lms", feature = "xmss"))]
+    struct Counter(u64);
+
+    #[cfg(any(feature = "lms", feature = "xmss"))]
+    impl crate::lms::StateStore for Counter {
+        fn reserve(&mut self, count: u64) -> Result<u64, crate::lms::StoreError> {
+            let first = self.0;
+            self.0 = first
+                .checked_add(count)
+                .ok_or(crate::lms::StoreError::Exhausted)?;
+            Ok(first)
+        }
+    }
+
+    /// A two-level HSS key, `LMS_SHA256_M24_H5` with `LMOTS_SHA256_N24_W8` at both levels.
+    #[cfg(feature = "lms")]
+    fn hss_key(seeds: [(&[u8], &[u8]); 2]) -> Option<crate::lms::HssPrivateKey<Counter>> {
+        use crate::lms::{HssPrivateKey, LevelParams, LevelSeed};
+        let level = LevelParams {
+            lms_type: 0x0a,
+            lmots_type: 0x08,
+        };
+        let mut levels = alloc::vec::Vec::with_capacity(2);
+        for (seed, id) in seeds {
+            levels.push(LevelSeed::new(seed, id.try_into().ok()?));
+        }
+        HssPrivateKey::from_level_seeds_unchecked(&[level, level], levels, Counter(0), 1).ok()
+    }
+
+    #[cfg(feature = "lms")]
+    pub(super) fn lms_keygen(v: &HssKeygen<'_>) -> bool {
+        // the public key depends on the top level alone; the second seed is that of the signing test
+        let second = (vectors::HSS_SIGN.seed1, vectors::HSS_SIGN.id1);
+        hss_key([(v.seed, v.id), second])
+            .is_some_and(|key| ct::eq(&key.public_key().to_bytes(), v.public_key))
+    }
+
+    #[cfg(feature = "lms")]
+    pub(super) fn lms_sign(v: &HssSign<'_>) -> bool {
+        sha256(&vectors::SHA256)
+            && hss_key([(v.seed0, v.id0), (v.seed1, v.id1)])
+                .and_then(|mut key| {
+                    key.sign_with_randomizer_unchecked(v.message, v.randomizer)
+                        .ok()
+                })
+                .is_some_and(|signature| {
+                    ct::eq(&crate::sha2::sha256(&signature), v.signature_sha256)
+                })
+    }
+
+    #[cfg(feature = "lms")]
+    pub(super) fn lms_verify(v: &Signed<'_>) -> bool {
+        crate::lms::Verifier::hss_unchecked(v.public_key, v.signature)
+            .and_then(|mut verifier| {
+                verifier.update(v.message);
+                verifier.finish_unchecked()
+            })
+            .is_ok()
+    }
+
+    /// An XMSSMT-SHA2_20/4_256 key (OID 2).
+    #[cfg(feature = "xmss")]
+    fn xmss_key(
+        sk_prf: &[u8],
+        s_xmss: &[u8],
+        seed: &[u8],
+    ) -> Option<crate::xmss::PrivateKey<Counter>> {
+        crate::xmss::PrivateKey::generate_unchecked(true, 2, sk_prf, s_xmss, seed, Counter(0), 1)
+            .ok()
+    }
+
+    #[cfg(feature = "xmss")]
+    pub(super) fn xmss_keygen(v: &XmssKeygen<'_>) -> bool {
+        // SK_PRF is not part of the public key; it is that of the signing test
+        xmss_key(vectors::XMSSMT_SIGN.sk_prf, v.s_xmss, v.seed)
+            .is_some_and(|key| ct::eq(&key.public_key(), v.public_key))
+    }
+
+    #[cfg(feature = "xmss")]
+    pub(super) fn xmss_sign(v: &XmssSign<'_>) -> bool {
+        sha256(&vectors::SHA256)
+            && xmss_key(v.sk_prf, v.s_xmss, v.seed)
+                .and_then(|mut key| key.sign_unchecked(v.message).ok())
+                .is_some_and(|signature| {
+                    ct::eq(&crate::sha2::sha256(&signature), v.signature_sha256)
+                })
+    }
+
+    #[cfg(feature = "xmss")]
+    pub(super) fn xmss_verify(v: &Signed<'_>) -> bool {
+        crate::xmss::Verifier::xmss_mt_unchecked(v.public_key, v.signature)
+            .and_then(|mut verifier| {
+                verifier.update(v.message);
+                verifier.finish_unchecked()
+            })
+            .is_ok()
+    }
+}
+
+/// Declares the tests once: the variant, its name, its function and its vector, all under one `cfg`.
+macro_rules! tests {
+    ($($(#[doc = $doc:literal])+ #[cfg($cfg:meta)] $variant:ident, $function:ident, $name:literal, $vector:expr;)+) => {
+        /// A self-test of this build. The variants present depend on the features.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[non_exhaustive]
+        pub enum Test {
+            $($(#[doc = $doc])+ #[cfg($cfg)] $variant,)+
+        }
+
+        impl Test {
+            /// The name of the algorithm and, where it has more than one test, the operation.
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(#[cfg($cfg)] Self::$variant => $name,)+
+                }
+            }
+
+            fn passes(self) -> bool {
+                match self {
+                    $(#[cfg($cfg)] Self::$variant => check::$function(core::hint::black_box(&$vector)),)+
+                }
+            }
+        }
+
+        /// The tests of this build, in the order [`run_all`] takes them: hashes first.
+        pub const TESTS: &[Test] = &[$(#[cfg($cfg)] Test::$variant,)+];
+
+        $(
+            $(#[doc = $doc])+
+            ///
+            /// # Errors
+            ///
+            /// [`SelfTestError`] if this test fails, or if the module was already in the error state.
+            #[cfg($cfg)]
+            pub fn $function() -> Result<(), SelfTestError> {
+                run(Test::$variant)
+            }
+        )+
+    };
+}
+
+tests! {
+    /// SHA-1 known-answer test.
+    #[cfg(feature = "sha1")]
+    Sha1, sha1, "SHA-1", vectors::SHA1;
+    /// SHA-256 known-answer test (also the SHA-224 code).
+    #[cfg(feature = "sha2")]
+    Sha256, sha256, "SHA-256", vectors::SHA256;
+    /// SHA-512 known-answer test (also the SHA-384 and SHA-512/t code).
+    #[cfg(feature = "sha2")]
+    Sha512, sha512, "SHA-512", vectors::SHA512;
+    /// SHAKE256 known-answer test: the one FIPS 202 test (every SHA-3 function and SHAKE shares its permutation).
+    #[cfg(feature = "sha3")]
+    Shake256, shake256, "SHAKE256", vectors::SHAKE256;
+    /// HMAC known-answer test, over SHA-256 (over SHA-1 in a build without SHA-2).
+    #[cfg(all(feature = "hmac", any(feature = "sha1", feature = "sha2")))]
+    Hmac, hmac, "HMAC", HMAC;
+    /// HKDF (the SP 800-56C two-step derivation) known-answer test, over the hash of the HMAC test.
+    #[cfg(all(feature = "hkdf", any(feature = "sha1", feature = "sha2")))]
+    Hkdf, hkdf, "HKDF", HKDF;
+    /// AES-128 forward cipher known-answer test.
+    #[cfg(feature = "aes")]
+    AesEncrypt, aes_encrypt, "AES-128 encrypt", vectors::AES128;
+    /// AES-128 inverse cipher known-answer test.
+    #[cfg(feature = "aes")]
+    AesDecrypt, aes_decrypt, "AES-128 decrypt", vectors::AES128;
+    /// AES-128-GCM authenticated encryption known-answer test.
+    #[cfg(feature = "gcm")]
+    GcmEncrypt, gcm_encrypt, "AES-128-GCM encrypt", vectors::AES128_GCM;
+    /// AES-128-GCM authenticated decryption known-answer test.
+    #[cfg(feature = "gcm")]
+    GcmDecrypt, gcm_decrypt, "AES-128-GCM decrypt", vectors::AES128_GCM;
+    /// RSASSA-PKCS1-v1_5 signature known-answer test (2048-bit, SHA-256 digest).
+    #[cfg(feature = "rsa")]
+    RsaSign, rsa_sign, "RSA signature generation", vectors::RSA2048;
+    /// RSASSA-PKCS1-v1_5 verification of a known signature (2048-bit, SHA-256 digest).
+    #[cfg(feature = "rsa")]
+    RsaVerify, rsa_verify, "RSA signature verification", RSA_VERIFY;
+    /// ECDSA P-256 signing with a given nonce, known-answer test.
+    #[cfg(feature = "ecc")]
+    EcdsaSign, ecdsa_sign, "ECDSA P-256 signature generation", ECDSA_SIGN;
+    /// Deterministic ECDSA (RFC 6979) P-256 signing with this crate's HMAC-SHA-256, known-answer test.
+    #[cfg(all(feature = "ecc", feature = "hmac", feature = "sha2"))]
+    EcdsaSignDeterministic, ecdsa_sign_deterministic, "deterministic ECDSA P-256", ECDSA_DETERMINISTIC;
+    /// ECDSA P-256 verification of a known signature.
+    #[cfg(feature = "ecc")]
+    EcdsaVerify, ecdsa_verify, "ECDSA P-256 signature verification", ECDSA_VERIFY;
+    /// ECDH P-256 shared secret known-answer test.
+    #[cfg(feature = "ecc")]
+    Ecdh, ecdh, "ECDH P-256", vectors::ECDH_P256;
+    /// Finite-field DH ffdhe2048 shared secret known-answer test.
+    #[cfg(feature = "ffdh")]
+    Ffdh, ffdh, "DH ffdhe2048", vectors::FFDHE2048;
+    /// ML-KEM-512 key generation from a seed, comparing the decapsulation key.
+    #[cfg(feature = "mlkem")]
+    MlKemKeyGen, mlkem_keygen, "ML-KEM-512 key generation", vectors::MLKEM512_KEYGEN;
+    /// ML-KEM-512 encapsulation of a given message, comparing ciphertext and shared secret.
+    #[cfg(feature = "mlkem")]
+    MlKemEncaps, mlkem_encaps, "ML-KEM-512 encapsulation", vectors::MLKEM512_ENCAPS;
+    /// ML-KEM-512 decapsulation of a valid and of a modified ciphertext (implicit rejection).
+    #[cfg(feature = "mlkem")]
+    MlKemDecaps, mlkem_decaps, "ML-KEM-512 decapsulation", vectors::MLKEM512_DECAPS;
+    /// ML-DSA-44 key generation from a seed, comparing the private key.
+    #[cfg(feature = "mldsa")]
+    MlDsaKeyGen, mldsa_keygen, "ML-DSA-44 key generation", vectors::MLDSA44_KEYGEN;
+    /// ML-DSA-44 deterministic signing, over an input whose rejection loop takes every rejection check.
+    #[cfg(feature = "mldsa")]
+    MlDsaSign, mldsa_sign, "ML-DSA-44 signature generation", vectors::MLDSA44_SIGN;
+    /// ML-DSA-44 verification of a known signature.
+    #[cfg(feature = "mldsa")]
+    MlDsaVerify, mldsa_verify, "ML-DSA-44 signature verification", vectors::MLDSA44_VERIFY;
+    /// HSS/LMS key generation from given seeds (two levels, SHA-256/192, height 5).
+    #[cfg(feature = "lms")]
+    LmsKeyGen, lms_keygen, "HSS/LMS key generation", vectors::HSS_KEYGEN;
+    /// HSS/LMS signing through two levels with a given randomizer.
+    #[cfg(feature = "lms")]
+    LmsSign, lms_sign, "HSS/LMS signature generation", vectors::HSS_SIGN;
+    /// HSS/LMS verification of a known signature.
+    #[cfg(feature = "lms")]
+    LmsVerify, lms_verify, "HSS/LMS signature verification", vectors::HSS_VERIFY;
+    /// XMSS^MT key generation from given seeds (XMSSMT-SHA2_20/4_256).
+    #[cfg(feature = "xmss")]
+    XmssKeyGen, xmss_keygen, "XMSS^MT key generation", vectors::XMSSMT_KEYGEN;
+    /// XMSS^MT signing at the first index (XMSSMT-SHA2_20/4_256).
+    #[cfg(feature = "xmss")]
+    XmssSign, xmss_sign, "XMSS^MT signature generation", vectors::XMSSMT_SIGN;
+    /// XMSS^MT verification of a known signature.
+    #[cfg(feature = "xmss")]
+    XmssVerify, xmss_verify, "XMSS^MT signature verification", vectors::XMSSMT_VERIFY;
+}
+
+/// A self-test failed: the module is in the error state. It names the test and nothing else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelfTestError {
+    test: Test,
+}
+
+impl SelfTestError {
+    /// The test that failed.
+    #[must_use]
+    pub const fn test(self) -> Test {
+        self.test
+    }
+}
+
+impl fmt::Display for SelfTestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "cryptographic self-test failed: {}", self.test.name())
+    }
+}
+
+impl core::error::Error for SelfTestError {}
+
+/// The error indicator. 0 is "no test has failed"; otherwise one more than the position in [`TESTS`] of the failed test.
+/// Only loads and stores, so that targets without compare-and-swap have it; nothing stores 0 after creation.
+struct ErrorState(AtomicU32);
+
+impl ErrorState {
+    const fn new() -> Self {
+        Self(AtomicU32::new(0))
+    }
+
+    fn status(&self) -> Result<(), SelfTestError> {
+        let code = self.0.load(Ordering::SeqCst);
+        match TESTS.iter().zip(1u32..).find(|&(_, at)| at == code) {
+            Some((&test, _)) => Err(SelfTestError { test }),
+            None => Ok(()),
+        }
+    }
+
+    /// Runs `passes` unless a test has failed already, and latches `test` if it returns false.
+    fn run(&self, test: Test, passes: impl FnOnce() -> bool) -> Result<(), SelfTestError> {
+        self.status()?;
+        if !passes() {
+            if let Some((_, code)) = TESTS.iter().zip(1u32..).find(|&(&t, _)| t == test) {
+                self.0.store(code, Ordering::SeqCst);
+            }
+        }
+        // another thread may have latched a failure while this test ran
+        self.status()
+    }
+}
+
+static STATE: ErrorState = ErrorState::new();
+
+/// Whether the module is in the error state. `Ok` says only that no test has failed, not that any has run.
+///
+/// # Errors
+///
+/// [`SelfTestError`] naming the failed test, from the first failure until the program ends.
+pub fn status() -> Result<(), SelfTestError> {
+    STATE.status()
+}
+
+/// Latches `test` as failed, for a failed pair-wise consistency test.
+#[cfg(feature = "fips-mode")]
+pub(crate) fn fail(test: Test) {
+    // the verdict is the latch itself
+    let _ = STATE.run(test, || false);
+}
+
+/// Runs one test.
+///
+/// # Errors
+///
+/// [`SelfTestError`] if the test fails, or if the module was already in the error state (the test then does not run).
+pub fn run(test: Test) -> Result<(), SelfTestError> {
+    STATE.run(test, || test.passes())
+}
+
+/// Runs every test of this build, in the order of [`TESTS`], and stops at the first failure.
+///
+/// # Errors
+///
+/// [`SelfTestError`] naming the failed test, or the earlier one if the module was already in the error state.
+// with no algorithm in the build there is no test and the error type has no value
+#[cfg_attr(not(feature = "full"), allow(clippy::must_use_candidate))]
+pub fn run_all() -> Result<(), SelfTestError> {
+    status()?;
+    TESTS.iter().try_for_each(|&test| run(test))
+}
+
+#[cfg(all(test, feature = "fips-mode", feature = "full"))]
+mod fips_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Flips one bit of every input and expected output of the vector of a test in turn, and requires the test to fail
+    /// and to latch each time.
+    macro_rules! corrupt {
+        ($test:ident, $vector:expr, $check:path) => {{
+            let good = $vector;
+            assert!($check(&good), "{} fails on its own vector", $test.name());
+            let mut all = good;
+            for at in 0..all.fields().len() {
+                let mut original = good;
+                let (name, bytes) = original.fields().swap_remove(at);
+                let mut copy = bytes.to_vec();
+                // the implicit-rejection key depends on z, the last 32 octets of dk, and not on the rest of it
+                let octet = if name == "dk_reject" { copy.len() - 1 } else { 0 };
+                copy[octet] ^= 1;
+                let mut bad = good;
+                *bad.fields().swap_remove(at).1 = &copy;
+                let state = ErrorState::new();
+                let failed = Err(SelfTestError { test: $test });
+                assert_eq!(
+                    state.run($test, || $check(&bad)),
+                    failed,
+                    "{}: a corrupted {name} is not detected",
+                    $test.name()
+                );
+                assert_eq!(state.status(), failed);
+                assert_eq!(state.run($test, || $check(&good)), failed);
+            }
+        }};
+    }
+
+    /// Exhaustive over [`Test`], so that a new test cannot be added without its vector being corrupted here.
+    fn corrupt_every_field(test: Test) {
+        match test {
+            #[cfg(feature = "sha1")]
+            Test::Sha1 => corrupt!(test, vectors::SHA1, check::sha1),
+            #[cfg(feature = "sha2")]
+            Test::Sha256 => corrupt!(test, vectors::SHA256, check::sha256),
+            #[cfg(feature = "sha2")]
+            Test::Sha512 => corrupt!(test, vectors::SHA512, check::sha512),
+            #[cfg(feature = "sha3")]
+            Test::Shake256 => corrupt!(test, vectors::SHAKE256, check::shake256),
+            #[cfg(all(feature = "hmac", any(feature = "sha1", feature = "sha2")))]
+            Test::Hmac => corrupt!(test, HMAC, check::hmac),
+            #[cfg(all(feature = "hkdf", any(feature = "sha1", feature = "sha2")))]
+            Test::Hkdf => corrupt!(test, HKDF, check::hkdf),
+            #[cfg(feature = "aes")]
+            Test::AesEncrypt => corrupt!(test, vectors::AES128, check::aes_encrypt),
+            #[cfg(feature = "aes")]
+            Test::AesDecrypt => corrupt!(test, vectors::AES128, check::aes_decrypt),
+            #[cfg(feature = "gcm")]
+            Test::GcmEncrypt => corrupt!(test, vectors::AES128_GCM, check::gcm_encrypt),
+            #[cfg(feature = "gcm")]
+            Test::GcmDecrypt => corrupt!(test, vectors::AES128_GCM, check::gcm_decrypt),
+            #[cfg(feature = "rsa")]
+            Test::RsaSign => corrupt!(test, vectors::RSA2048, check::rsa_sign),
+            #[cfg(feature = "rsa")]
+            Test::RsaVerify => corrupt!(test, RSA_VERIFY, check::rsa_verify),
+            #[cfg(feature = "ecc")]
+            Test::EcdsaSign => corrupt!(test, ECDSA_SIGN, check::ecdsa_sign),
+            #[cfg(all(feature = "ecc", feature = "hmac", feature = "sha2"))]
+            Test::EcdsaSignDeterministic => {
+                corrupt!(test, ECDSA_DETERMINISTIC, check::ecdsa_sign_deterministic);
+            }
+            #[cfg(feature = "ecc")]
+            Test::EcdsaVerify => corrupt!(test, ECDSA_VERIFY, check::ecdsa_verify),
+            #[cfg(feature = "ecc")]
+            Test::Ecdh => corrupt!(test, vectors::ECDH_P256, check::ecdh),
+            #[cfg(feature = "ffdh")]
+            Test::Ffdh => corrupt!(test, vectors::FFDHE2048, check::ffdh),
+            #[cfg(feature = "mlkem")]
+            Test::MlKemKeyGen => corrupt!(test, vectors::MLKEM512_KEYGEN, check::mlkem_keygen),
+            #[cfg(feature = "mlkem")]
+            Test::MlKemEncaps => corrupt!(test, vectors::MLKEM512_ENCAPS, check::mlkem_encaps),
+            #[cfg(feature = "mlkem")]
+            Test::MlKemDecaps => corrupt!(test, vectors::MLKEM512_DECAPS, check::mlkem_decaps),
+            #[cfg(feature = "mldsa")]
+            Test::MlDsaKeyGen => corrupt!(test, vectors::MLDSA44_KEYGEN, check::mldsa_keygen),
+            #[cfg(feature = "mldsa")]
+            Test::MlDsaSign => corrupt!(test, vectors::MLDSA44_SIGN, check::mldsa_sign),
+            #[cfg(feature = "mldsa")]
+            Test::MlDsaVerify => corrupt!(test, vectors::MLDSA44_VERIFY, check::mldsa_verify),
+            #[cfg(feature = "lms")]
+            Test::LmsKeyGen => corrupt!(test, vectors::HSS_KEYGEN, check::lms_keygen),
+            #[cfg(feature = "lms")]
+            Test::LmsSign => corrupt!(test, vectors::HSS_SIGN, check::lms_sign),
+            #[cfg(feature = "lms")]
+            Test::LmsVerify => corrupt!(test, vectors::HSS_VERIFY, check::lms_verify),
+            #[cfg(feature = "xmss")]
+            Test::XmssKeyGen => corrupt!(test, vectors::XMSSMT_KEYGEN, check::xmss_keygen),
+            #[cfg(feature = "xmss")]
+            Test::XmssSign => corrupt!(test, vectors::XMSSMT_SIGN, check::xmss_sign),
+            #[cfg(feature = "xmss")]
+            Test::XmssVerify => corrupt!(test, vectors::XMSSMT_VERIFY, check::xmss_verify),
+        }
+    }
+
+    /// The tests that are quick enough to run in Miri.
+    fn symmetric(test: Test) -> bool {
+        let name = test.name();
+        ["SHA", "HMAC", "HKDF", "AES"]
+            .iter()
+            .any(|family| name.starts_with(family))
+    }
+
+    #[test]
+    fn a_corrupted_symmetric_vector_is_detected_and_latched() {
+        for &test in TESTS.iter().filter(|&&t| symmetric(t)) {
+            corrupt_every_field(test);
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "public-key arithmetic, many times over")]
+    fn a_corrupted_public_key_vector_is_detected_and_latched() {
+        for &test in TESTS.iter().filter(|&&t| !symmetric(t)) {
+            corrupt_every_field(test);
+        }
+    }
+
+    #[test]
+    fn the_error_state_latches_the_most_recent_failure_and_runs_nothing_more() {
+        let state = ErrorState::new();
+        assert_eq!(state.status(), Ok(()));
+        let (Some(&first), Some(&last)) = (TESTS.first(), TESTS.last()) else {
+            return;
+        };
+        assert_eq!(state.run(first, || true), Ok(()));
+        let failed = Err(SelfTestError { test: last });
+        assert_eq!(state.run(last, || false), failed);
+        assert_eq!(state.status(), failed);
+        assert_eq!(
+            state.run(first, || unreachable!("no test runs in the error state")),
+            failed
+        );
+    }
+}

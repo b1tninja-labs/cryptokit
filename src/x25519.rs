@@ -38,6 +38,8 @@ const P: Field<4> = Field::new(crate::mont::hex_limbs::<4>(
 /// use [`diffie_hellman`] for key agreement.
 #[must_use]
 pub fn x25519(k: &[u8; KEY_LEN], u: &[u8; KEY_LEN]) -> [u8; KEY_LEN] {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::forbid("FIPS mode: X25519 is not approved (SP 800-56A)");
     let mut kc = *k;
     kc[0] &= 0xf8;
     kc[31] &= 0x7f;
@@ -118,6 +120,8 @@ impl SecretKey {
     /// The matching public u-coordinate, `X25519(k, 9)`.
     #[must_use]
     pub fn public_key(&self) -> [u8; KEY_LEN] {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::forbid("FIPS mode: X25519 is not approved (SP 800-56A)");
         x25519(&self.0, &BASEPOINT)
     }
 }
@@ -153,6 +157,8 @@ impl Drop for SharedSecret {
 ///
 /// [`Error::Invalid`] for an all-zero result.
 pub fn diffie_hellman(secret: &SecretKey, peer: &[u8; KEY_LEN]) -> Result<SharedSecret, Error> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::restrict(false, "FIPS mode: X25519 is not approved (SP 800-56A)")?;
     let mut out = x25519(&secret.0, peer);
     let acc = out.iter().fold(0u8, |a, b| a | b);
     if acc == 0 {

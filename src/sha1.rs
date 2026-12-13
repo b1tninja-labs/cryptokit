@@ -90,9 +90,28 @@ fn compress(state: &mut [u32; 5], blocks: &[u8]) {
     }
 }
 
+impl Sha1 {
+    /// `finalize` without the gate of the FIPS mode, for that mode's own self-tests.
+    pub(crate) fn finalize_unchecked(mut self) -> Digest {
+        let state = &mut self.state;
+        self.block.finish(8, |b| compress(state, b));
+        let mut out = [0u8; 20];
+        for (o, w) in out.chunks_exact_mut(4).zip(self.state) {
+            o.copy_from_slice(&w.to_be_bytes());
+        }
+        let d = Digest::from_bytes(&out);
+        ct::zeroize(&mut out);
+        d
+    }
+}
+
 impl Hash for Sha1 {
     const BLOCK_LEN: usize = 64;
     const OUTPUT_LEN: usize = 20;
+    #[cfg(feature = "fips-mode")]
+    #[doc(hidden)]
+    const MODULE_HASH: Option<crate::fips::ModuleHash> =
+        Some(crate::fips::ModuleHash(crate::fips::needs::SHA1));
 
     fn new() -> Self {
         Self {
@@ -106,16 +125,10 @@ impl Hash for Sha1 {
         self.block.update(data, |b| compress(state, b));
     }
 
-    fn finalize(mut self) -> Digest {
-        let state = &mut self.state;
-        self.block.finish(8, |b| compress(state, b));
-        let mut out = [0u8; 20];
-        for (o, w) in out.chunks_exact_mut(4).zip(self.state) {
-            o.copy_from_slice(&w.to_be_bytes());
-        }
-        let d = Digest::from_bytes(&out);
-        ct::zeroize(&mut out);
-        d
+    fn finalize(self) -> Digest {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::assert(crate::fips::needs::SHA1);
+        self.finalize_unchecked()
     }
 }
 

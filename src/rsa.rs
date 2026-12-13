@@ -151,6 +151,13 @@ pub enum RsaVerifyPolicy {
 
 /// The hashing RSASSA-PSS needs, supplied by the caller from its hash implementations.
 pub trait RsaHasher {
+    /// Set by this crate's own hasher, for the FIPS mode; an implementation outside the crate cannot set it.
+    #[cfg(feature = "fips-mode")]
+    #[doc(hidden)]
+    fn module_hash(&self) -> Option<crate::fips::ModuleHash> {
+        None
+    }
+
     /// The digest of the concatenation of `parts` under `alg`. It must return exactly
     /// [`HashAlg::digest_len`] octets; the RSA code refuses anything else.
     fn digest(&self, alg: HashAlg, parts: &[&[u8]]) -> Vec<u8>;
@@ -286,6 +293,19 @@ impl RsaPublicKey {
         sig: &[u8],
         policy: RsaVerifyPolicy,
     ) -> Result<()> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::RSA_VERIFY)?;
+        self.verify_pkcs1_v15_with_policy_unchecked(alg, digest, sig, policy)
+    }
+
+    /// [`verify_pkcs1_v15_with_policy`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn verify_pkcs1_v15_with_policy_unchecked(
+        &self,
+        alg: HashAlg,
+        digest: &[u8],
+        sig: &[u8],
+        policy: RsaVerifyPolicy,
+    ) -> Result<()> {
         let expected = emsa_pkcs1_v15(alg.digest_info_prefix(), alg, digest, self.k)?;
         let absent = match policy {
             RsaVerifyPolicy::Strict => None,
@@ -315,6 +335,11 @@ impl RsaPublicKey {
     ///
     /// [`Error::Invalid`] if the signature does not verify; [`Error::Unsupported`] if the modulus is too short.
     pub fn verify_pkcs1_v15_raw(&self, data: &[u8], sig: &[u8]) -> Result<()> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: RSA PKCS#1 v1.5 without a DigestInfo is not approved (FIPS 186-5)",
+        )?;
         let expected = emsa_pkcs1_v15_raw(data, self.k)?;
         let m = self.recover(sig)?;
         let em = m.to_be_bytes_padded(self.k).map_err(|_| BAD_SIGNATURE)?;
@@ -344,6 +369,20 @@ impl RsaPublicKey {
         digest: &[u8],
         sig: &[u8],
     ) -> Result<()> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            hasher.module_hash().is_some(),
+            "FIPS mode: RSASSA-PSS needs the hashes of this crate (fips::ModuleHasher)",
+        )?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(hasher.module_hash().map_or(&[], |hash| hash.0))?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            salt_len <= alg.digest_len(),
+            "FIPS mode: the PSS salt is no longer than the digest (FIPS 186-5)",
+        )?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::RSA_VERIFY)?;
         let hlen = alg.digest_len();
         if digest.len() != hlen {
             return Err(Error::Invalid("digest length does not match the hash"));
@@ -391,6 +430,11 @@ impl RsaPublicKey {
     /// [`Error::TooLong`] if `msg` is longer than `k - 11`; [`Error::Invalid`] if `ps` has the
     /// wrong length or contains a zero octet.
     pub fn encrypt_pkcs1_v15(&self, msg: &[u8], ps: &[u8]) -> Result<Vec<u8>> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: RSAES-PKCS1-v1_5 is not approved (IG D.G)",
+        )?;
         if msg.len() + 11 > self.k {
             return Err(Error::TooLong("message for rsa encryption"));
         }
@@ -513,6 +557,8 @@ impl RsaPrivateKey {
     ///
     /// Only for internal size failures.
     pub fn check_pair(&self) -> Result<bool> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::RSA_SIGN)?;
         let probe = Uint::from_u64(0x0123_4567_89ab_cdef);
         match self.private_op(&probe) {
             Ok(back) => Ok(self.public.public_op(&back)? == probe),
@@ -542,6 +588,28 @@ impl RsaPrivateKey {
     /// [`Error::Invalid`] for a digest of the wrong length or a failed self-check;
     /// [`Error::Unsupported`] if the modulus is too short.
     pub fn sign_pkcs1_v15(&self, alg: HashAlg, digest: &[u8]) -> Result<Vec<u8>> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            alg != HashAlg::Sha1,
+            "FIPS mode: SHA-1 is not used to generate signatures",
+        )?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            self.public.n.bits() >= 2048,
+            "FIPS mode: RSA signing needs a modulus of 2048 bits or more",
+        )?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            self.public.has_conventional_exponent() && self.public.e.bits() <= 256,
+            "FIPS mode: the RSA public exponent is between 2^16 and 2^256",
+        )?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::RSA_SIGN)?;
+        self.sign_pkcs1_v15_unchecked(alg, digest)
+    }
+
+    /// [`sign_pkcs1_v15`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn sign_pkcs1_v15_unchecked(&self, alg: HashAlg, digest: &[u8]) -> Result<Vec<u8>> {
         let k = self.public.k;
         let em = emsa_pkcs1_v15(alg.digest_info_prefix(), alg, digest, k)?;
         let s = self.private_block(&Uint::from_be_bytes(&em)?)?;
@@ -555,6 +623,11 @@ impl RsaPrivateKey {
     ///
     /// [`Error::Unsupported`] if the modulus is too short; [`Error::Invalid`] for a failed self-check.
     pub fn sign_pkcs1_v15_raw(&self, data: &[u8]) -> Result<Vec<u8>> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: RSA PKCS#1 v1.5 without a DigestInfo is not approved (FIPS 186-5)",
+        )?;
         let k = self.public.k;
         let em = emsa_pkcs1_v15_raw(data, k)?;
         let s = self.private_block(&Uint::from_be_bytes(&em)?)?;
@@ -575,6 +648,40 @@ impl RsaPrivateKey {
         digest: &[u8],
         salt: &[u8],
     ) -> Result<Vec<u8>> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            hasher.module_hash().is_some(),
+            "FIPS mode: RSASSA-PSS needs the hashes of this crate (fips::ModuleHasher)",
+        )?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            alg != HashAlg::Sha1,
+            "FIPS mode: SHA-1 is not used to generate signatures",
+        )?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            mgf_alg != HashAlg::Sha1,
+            "FIPS mode: SHA-1 is not used to generate signatures",
+        )?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(hasher.module_hash().map_or(&[], |hash| hash.0))?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            salt.len() <= alg.digest_len(),
+            "FIPS mode: the PSS salt is no longer than the digest (FIPS 186-5)",
+        )?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            self.public.n.bits() >= 2048,
+            "FIPS mode: RSA signing needs a modulus of 2048 bits or more",
+        )?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            self.public.has_conventional_exponent() && self.public.e.bits() <= 256,
+            "FIPS mode: the RSA public exponent is between 2^16 and 2^256",
+        )?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::RSA_SIGN)?;
         let hlen = alg.digest_len();
         if digest.len() != hlen {
             return Err(Error::Invalid("digest length does not match the hash"));
@@ -622,6 +729,11 @@ impl RsaPrivateKey {
     )]
     pub fn decrypt_pkcs1_v15(&self, ct: &[u8]) -> Result<Vec<u8>> {
         const BAD: Error = Error::Invalid("rsa decryption error");
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: RSAES-PKCS1-v1_5 is not approved (IG D.G)",
+        )?;
         let k = self.public.k;
         if ct.len() != k || k < 11 {
             return Err(BAD);
@@ -660,6 +772,8 @@ impl RsaPrivateKey {
     /// the call, and it is the caller's to wipe.
     #[must_use]
     pub fn decrypt_pkcs1_v15_fixed(&self, ct: &[u8], fallback: &[u8]) -> Vec<u8> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::forbid("FIPS mode: RSAES-PKCS1-v1_5 is not approved (IG D.G)");
         let k = self.public.k;
         let l = fallback.len();
         if ct.len() != k || l + 11 > k {

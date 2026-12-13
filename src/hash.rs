@@ -85,6 +85,11 @@ pub trait Hash: Clone {
     /// The output size in octets.
     const OUTPUT_LEN: usize;
 
+    /// Set by this crate's approved hashes, for the FIPS mode; an implementation outside the crate cannot set it.
+    #[cfg(feature = "fips-mode")]
+    #[doc(hidden)]
+    const MODULE_HASH: Option<crate::fips::ModuleHash> = None;
+
     /// A fresh hash state.
     #[must_use]
     fn new() -> Self;

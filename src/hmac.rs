@@ -19,6 +19,23 @@ impl<H: Hash> Hmac<H> {
     /// (RFC 2104, section 2). Any key length is accepted, including none.
     #[must_use]
     pub fn new(key: &[u8]) -> Self {
+        #[cfg(feature = "fips-mode")]
+        match H::MODULE_HASH {
+            Some(hash) => crate::fips::assert(hash.0),
+            None => crate::fips::forbid("FIPS mode: HMAC needs an approved hash of this crate"),
+        }
+        #[cfg(feature = "fips-mode")]
+        crate::fips::forbid_unless(
+            key.len() >= 14,
+            "FIPS mode: an HMAC key is at least 112 bits",
+        );
+        #[cfg(feature = "fips-mode")]
+        crate::fips::assert(crate::fips::needs::HMAC);
+        Self::new_unchecked(key)
+    }
+
+    /// [`new`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn new_unchecked(key: &[u8]) -> Self {
         let block_len = H::BLOCK_LEN;
         let mut pad = [0u8; MAX_BLOCK_LEN];
         if key.len() > block_len {
@@ -50,6 +67,13 @@ impl<H: Hash> Hmac<H> {
     /// Finish and return the tag.
     #[must_use]
     pub fn finalize(self) -> Digest {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::assert(crate::fips::needs::HMAC);
+        self.finalize_unchecked()
+    }
+
+    /// [`finalize`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn finalize_unchecked(self) -> Digest {
         let Self { inner, mut outer } = self;
         let inner_digest = inner.finalize();
         outer.update(inner_digest.as_bytes());

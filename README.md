@@ -5,8 +5,20 @@ Cryptographic primitives in Rust: no third-party dependency, no unsafe, `no_std`
 Status: the primitives of `tlskit` `3e0632a` are here with their tests and vectors; `tlskit` still has its own copy.
 `ROADMAP.md` says what is proven and what is not built. No review or audit of any kind has been done.
 
-One feature per primitive. Everything except the legacy `sha1` and `md5` is on by default; take only what you need with
-`default-features = false`.
+One feature per primitive. Everything except the legacy `sha1` and `md5` and the self-tests is on by default; take only
+what you need with `default-features = false`.
+
+## Self-tests and FIPS mode
+
+**This crate is not FIPS 140-3 validated.** It has no CMVP certificate and no software integrity test, and nothing below
+makes a product compliant.
+
+- `selftest`: a known-answer test per approved algorithm, run on demand, and a latched error state.
+- `fips-mode`: an opt-in mode, entered with `cryptokit::fips::enable()`, that runs those tests before first use, stops
+  output after a failure, refuses what is not approved and tests new key pairs. Some functions that cannot return an
+  error panic in it, and nothing can encrypt with AES-GCM in it.
+
+What both do and do not do: `docs/notes/fips-selftests.md`.
 
 ## Develop
 

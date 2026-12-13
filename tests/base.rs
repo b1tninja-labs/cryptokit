@@ -326,3 +326,31 @@ fn lms_signing_fails_with_its_source() {
         .verify(b"message", &signature)
         .expect("it verifies");
 }
+
+/// The self-tests of this build pass through the public functions, and the module stays out of the error state. That each
+/// of them fails on a wrong answer is tested inside `src/selftest.rs`, where the vectors are.
+#[cfg(feature = "selftest")]
+#[test]
+#[cfg_attr(miri, ignore = "every public-key algorithm once")]
+fn selftest() {
+    use cryptokit::selftest::{self, TESTS};
+
+    assert_eq!(selftest::status(), Ok(()));
+    assert_eq!(selftest::run_all(), Ok(()));
+    for &test in TESTS {
+        assert_eq!(selftest::run(test), Ok(()), "{}", test.name());
+        let same_name = TESTS.iter().filter(|t| t.name() == test.name()).count();
+        assert_eq!(same_name, 1, "{}", test.name());
+    }
+    #[cfg(feature = "sha2")]
+    assert_eq!(selftest::sha256(), Ok(()));
+    #[cfg(feature = "aes")]
+    assert_eq!(selftest::aes_decrypt(), Ok(()));
+    #[cfg(feature = "full")]
+    assert_eq!(
+        TESTS.len(),
+        29,
+        "a build with everything runs every self-test"
+    );
+    assert_eq!(selftest::status(), Ok(()));
+}

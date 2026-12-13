@@ -1,7 +1,12 @@
 //! Cryptographic primitives in Rust: no third-party dependency, no unsafe, `no_std` with `alloc`.
 //!
-//! One module per primitive and one cargo feature per family; the default is `full`. The modules were moved from
+//! One module per primitive and one cargo feature per family; the default is everything but the legacy SHA-1 and MD5
+//! and the self-tests (`selftest`), and `full` is everything. The modules were moved from
 //! `tlskit` `3e0632a`. `ROADMAP.md` says what is proven, `PLAN.md` holds the split.
+//!
+//! The `selftest` and `fips-mode` features add known-answer self-tests and an opt-in mode that gates on them. **This
+//! crate is not FIPS 140-3 validated**: it has no CMVP certificate and no software integrity test, and entering the
+//! mode does not make a product compliant (`docs/notes/fips-selftests.md`).
 
 #![no_std]
 // With only some features, shared helpers have unused parts. The full build is linted in full.
@@ -24,6 +29,8 @@ pub mod ecdsa;
 pub mod error;
 #[cfg(feature = "ffdh")]
 pub mod ffdhe;
+#[cfg(feature = "fips-mode")]
+pub mod fips;
 #[cfg(feature = "gcm")]
 pub mod gcm;
 pub mod hash;
@@ -50,6 +57,8 @@ pub mod p521;
 pub mod random;
 #[cfg(feature = "rsa")]
 pub mod rsa;
+#[cfg(feature = "selftest")]
+pub mod selftest;
 #[cfg(feature = "sha1")]
 pub mod sha1;
 #[cfg(feature = "sha2")]

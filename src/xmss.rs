@@ -335,6 +335,8 @@ pub fn keyed_hash(
     key: &[u8],
     message: &[u8],
 ) -> alloc::vec::Vec<u8> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::forbid("FIPS mode: the XMSS keyed functions alone are not an approved service");
     let mut h = KeyedHash::new(family, function.number(), key);
     h.update(message);
     h.finish()[..family.n()].to_vec()
@@ -647,6 +649,8 @@ impl<'a> Verifier<'a> {
     /// [`Error::Unsupported`] for an unassigned identifier, [`Error::Invalid`] for a wrong key or signature length or
     /// a leaf index outside the tree.
     pub fn xmss(public_key: &'a [u8], signature: &'a [u8]) -> Result<Self> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::XMSS_VERIFY)?;
         Self::new(public_key, signature, false)
     }
 
@@ -657,6 +661,13 @@ impl<'a> Verifier<'a> {
     ///
     /// As [`xmss`](Self::xmss).
     pub fn xmss_mt(public_key: &'a [u8], signature: &'a [u8]) -> Result<Self> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::XMSS_VERIFY)?;
+        Self::xmss_mt_unchecked(public_key, signature)
+    }
+
+    /// [`xmss_mt`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn xmss_mt_unchecked(public_key: &'a [u8], signature: &'a [u8]) -> Result<Self> {
         Self::new(public_key, signature, true)
     }
 
@@ -735,6 +746,18 @@ impl<'a> Verifier<'a> {
     ///
     /// [`Error::Invalid`] when the signature does not verify.
     pub fn finish(self) -> Result<()> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::XMSS_VERIFY)?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            self.params.sp800_208_approved(),
+            "FIPS mode: the XMSS parameter set is not in SP 800-208",
+        )?;
+        self.finish_unchecked()
+    }
+
+    /// [`finish`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn finish_unchecked(self) -> Result<()> {
         let params = self.params;
         let n = params.n;
         let mut m = self.hasher.finish();
@@ -898,6 +921,25 @@ impl<S: StateStore> PrivateKey<S> {
     /// [`SignError::Invalid`] for an unassigned identifier, wrong seed lengths or a zero `batch`;
     /// [`SignError::Unsupported`] for trees taller than [`MAX_SIGNING_HEIGHT`].
     pub fn generate(
+        multi_tree: bool,
+        oid: u32,
+        sk_prf: &[u8],
+        s_xmss: &[u8],
+        seed: &[u8],
+        store: S,
+        batch: u64,
+    ) -> core::result::Result<Self, SignError> {
+        #[cfg(feature = "fips-mode")]
+        if crate::fips::is_enabled() {
+            return Err(SignError::Unsupported(
+                "FIPS mode: XMSS key generation and signing need a hardware module (IG C.N)",
+            ));
+        }
+        Self::generate_unchecked(multi_tree, oid, sk_prf, s_xmss, seed, store, batch)
+    }
+
+    /// [`generate`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn generate_unchecked(
         multi_tree: bool,
         oid: u32,
         sk_prf: &[u8],
@@ -1122,6 +1164,20 @@ impl<S: StateStore> PrivateKey<S> {
     ///
     /// [`SignError::Exhausted`], [`SignError::Store`], [`SignError::Rollback`].
     pub fn sign(&mut self, message: &[u8]) -> core::result::Result<Vec<u8>, SignError> {
+        #[cfg(feature = "fips-mode")]
+        if crate::fips::is_enabled() {
+            return Err(SignError::Unsupported(
+                "FIPS mode: XMSS key generation and signing need a hardware module (IG C.N)",
+            ));
+        }
+        self.sign_unchecked(message)
+    }
+
+    /// [`sign`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn sign_unchecked(
+        &mut self,
+        message: &[u8],
+    ) -> core::result::Result<Vec<u8>, SignError> {
         let idx = self.take_index()?;
         let params = self.params;
         let n = params.n;

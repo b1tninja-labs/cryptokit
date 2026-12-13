@@ -1,0 +1,438 @@
+//! The FIPS mode's run-on-first-use and error state. The switch is one way and the error state has no way back, so each
+//! of these tests runs itself again in a process of its own. They live here to reach the self-tests' vectors and the
+//! latch: the crate gives no public way to make a self-test fail.
+
+#![allow(
+    clippy::needless_pass_by_value,
+    clippy::too_many_lines,
+    clippy::unnecessary_wraps,
+    reason = "results are made to be looked at; one list of every gated service; the shape the key functions take"
+)]
+
+extern crate std;
+
+use core::sync::atomic::Ordering;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::process::Command;
+use std::string::String;
+use std::vec::Vec;
+use std::{env, format, vec};
+
+use super::{TESTS, Test, vectors};
+use crate::aead::Aead;
+use crate::error::Error;
+use crate::fips::{self, HmacSha256, ModuleHasher};
+use crate::mldsa::{MlDsaKey, PreHash};
+use crate::mlkem::{MlKemError, ParameterSet};
+use crate::random::{Random, RandomError};
+use crate::rsa::{HashAlg, RsaPrivateKey};
+use crate::sha2::Sha256;
+use crate::{
+    aes, cbc, ecdsa, ffdhe, gcm, hkdf, hmac, lms, mldsa, mlkem, p256, sha1, sha2, sha3, xmss,
+};
+
+const CHILD: &str = "CRYPTOKIT_FIPS_CHILD";
+
+/// Runs `body` in a new process of this test binary that runs the test `name` and nothing else.
+fn alone(name: &str, body: impl FnOnce()) {
+    if env::var(CHILD).is_ok_and(|child| child == name) {
+        body();
+        return;
+    }
+    let output = Command::new(env::current_exe().expect("the test binary"))
+        .args(["--exact", &format!("selftest::fips_tests::{name}")])
+        .env(CHILD, name)
+        .output()
+        .expect("the test binary runs");
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{printed}");
+    assert!(
+        printed.contains("1 passed"),
+        "the child ran nothing: {printed}"
+    );
+}
+
+struct Zeros;
+
+impl Random for Zeros {
+    fn fill(&mut self, out: &mut [u8]) -> Result<(), RandomError> {
+        out.fill(0);
+        Ok(())
+    }
+}
+
+fn zeros(out: &mut [u8]) -> crate::error::Result<()> {
+    out.fill(0);
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "starts a process")]
+fn each_service_runs_its_self_test_before_first_use() {
+    alone("each_service_runs_its_self_test_before_first_use", || {
+        fips::enable();
+        assert!(TESTS.iter().all(|&test| !fips::passed(test)));
+        // each step: what it is the first to need, then the service
+        let first = |new: &[Test], service: &dyn Fn()| {
+            for &test in new {
+                assert!(!fips::passed(test), "{} already ran", test.name());
+            }
+            service();
+            for &test in new {
+                assert!(fips::passed(test), "{} did not run", test.name());
+            }
+        };
+        first(&[Test::Sha256], &|| {
+            let _ = sha2::sha256(b"");
+        });
+        first(&[Test::Sha1], &|| {
+            let _ = sha1::sha1(b"");
+        });
+        first(&[Test::Sha512], &|| {
+            let _ = sha2::sha384(b"");
+        });
+        first(&[Test::Shake256], &|| {
+            let _ = sha3::sha3_256(b"");
+        });
+        first(&[Test::Hmac], &|| {
+            let _ = hmac::Hmac::<Sha256>::mac(&[1; 32], b"");
+        });
+        first(&[Test::Hkdf], &|| {
+            let _ = hkdf::extract::<Sha256>(b"", &[1; 32]);
+        });
+        let key = aes::Aes::new(&[1; 16]).unwrap();
+        first(&[Test::AesEncrypt], &|| key.encrypt_block(&mut [0; 16]));
+        first(&[Test::AesDecrypt], &|| key.decrypt_block(&mut [0; 16]));
+        first(&[Test::GcmDecrypt], &|| {
+            let v = &vectors::AES128_GCM;
+            let mut data = v.ciphertext.to_vec();
+            let cipher = gcm::Aes128Gcm::new(v.key).unwrap();
+            cipher
+                .open_detached(v.nonce, v.aad, &mut data, v.tag)
+                .unwrap();
+        });
+        first(&[Test::RsaSign, Test::RsaVerify], &|| {
+            let v = &vectors::RSA2048;
+            let key = RsaPrivateKey::from_be_bytes(v.n, v.e, v.d).unwrap();
+            let signature = key.sign_pkcs1_v15(HashAlg::Sha256, v.digest).unwrap();
+            key.public_key()
+                .verify_pkcs1_v15(HashAlg::Sha256, v.digest, &signature)
+                .unwrap();
+        });
+        first(&[Test::Ecdh], &|| {
+            let _ = p256::SecretKey::from_random_octets(&[1; 32]).unwrap();
+        });
+        first(&[Test::EcdsaSignDeterministic, Test::EcdsaVerify], &|| {
+            let key = p256::SecretKey::from_random_octets(&[1; 32]).unwrap();
+            let signature = ecdsa::p256::sign_deterministic(&key, &[2; 32], &HmacSha256).unwrap();
+            ecdsa::p256::verify(&key.public_key(), &[2; 32], &signature).unwrap();
+        });
+        first(&[Test::Ffdh], &|| {
+            let group = ffdhe::Group::Ffdhe2048;
+            let octets = vec![1; group.exponent_len()];
+            let _ = ffdhe::SecretKey::from_random_octets(group, &octets).unwrap();
+        });
+        first(
+            &[Test::MlKemKeyGen, Test::MlKemEncaps, Test::MlKemDecaps],
+            &|| {
+                let _ = mlkem::generate(ParameterSet::MlKem512, &mut Zeros).unwrap();
+            },
+        );
+        first(
+            &[Test::MlDsaKeyGen, Test::MlDsaSign, Test::MlDsaVerify],
+            &|| {
+                let _ = MlDsaKey::generate(mldsa::ParameterSet::MlDsa44, &mut zeros).unwrap();
+            },
+        );
+        first(&[Test::LmsVerify], &|| {
+            let v = &vectors::HSS_VERIFY;
+            lms::verify(v.public_key, v.message, v.signature).unwrap();
+        });
+        first(&[Test::XmssVerify], &|| {
+            let v = &vectors::XMSSMT_VERIFY;
+            xmss::verify_mt(v.public_key, v.message, v.signature).unwrap();
+        });
+        assert_eq!(fips::status(), Ok(()));
+    });
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "starts a process")]
+fn every_generated_key_pair_is_tested_before_it_is_returned() {
+    alone(
+        "every_generated_key_pair_is_tested_before_it_is_returned",
+        || {
+            fips::enable();
+            let tested = |what: &str, generate: &dyn Fn()| {
+                let before = fips::PAIRWISE_RUNS.load(Ordering::SeqCst);
+                generate();
+                let after = fips::PAIRWISE_RUNS.load(Ordering::SeqCst);
+                assert_eq!(after, before + 1, "{what}");
+            };
+            tested("P-256", &|| {
+                let _ = p256::SecretKey::from_random_octets(&[1; 32]).unwrap();
+            });
+            tested("P-384", &|| {
+                let _ = crate::p384::SecretKey::from_random_octets(&[1; 48]).unwrap();
+            });
+            tested("P-521", &|| {
+                let _ = crate::p521::SecretKey::from_random_octets(&[1; 66]).unwrap();
+            });
+            tested("FFDH", &|| {
+                let group = ffdhe::Group::Ffdhe2048;
+                let octets = vec![1; group.exponent_len()];
+                let _ = ffdhe::SecretKey::from_random_octets(group, &octets).unwrap();
+            });
+            tested("ML-KEM", &|| {
+                let _ = mlkem::generate(ParameterSet::MlKem768, &mut Zeros).unwrap();
+            });
+            tested("ML-DSA", &|| {
+                let _ = MlDsaKey::generate(mldsa::ParameterSet::MlDsa65, &mut zeros).unwrap();
+            });
+        },
+    );
+}
+
+fn refused<T>(what: &str, result: Result<T, Error>) {
+    match result {
+        Err(Error::Fips(why)) => assert!(why.contains("error state"), "{what}: {why}"),
+        Err(other) => panic!("{what}: {other}"),
+        Ok(_) => panic!("{what} produced output"),
+    }
+}
+
+fn panics<T>(what: &str, call: impl FnOnce() -> T) {
+    let Err(panic) = catch_unwind(AssertUnwindSafe(call)) else {
+        panic!("{what} produced output");
+    };
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(message.contains("error state"), "{what}: {message}");
+}
+
+fn refused_kem<T>(what: &str, result: Result<T, MlKemError>) {
+    refused(what, result.map_err(Error::from));
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "starts a process")]
+fn a_failed_pair_wise_test_blocks_every_operation() {
+    alone("a_failed_pair_wise_test_blocks_every_operation", || {
+        // made with the mode off, so that what is refused afterwards is the use and not the making
+        let aes = aes::Aes::new(&[1; 16]).unwrap();
+        let mut started_hmac = hmac::Hmac::<Sha256>::new(&[1; 32]);
+        started_hmac.update(b"data");
+        let mut xof_input = sha3::Shake128::new();
+        xof_input.absorb(b"data");
+        let mut xof = xof_input.finalize_xof();
+        let g = &vectors::AES128_GCM;
+        let gcm = gcm::Aes128Gcm::new(g.key).unwrap();
+        let r = &vectors::RSA2048;
+        let rsa = RsaPrivateKey::from_be_bytes(r.n, r.e, r.d).unwrap();
+        let rsa_signature = rsa.sign_pkcs1_v15(HashAlg::Sha256, r.digest).unwrap();
+        let ec = p256::SecretKey::from_bytes(vectors::ECDH_P256.private).unwrap();
+        let ec_peer = p256::PublicKey::from_sec1_uncompressed(vectors::ECDH_P256.peer).unwrap();
+        let group = ffdhe::Group::Ffdhe2048;
+        let dh = ffdhe::SecretKey::from_random_octets(group, vectors::FFDHE2048.private).unwrap();
+        let dh_peer = ffdhe::PublicKey::from_bytes(group, vectors::FFDHE2048.peer).unwrap();
+        let (ek, dk) = mlkem::generate_from_seed(ParameterSet::MlKem512, &[1; 32], &[2; 32]);
+        let (ciphertext, _) = mlkem::encapsulate_with_message(&ek, &[3; 32]);
+        let dsa = MlDsaKey::from_seed(mldsa::ParameterSet::MlDsa44, &[4; 32]);
+        let dsa_signature = dsa.sign_deterministic(b"message", b"").unwrap();
+        let l = &vectors::HSS_VERIFY;
+        let mut lms_started = lms::Verifier::hss(l.public_key, l.signature).unwrap();
+        lms_started.update(l.message);
+        let x = &vectors::XMSSMT_VERIFY;
+        let mut xmss_started = xmss::Verifier::xmss_mt(x.public_key, x.signature).unwrap();
+        xmss_started.update(x.message);
+
+        fips::enable();
+        // a working module first, so that the refusals below are the error state and nothing else
+        let _ = sha2::sha256(b"");
+        refused(
+            "the pair-wise test",
+            fips::pairwise(Test::MlKemKeyGen, false),
+        );
+        assert_eq!(fips::status().unwrap_err().test(), Test::MlKemKeyGen);
+
+        panics("sha1", || sha1::sha1(b""));
+        panics("sha256", || sha2::sha256(b""));
+        panics("sha512", || sha2::sha512(b""));
+        panics("sha3_256", || sha3::sha3_256(b""));
+        panics("shake128", || sha3::shake128(b"", &mut [0; 8]));
+        panics("a XOF already started", || xof.squeeze(&mut [0; 8]));
+        panics("HMAC", || hmac::Hmac::<Sha256>::new(&[1; 32]));
+        panics("an HMAC already started", || started_hmac.finalize());
+        panics("HKDF extract", || hkdf::extract::<Sha256>(b"", &[1; 32]));
+        refused(
+            "HKDF expand",
+            hkdf::expand::<Sha256>(&[1; 32], b"", &mut [0; 8]),
+        );
+        panics("AES encrypt", || aes.encrypt_block(&mut [0; 16]));
+        panics("AES decrypt", || aes.decrypt_block(&mut [0; 16]));
+        refused(
+            "CBC encrypt",
+            cbc::encrypt_in_place(&aes, &[0; 16], &mut [0; 16]),
+        );
+        refused(
+            "CBC decrypt",
+            cbc::decrypt_in_place(&aes, &[0; 16], &mut [0; 16]),
+        );
+        let mut data = g.ciphertext.to_vec();
+        refused(
+            "GCM decrypt",
+            gcm.open_detached(g.nonce, g.aad, &mut data, g.tag),
+        );
+        assert_eq!(data, g.ciphertext, "no plaintext");
+        refused("GCM key setup", gcm::Aes128Gcm::new(g.key));
+
+        refused("RSA sign", rsa.sign_pkcs1_v15(HashAlg::Sha256, r.digest));
+        refused(
+            "RSA verify",
+            rsa.public_key()
+                .verify_pkcs1_v15(HashAlg::Sha256, r.digest, &rsa_signature),
+        );
+        let pss = rsa.sign_pss(
+            &ModuleHasher,
+            HashAlg::Sha256,
+            HashAlg::Sha256,
+            r.digest,
+            &[0; 32],
+        );
+        refused("PSS sign", pss);
+        refused(
+            "PSS verify",
+            rsa.public_key().verify_pss(
+                &ModuleHasher,
+                HashAlg::Sha256,
+                HashAlg::Sha256,
+                32,
+                r.digest,
+                &rsa_signature,
+            ),
+        );
+        refused("RSA check_pair", rsa.check_pair());
+
+        refused(
+            "ECDSA sign",
+            ecdsa::p256::sign_deterministic(&ec, &[2; 32], &HmacSha256),
+        );
+        refused(
+            "ECDSA verify",
+            ecdsa::p256::verify(&ec_peer, &[2; 32], &[1; 64]),
+        );
+        refused("ECDH", p256::ecdh(&ec, &ec_peer));
+        refused(
+            "EC key generation",
+            p256::SecretKey::from_random_octets(&[1; 32]),
+        );
+        panics("EC public key", || ec.public_key());
+        refused(
+            "FFDH key generation",
+            ffdhe::SecretKey::from_random_octets(group, vectors::FFDHE2048.private),
+        );
+        panics("FFDH public key", || dh.public_key());
+        refused("FFDH", ffdhe::agree(&dh, &dh_peer));
+
+        refused_kem(
+            "ML-KEM key generation",
+            mlkem::generate(ParameterSet::MlKem512, &mut Zeros),
+        );
+        refused_kem(
+            "decapsulation key import",
+            mlkem::DecapsulationKey::from_bytes(ParameterSet::MlKem512, dk.as_bytes()),
+        );
+        refused_kem("encapsulation", mlkem::encapsulate(&ek, &mut Zeros));
+        refused_kem("decapsulation", mlkem::decapsulate(&dk, &ciphertext));
+
+        let public = dsa.public_key();
+        refused(
+            "ML-DSA private key import",
+            MlDsaKey::from_private_key_bytes(mldsa::ParameterSet::MlDsa44, dsa.private_key_bytes()),
+        );
+        refused("mu", mldsa::compute_mu(&[0; 64], b"", b"m"));
+        refused(
+            "prehash mu",
+            mldsa::compute_mu_prehash(&[0; 64], b"", b"m", PreHash::Sha256),
+        );
+        refused(
+            "ML-DSA key generation",
+            MlDsaKey::generate(mldsa::ParameterSet::MlDsa44, &mut zeros),
+        );
+        refused("ML-DSA sign", dsa.sign(b"m", b"", &mut zeros));
+        refused("deterministic sign", dsa.sign_deterministic(b"m", b""));
+        refused(
+            "HashML-DSA sign",
+            dsa.sign_prehash(b"m", b"", PreHash::Sha256, &[0; 32]),
+        );
+        refused("sign_mu", dsa.sign_mu(&[0; 64], &[0; 32]));
+        refused(
+            "ML-DSA verify",
+            public.verify(b"message", b"", &dsa_signature),
+        );
+        refused(
+            "HashML-DSA verify",
+            public.verify_prehash(b"m", b"", PreHash::Sha256, &dsa_signature),
+        );
+        refused("verify_mu", public.verify_mu(&[0; 64], &dsa_signature));
+
+        refused("LMS", lms::verify(l.public_key, l.message, l.signature));
+        let parsed = lms::HssPublicKey::parse(l.public_key).unwrap();
+        refused("HSS public key", parsed.verify(l.message, l.signature));
+        refused(
+            "LMS verifier",
+            lms::Verifier::hss(l.public_key, l.signature),
+        );
+        refused(
+            "single-tree LMS verifier",
+            lms::Verifier::lms(l.public_key, l.signature),
+        );
+        refused("an LMS verification already started", lms_started.finish());
+        refused(
+            "XMSS^MT",
+            xmss::verify_mt(x.public_key, x.message, x.signature),
+        );
+        refused("XMSS", xmss::verify(x.public_key, x.message, x.signature));
+        refused(
+            "an XMSS verification already started",
+            xmss_started.finish(),
+        );
+
+        let after: Vec<bool> = TESTS
+            .iter()
+            .map(|&test| super::run(test).is_err())
+            .collect();
+        assert!(
+            after.iter().all(|&failed| failed),
+            "the state does not clear"
+        );
+    });
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "lattice key generation is slow under Miri")]
+fn the_pair_wise_tests_fail_for_keys_that_do_not_match() {
+    let params = ParameterSet::MlKem512;
+    let (ek_a, dk_a) = mlkem::generate_from_seed(params, &[1; 32], &[2; 32]);
+    let (_, dk_b) = mlkem::generate_from_seed(params, &[3; 32], &[4; 32]);
+    assert!(mlkem::pairwise_consistent(&ek_a, &dk_a, &[5; 32]));
+    assert!(!mlkem::pairwise_consistent(&ek_a, &dk_b, &[5; 32]));
+
+    let set = mldsa::ParameterSet::MlDsa44;
+    let a = MlDsaKey::from_seed(set, &[6; 32]);
+    let b = MlDsaKey::from_seed(set, &[7; 32]);
+    assert!(a.signs_for(a.public_key()));
+    assert!(!a.signs_for(b.public_key()));
+}
+
+#[test]
+fn without_the_switch_the_feature_changes_nothing() {
+    // this process never calls `enable`
+    assert!(!fips::is_enabled());
+    assert!(fips::require(&[Test::Sha256]).is_ok());
+    assert!(fips::restrict(false, "").is_ok());
+    assert!(!fips::passed(Test::Sha256));
+}

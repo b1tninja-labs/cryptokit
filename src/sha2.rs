@@ -355,6 +355,9 @@ struct Core256 {
 }
 
 impl Core256 {
+    #[cfg(feature = "fips-mode")]
+    const NEEDS: &[crate::selftest::Test] = crate::fips::needs::SHA256;
+
     const fn new(iv: [u32; 8]) -> Self {
         Self {
             state: iv,
@@ -394,6 +397,9 @@ struct Core512 {
 }
 
 impl Core512 {
+    #[cfg(feature = "fips-mode")]
+    const NEEDS: &[crate::selftest::Test] = crate::fips::needs::SHA512;
+
     const fn new(iv: [u64; 8]) -> Self {
         Self {
             state: iv,
@@ -431,9 +437,20 @@ macro_rules! sha2 {
         #[derive(Clone)]
         pub struct $name($core);
 
+        impl $name {
+            /// `finalize` without the gate of the FIPS mode, for that mode's own self-tests.
+            pub(crate) fn finalize_unchecked(mut self) -> Digest {
+                self.0.finish($out)
+            }
+        }
+
         impl Hash for $name {
             const BLOCK_LEN: usize = $block;
             const OUTPUT_LEN: usize = $out;
+
+            #[cfg(feature = "fips-mode")]
+            #[doc(hidden)]
+            const MODULE_HASH: Option<crate::fips::ModuleHash> = Some(crate::fips::ModuleHash($core::NEEDS));
 
             fn new() -> Self {
                 Self($core::new($iv))
@@ -443,8 +460,10 @@ macro_rules! sha2 {
                 self.0.update(data);
             }
 
-            fn finalize(mut self) -> Digest {
-                self.0.finish($out)
+            fn finalize(self) -> Digest {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::assert($core::NEEDS);
+                self.finalize_unchecked()
             }
         }
     };

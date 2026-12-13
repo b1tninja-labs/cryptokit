@@ -1,0 +1,201 @@
+# Self-tests and the FIPS mode
+
+**This crate is not FIPS 140-3 validated.** It has no CMVP certificate, no accredited laboratory has tested it, it has
+no CAVP algorithm certificate and it has no software integrity test. FIPS 140-3 validation applies to one specific
+built module with a defined boundary and operating environment, not to a source library. Enabling the features
+described here, and entering the mode, does not make a product compliant and must not be presented as if it did.
+
+What is here is modelled on NIST's *Implementation Guidance for FIPS 140-3 and the Cryptographic Module Validation
+Program*, last updated 3 December 2026 (`docs/sources.md`). "IG x" below is a section of that document.
+
+| Feature | What it adds | What changes for a program that does nothing |
+|---|---|---|
+| `selftest` (in `full`, not in `default`) | `cryptokit::selftest`: the tests, run on demand, and a latched error state | nothing |
+| `fips-mode` (in neither; implies `selftest`) | `cryptokit::fips`: a one-way switch that gates the operations | nothing until it calls `fips::enable` |
+
+## The self-tests
+
+One function per test, `selftest::run(Test)`, `selftest::run_all()` (the on-demand test) and `selftest::status()`. The
+module compares each result itself (ISO/IEC 19790 AS10.01 and AS10.02 as quoted in IG 10.3.A). A failure latches: every
+later call returns the failed test and runs nothing, for the life of the program. A panic inside the code under test is
+not caught and does not latch.
+
+Every expected value comes from somewhere other than this crate; `src/selftest/vectors.rs` records the source beside
+each constant.
+
+| IG 10.3.A Resolution | Test (`selftest::`) | What it does | Where the expected value comes from |
+|---|---|---|---|
+| 1.a, 1.b, 1.c: AES encrypt and decrypt, forward and inverse cipher | `aes_encrypt`, `aes_decrypt` | AES-128, one block each way | FIPS 197 appendix B |
+| 1.d (i): an authenticated mode, both directions | `gcm_encrypt`, `gcm_decrypt` | AES-128-GCM with AAD | RFC 7714 section 16.1.1 |
+| 2: SHA-1, SHA-256, SHA-512 (which cover SHA-224, SHA-384) | `sha1`, `sha256`, `sha512` | a digest | `hashlib` |
+| 3: one FIPS 202 function | `shake256` | SHAKE256, 32 octets | `hashlib` |
+| 4: HMAC with one underlying hash | `hmac` | HMAC-SHA-256 (SHA-1 in a build without SHA-2) | RFC 4231 section 4.2; RFC 2202 case 1 |
+| 5: HSS key generation, signing, verification (HSS covers LMS) | `lms_keygen`, `lms_sign`, `lms_verify` | two levels, SHA-256/192, height 5 | key generation: the seed and `I` of RFC 9858 appendix A with two levels, computed by an independent implementation of RFC 8554 that reproduces the RFC 9858 signature; signing: the same implementation; verification: RFC 8554 appendix F test case 1 |
+| 5: XMSS^MT key generation, signing, verification (XMSS^MT covers XMSS) | `xmss_keygen`, `xmss_sign`, `xmss_verify` | XMSSMT-SHA2_20/4_256 for the first two, 20/2_256 for verification | key generation and signing: an independent implementation of RFC 8391 and SP 800-208, itself checked against an RFC 9802 certificate; verification: RFC 9802 appendix C |
+| 8 (KDA, two-step) | `hkdf` | extract and expand | RFC 5869 appendix A |
+| 10: RSA generation and verification (Note13: `e` and `d` correspond) | `rsa_sign`, `rsa_verify` | RSASSA-PKCS1-v1_5, 2048 bits, SHA-256 | Wycheproof `rsa_pkcs1_2048_sig_gen_test.json` (Apache-2.0, `tests/data/wycheproof`) |
+| 10: ECDSA generation and verification (Note17: one NIST prime curve) | `ecdsa_sign`, `ecdsa_verify` | P-256, given nonce | RFC 6979 appendix A.2.5 |
+| 10, Note9, Note10: deterministic ECDSA has its own | `ecdsa_sign_deterministic` | P-256 with HMAC-SHA-256 | RFC 6979 appendix A.2.5 |
+| 11, IG D.F: the shared secret, one ECC and one FFC | `ecdh`, `ffdh` | P-256; ffdhe2048 | ECDH: RFC 5903 section 8.1; FFDH: the RFC 7919 appendix A.1 prime with fixed exponents, computed with Python `pow` |
+| 14: ML-KEM key generation, encapsulation, decapsulation (Note21: both paths) | `mlkem_keygen`, `mlkem_encaps`, `mlkem_decaps` | ML-KEM-512; a valid and a modified ciphertext | NIST ACVP keyGen and encapDecap vectors |
+| 15: ML-DSA key generation, signing, verification (Note23: rejection paths) | `mldsa_keygen`, `mldsa_sign`, `mldsa_verify` | ML-DSA-44; the signing input takes all four rejection checks | NIST ACVP keyGen and sigVer; signing: row 0 of Table 1 of the ACVP ML-DSA specification |
+| GeneralNote7: a hash used to compare is tested first | `mldsa_sign`, `lms_sign`, `xmss_sign` | the answer is held as SHA-256 of the signature; the SHA-256 test runs inside first | |
+
+**No published vector** was found for HSS signing, XMSS^MT key generation and signing, or FFDH over ffdhe2048. Their
+expected values are from an independent computation as described above, not from a standard.
+
+Each test can fail: `src/selftest.rs` flips a bit in every input and expected value of every test and requires the
+failure and the latch. Two faults were also put into the algorithms by hand (a changed SHA-256 round constant; the
+`ct0` rejection check of ML-DSA removed) and the tests failed.
+
+### Time taken
+
+Release build, one x86-64 Windows machine, median of 15, in milliseconds. These are the cost of the on-demand test, and
+in the mode of the first use of each algorithm.
+
+| Test | ms | Test | ms |
+|---|---|---|---|
+| SHA-1, SHA-256, SHA-512, SHAKE256 | under 0.001 each | ECDH P-256 | 0.11 |
+| HMAC, HKDF | under 0.002 each | DH ffdhe2048 | 0.42 |
+| AES, AES-GCM | under 0.005 each | ML-KEM-512 (three) | 0.02, 0.03, 0.07 |
+| RSA sign, verify | 3.9, 0.04 | ML-DSA-44 (three) | 0.07, 0.45, 0.09 |
+| ECDSA sign, deterministic, verify | 0.11, 0.13, 0.14 | HSS (keygen, sign, verify) | 56, 107, 2.5 |
+| | | XMSS^MT (keygen, sign, verify) | 50, 195, 1.4 |
+
+All 29 together: about 400 ms, of which the four HSS and XMSS^MT generation and signing tests are nearly all.
+
+## The FIPS mode
+
+`cryptokit::fips::enable()` enters it, for the whole program, with no way out. In the mode:
+
+* each approved operation first runs the self-tests of its algorithm, and of the hashes under it, if they have not run
+  (IG 10.3.A GeneralNote4 and GeneralNote8);
+* after a failed test nothing gated produces output (data output is inhibited in an error state: AS03.07 as cited in IG 1.B, on hybrid modules;
+  AS10.07 in SP 800-140 section 6.10);
+* what is not approved is refused;
+* a generated key pair passes a pair-wise consistency test before it is returned.
+
+The self-tests reach the algorithms through crate-private ungated functions. There is no global "tests are running"
+flag, which another thread could slip through.
+
+**Atomics.** The switch, the record of passed tests and the error state are only loaded and stored (8 and 32 bits), so a
+target needs `target_has_atomic_load_store` for those widths and no compare-and-swap. A thread that was already inside an
+operation when another latched the error state finishes it. Two threads that first use an algorithm at once may both run
+its test.
+
+### How a refusal reaches the caller
+
+A function that can fail returns `Error::Fips`, `MlKemError::Fips`, or `SignError::Unsupported` (LMS and XMSS key
+generation and signing). **These functions cannot fail and panic** with a message starting `cryptokit: FIPS mode:`, in
+the error state or, where marked "always", on every call in the mode:
+
+| Function | When |
+|---|---|
+| `sha1::sha1`, `sha2::sha224` to `sha512`, `Hash::finalize` and `Hash::digest` of those | error state |
+| `sha3` one-shots and `finalize`, SHAKE one-shots, `finalize_xof`, `Xof::squeeze` | error state |
+| `Hmac::new`, `finalize`, `verify`, `mac` | error state; a key under 14 octets or a hash that is not approved |
+| `hkdf::extract` | error state; input keying material under 14 octets or a hash that is not approved |
+| `Aes::encrypt_block`, `encrypt_blocks`, `decrypt_block`, `decrypt_blocks` | error state |
+| `p256`, `p384`, `p521` and `ffdhe` `SecretKey::public_key` | error state |
+| `mldsa::PublicKey::tr` | error state |
+| `md5::md5` and `Md5` `finalize` | always |
+| `chacha::chacha20_block`, `Poly1305::new`, `Poly1305::finalize`, `poly1305`, `poly1305_key_gen` | always |
+| `x25519::x25519`, `x25519::SecretKey::public_key` | always |
+| `rsa::RsaPrivateKey::decrypt_pkcs1_v15_fixed` | always |
+| `mlkem::generate_from_seed`, `mlkem::encapsulate_with_message` | always |
+| `mldsa::MlDsaKey::from_seed` | always |
+| `xmss::keyed_hash` | always |
+
+A fallible function panics too if a hash that it uses inside fails its self-test at that moment (RSASSA-PSS with a
+module hash other than SHA-256, for one), or if another thread latches the error state while it runs.
+
+### What is refused, and why
+
+| Refused in the mode | Ground |
+|---|---|
+| ChaCha20, Poly1305, ChaCha20-Poly1305 | not an approved algorithm; the IG does not mention it |
+| MD5, and HMAC or HKDF over it | not a hash of FIPS 180-4 or FIPS 202 |
+| X25519 | IG C.K: not compliant with SP 800-56A r3 |
+| AES-GCM encryption (`seal`) | IG C.H: the IV must be made under the module's control; here the caller gives the nonce |
+| an AES-GCM tag shorter than 128 bits | this crate's choice, stricter than needed |
+| RSAES-PKCS1-v1_5 encryption and decryption | IG D.G: the key transport allowance ended 31 December 2023 |
+| RSA signing with a modulus under 2048 bits | SP 800-131A r2 section 3, Table 2 (1024 bits and up still verify: legacy use, IG C.M) |
+| RSA signing with `e` not in `(2^16, 2^256)` | FIPS 186-5 section 5.4 (e) |
+| RSA PKCS#1 v1.5 without a `DigestInfo` (the `_raw` functions) | FIPS 186-5 section 5.4 (c): the hash is then not checked |
+| a PSS salt longer than the digest | FIPS 186-5 section 5.4 (g) |
+| SHA-1 to generate a signature | SP 800-131A r2 section 9 (verification stays) |
+| RSASSA-PSS with a `RsaHasher` from outside the crate (use `fips::ModuleHasher`) | the hash would be outside the module |
+| `ecdsa::sign_with_nonce` | FIPS 186-5 section 6.3: the per-message secret is not the caller's to choose |
+| deterministic ECDSA with an `Hmac` from outside the crate (use `fips::HmacSha256`, `HmacSha384`, `HmacSha512`) | the HMAC would be outside the module |
+| ECDSA signing of a digest shorter than the curve order (P-521: under 64 octets) | FIPS 186-5 section 6.4.1 |
+| ECDSA verification of a digest under 20 octets | no approved hash is that short |
+| HMAC keys under 14 octets, also to verify | SP 800-131A r2 section 10 (stricter than needed: it leaves verification as legacy use) |
+| HKDF input keying material under 14 octets | SP 800-131A r2 section 8 |
+| ML-KEM `KeyGen_internal` and `Encaps_internal` | FIPS 203 section 3.3 |
+| ML-DSA internal functions; signing randomness chosen by the caller, other than 32 zero octets | FIPS 204 sections 3.6.1 and 6 |
+| HashML-DSA with a hash weaker than the parameter set | FIPS 204 section 5.4 |
+| LMS and XMSS key generation and signing | IG C.N, IG 10.3.A Note8: SP 800-208 allows them only in hardware modules (below) |
+| XMSS parameter sets outside SP 800-208; `lms::verify_lmots` and `lmots_public_key_candidate` | SP 800-208; a component is not a signature scheme |
+
+### Pair-wise consistency tests (IG 10.3.A Additional Comment 1)
+
+| Generation | Test |
+|---|---|
+| `mlkem::generate` | encapsulate to the new `ek`, decapsulate with the new `dk`, same secret (one more draw from the random source) |
+| `mldsa::MlDsaKey::generate` | sign and verify |
+| `p256`, `p384`, `p521` `SecretKey::from_random_octets` | ECDH both ways with a fixed key pair (the scalar 2), same secret (footnote 2 there) |
+| `ffdhe::SecretKey::from_random_octets` | the same with a fixed exponent |
+| LMS, XMSS | key generation is refused |
+| RSA | the crate generates no RSA key |
+
+The IG asks for none on an imported key (`from_bytes`, `from_private_key_bytes`), and none is run.
+
+### What the mode cannot see
+
+* **Randomness.** The crate draws none. FIPS 203 and 204 want an approved random bit generator; the mode cannot tell
+  what the caller's source is. There is no DRBG and no entropy source here, so IG 10.3.A items 6 and 7 have nothing to
+  apply to, and a validated module would need both.
+* **Digests.** ECDSA and RSA take a digest. The mode cannot tell which hash made it.
+* **RSA public exponents** on verification are not restricted.
+
+### Not gated
+
+Parsing and encoding, key import and accessors, `ct`, and **`bignum`**: `Uint` modular exponentiation is public
+arithmetic that gives output in any state, and from which a caller can build raw RSA. A validated module would have to
+keep it out of its interface.
+
+## Not covered
+
+* **Software or firmware integrity test** (IG 10.2.A): none. It needs a defined module boundary and a built
+  artifact to authenticate, neither of which a source library has. It would take a build step that computes a signature
+  or MAC over the module's code, a way to find that code in the loaded image on each platform (which `no_std` without
+  `unsafe` does not offer), and the algorithm's own self-test before it.
+* **Module definition**: no boundary, operational environment, roles, services, show-version service or security
+  policy.
+* **Zeroisation** of all secrets: separate work.
+* **Error log** (IG 10.3.D) and **periodic self-tests** (IG 10.3.E): both are requirements of levels 3 and 4. The failed
+  test is reported by `status`; `run_all` is an on-demand test, not a periodic one.
+* **CAVP testing** of the implementations.
+* **KDFs of protocols** (IG 10.3.A Note20: TLS 1.2 and 1.3 KDFs want their own tests): they are in `tlskit`.
+
+## SP 800-208 and software
+
+IG 10.3.A Note8 quotes SP 800-208 section 8: implementations of its key generation and signature generation are
+validated only for hardware modules with level 3 or higher physical security that do not export private keys (see also
+IG C.N). A software library cannot claim them. The LMS and XMSS generation and signing self-tests exist for use outside
+the mode; in the mode only verification is offered.
+
+## Open questions
+
+1. **AES-GCM encryption in the mode.** As built there is no approved way to encrypt with GCM, so a TLS or SSH stack
+   cannot send in the mode (ChaCha20-Poly1305 is not approved either). IG C.H gives ways: a protocol-specific IV rule
+   (TLS 1.2, IPsec, SSH) or a module-kept deterministic counter (scenario 3). Either is a new sealing type that owns the
+   nonce; it has to be designed with `tlskit`.
+2. **Seeds.** FIPS 203 section 3.3 and FIPS 204 section 3.6.3 allow keeping a key generation seed and expanding it
+   later. The functions that expand one (`generate_from_seed`, `MlDsaKey::from_seed`) are also how a caller would choose
+   the randomness, so the mode refuses them, and a key stored as a seed cannot be loaded in it. An import function that
+   is explicitly that would settle it.
+3. **Randomness**: whether this crate should own a DRBG (SP 800-90A) and take only entropy from the caller.
+4. **The `Error` and `MlKemError` types.** `Error` is `non_exhaustive`, so its new variant breaks no match.
+   `MlKemError` is not: with `fips-mode` on anywhere in a build (features are additive) an exhaustive match on it no
+   longer compiles. `tlskit` converts it and does not match on it. Marking it `non_exhaustive` would be its own break.

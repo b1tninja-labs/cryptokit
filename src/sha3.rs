@@ -275,6 +275,8 @@ macro_rules! sha3_hash {
             /// Pad, permute and return the digest.
             #[must_use]
             pub fn finalize(mut self) -> [u8; $out] {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::assert(crate::fips::needs::SHA3);
                 self.sponge.finish(SUFFIX_SHA3);
                 let mut out = [0u8; $out];
                 self.sponge.squeeze(&mut out);
@@ -345,6 +347,13 @@ pub struct Xof {
 impl Xof {
     /// Fill `out` with the next octets of the output (nothing is produced for an empty slice).
     pub fn squeeze(&mut self, out: &mut [u8]) {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::assert(crate::fips::needs::SHA3);
+        self.squeeze_unchecked(out);
+    }
+
+    /// [`squeeze`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn squeeze_unchecked(&mut self, out: &mut [u8]) {
         self.sponge.squeeze(out);
     }
 }
@@ -380,7 +389,14 @@ macro_rules! shake {
 
             /// Pad with the SHAKE suffix, permute, and return the output side.
             #[must_use]
-            pub fn finalize_xof(mut self) -> Xof {
+            pub fn finalize_xof(self) -> Xof {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::assert(crate::fips::needs::SHA3);
+                self.finalize_xof_unchecked()
+            }
+
+            /// [`finalize_xof`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+            pub(crate) fn finalize_xof_unchecked(mut self) -> Xof {
                 self.sponge.finish(SUFFIX_SHAKE);
                 Xof { sponge: self.sponge.clone() }
             }

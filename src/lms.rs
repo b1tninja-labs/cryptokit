@@ -392,6 +392,11 @@ pub fn lmots_public_key_candidate(
     message: &[u8],
     signature: &[u8],
 ) -> Result<Vec<u8>> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::restrict(
+        false,
+        "FIPS mode: LM-OTS alone is a component, not an approved signature (SP 800-208)",
+    )?;
     let ots = lmots_params(public_key_type).ok_or_else(unsupported_lmots)?;
     if signature.len() < 4 {
         return Err(Error::Invalid(
@@ -423,6 +428,11 @@ pub fn lmots_public_key_candidate(
 /// [`Error::Unsupported`] for an unassigned typecode, [`Error::Invalid`] for a wrong length, a mismatched typecode or
 /// a signature that does not verify.
 pub fn verify_lmots(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<()> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::restrict(
+        false,
+        "FIPS mode: LM-OTS alone is a component, not an approved signature (SP 800-208)",
+    )?;
     if public_key.len() < 4 {
         return Err(Error::Invalid(
             "lm-ots: public key shorter than its typecode",
@@ -598,6 +608,8 @@ impl HssPublicKey {
     ///
     /// See [`verify`].
     pub fn verify(&self, message: &[u8], signature: &[u8]) -> Result<()> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::LMS_VERIFY)?;
         let mut v = Verifier::hss_with_key(self, signature)?;
         v.update(message);
         v.finish()
@@ -730,6 +742,13 @@ impl<'a> Verifier<'a> {
     /// [`Error::Invalid`] for anything malformed, a level count that is not `L`, trailing octets, mixed hash functions
     /// or a signed public key that does not verify; [`Error::Unsupported`] for an unassigned typecode.
     pub fn hss(public_key: &[u8], signature: &'a [u8]) -> Result<Self> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::LMS_VERIFY)?;
+        Self::hss_unchecked(public_key, signature)
+    }
+
+    /// [`hss`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn hss_unchecked(public_key: &[u8], signature: &'a [u8]) -> Result<Self> {
         let key = HssPublicKey::parse(public_key)?;
         Self::hss_with_key(&key, signature)
     }
@@ -770,6 +789,8 @@ impl<'a> Verifier<'a> {
     /// [`Error::Invalid`] for anything malformed or a length that is not exact; [`Error::Unsupported`] for an
     /// unassigned typecode.
     pub fn lms(public_key: &[u8], signature: &'a [u8]) -> Result<Self> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::LMS_VERIFY)?;
         let key = LmsPublicKey::parse(public_key)?;
         Self::lms_from_rest(&key, signature)
     }
@@ -798,6 +819,13 @@ impl<'a> Verifier<'a> {
     ///
     /// [`Error::Invalid`] when the signature does not verify.
     pub fn finish(self) -> Result<()> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::LMS_VERIFY)?;
+        self.finish_unchecked()
+    }
+
+    /// [`finish`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn finish_unchecked(self) -> Result<()> {
         let q_hash = self.hasher.finish();
         check_root(&self.key, &self.sig, &q_hash)
     }
@@ -1262,6 +1290,22 @@ impl<S: StateStore> HssPrivateKey<S> {
         store: S,
         batch: u64,
     ) -> core::result::Result<Self, SignError> {
+        #[cfg(feature = "fips-mode")]
+        if crate::fips::is_enabled() {
+            return Err(SignError::Unsupported(
+                "FIPS mode: LMS key generation and signing need a hardware module (IG C.N)",
+            ));
+        }
+        Self::from_level_seeds_unchecked(levels, seeds, store, batch)
+    }
+
+    /// [`from_level_seeds`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn from_level_seeds_unchecked(
+        levels: &[LevelParams],
+        seeds: Vec<LevelSeed>,
+        store: S,
+        batch: u64,
+    ) -> core::result::Result<Self, SignError> {
         if levels.is_empty() || levels.len() > MAX_LEVELS as usize {
             return Err(SignError::Invalid("level count outside 1 to 8"));
         }
@@ -1451,6 +1495,12 @@ impl<S: StateStore> HssPrivateKey<S> {
         message: &[u8],
         random: &mut dyn Random,
     ) -> core::result::Result<Vec<u8>, SignError> {
+        #[cfg(feature = "fips-mode")]
+        if crate::fips::is_enabled() {
+            return Err(SignError::Unsupported(
+                "FIPS mode: LMS key generation and signing need a hardware module (IG C.N)",
+            ));
+        }
         let g = self.take_index()?;
         let n = self.specs[0].0.m;
         let mut c = [0u8; MAX_N];
@@ -1467,6 +1517,21 @@ impl<S: StateStore> HssPrivateKey<S> {
     /// As [`sign`](Self::sign), and [`SignError::Invalid`] when `c` is not `n` octets.
     #[doc(hidden)]
     pub fn sign_with_randomizer(
+        &mut self,
+        message: &[u8],
+        c: &[u8],
+    ) -> core::result::Result<Vec<u8>, SignError> {
+        #[cfg(feature = "fips-mode")]
+        if crate::fips::is_enabled() {
+            return Err(SignError::Unsupported(
+                "FIPS mode: LMS key generation and signing need a hardware module (IG C.N)",
+            ));
+        }
+        self.sign_with_randomizer_unchecked(message, c)
+    }
+
+    /// [`sign_with_randomizer`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn sign_with_randomizer_unchecked(
         &mut self,
         message: &[u8],
         c: &[u8],

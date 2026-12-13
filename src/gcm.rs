@@ -323,10 +323,36 @@ macro_rules! gcm_type {
             ///
             /// [`Error::Invalid`] unless `key` has exactly [`Self::KEY_LEN`] bytes.
             pub fn new(key: &[u8]) -> Result<Self, Error> {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::require(crate::fips::needs::AES_ENCRYPT)?;
                 if key.len() != Self::KEY_LEN {
                     return Err(Error::Invalid("AEAD key length"));
                 }
                 Gcm::new(key).map(Self)
+            }
+        }
+
+        impl $name {
+            /// `seal_detached` without the gate of the FIPS mode, for that mode's own self-tests.
+            pub(crate) fn seal_unchecked(
+                &self,
+                nonce: &[u8],
+                aad: &[u8],
+                data: &mut [u8],
+                tag: &mut [u8],
+            ) -> Result<(), Error> {
+                self.0.seal(nonce, aad, data, tag)
+            }
+
+            /// `open_detached` without the gate of the FIPS mode, for that mode's own self-tests.
+            pub(crate) fn open_unchecked(
+                &self,
+                nonce: &[u8],
+                aad: &[u8],
+                data: &mut [u8],
+                tag: &[u8],
+            ) -> Result<(), Error> {
+                self.0.open(nonce, aad, data, tag)
             }
         }
 
@@ -347,7 +373,9 @@ macro_rules! gcm_type {
                 data: &mut [u8],
                 tag: &mut [u8],
             ) -> Result<(), Error> {
-                self.0.seal(nonce, aad, data, tag)
+                #[cfg(feature = "fips-mode")]
+                crate::fips::restrict(false, "FIPS mode: AES-GCM encryption with a caller's nonce is not approved (IG C.H)")?;
+                self.seal_unchecked(nonce, aad, data, tag)
             }
             fn open_detached(
                 &self,
@@ -356,7 +384,11 @@ macro_rules! gcm_type {
                 data: &mut [u8],
                 tag: &[u8],
             ) -> Result<(), Error> {
-                self.0.open(nonce, aad, data, tag)
+                #[cfg(feature = "fips-mode")]
+                crate::fips::require(crate::fips::needs::GCM_DECRYPT)?;
+                #[cfg(feature = "fips-mode")]
+                crate::fips::restrict(tag.len() == TAG_LEN, "FIPS mode: an AES-GCM tag is 128 bits here")?;
+                self.open_unchecked(nonce, aad, data, tag)
             }
         }
     };

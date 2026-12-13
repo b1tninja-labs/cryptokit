@@ -1,0 +1,492 @@
+//! The FIPS mode (`fips-mode`), entered for real. This is its own test binary because the switch is one way: nothing
+//! here can run with the mode off. What the mode does with the feature on and the switch off is what every other test
+//! binary of an `--all-features` run exercises. The error state is tested inside the crate (`src/fips.rs`).
+//!
+//! **The mode is not a FIPS 140-3 validation** (`docs/notes/fips-selftests.md`).
+#![cfg(all(feature = "fips-mode", feature = "full"))]
+
+#[path = "common/public_key_support.rs"]
+mod common;
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Mutex, OnceLock};
+
+use common::{Rng, TestKey, gen_key};
+use cryptokit::aead::Aead;
+use cryptokit::aes::Aes;
+use cryptokit::error::Error;
+use cryptokit::fips::{self, HmacSha256, HmacSha384, HmacSha512, ModuleHasher};
+use cryptokit::hmac::Hmac;
+use cryptokit::random::{Random, RandomError};
+use cryptokit::rsa::{HashAlg, RsaPrivateKey, RsaPublicKey};
+use cryptokit::sha2::{Sha256, Sha384, sha256};
+use cryptokit::{chacha, ecdsa, ffdhe, gcm, hkdf, lms, md5, mldsa, mlkem, p256, p384, p521};
+use cryptokit::{x25519, xmss};
+
+struct Counter(u64);
+
+impl lms::StateStore for Counter {
+    fn reserve(&mut self, count: u64) -> Result<u64, lms::StoreError> {
+        let first = self.0;
+        self.0 += count;
+        Ok(first)
+    }
+}
+
+struct Source(Rng);
+
+impl Random for Source {
+    fn fill(&mut self, out: &mut [u8]) -> Result<(), RandomError> {
+        for chunk in out.chunks_mut(8) {
+            let word = self.0.next_u64().to_le_bytes();
+            chunk.copy_from_slice(&word[..chunk.len()]);
+        }
+        Ok(())
+    }
+}
+
+fn octets(rng: &mut Rng) -> impl FnMut(&mut [u8]) -> Result<(), Error> + '_ {
+    |out| {
+        for byte in out {
+            *byte = rng.next_u64().to_le_bytes()[0];
+        }
+        Ok(())
+    }
+}
+
+/// Everything that only exists with the mode off: made once, before the switch is thrown.
+struct Setup {
+    gcm: (Vec<u8>, [u8; 16]),
+    lms: (Vec<u8>, Vec<u8>),
+    lms_key: Mutex<lms::HssPrivateKey<Counter>>,
+    xmss: (Vec<u8>, Vec<u8>),
+    xmss_key: Mutex<xmss::PrivateKey<Counter>>,
+    poly1305: Mutex<Option<chacha::Poly1305>>,
+    chacha: chacha::ChaCha20Poly1305,
+    x25519: x25519::SecretKey,
+}
+
+const KEY: [u8; 32] = [7; 32];
+const NONCE: [u8; 12] = [9; 12];
+const MESSAGE: &[u8] = b"a message signed outside the mode";
+
+fn build() -> Setup {
+    let mut data = b"sealed outside the mode".to_vec();
+    let mut tag = [0u8; 16];
+    gcm::Aes256Gcm::new(&KEY)
+        .unwrap()
+        .seal_detached(&NONCE, b"", &mut data, &mut tag)
+        .unwrap();
+
+    let level = lms::LevelParams {
+        lms_type: 5,
+        lmots_type: 4,
+    };
+    let mut lms_key = lms::HssPrivateKey::from_level_seeds(
+        &[level],
+        vec![lms::LevelSeed::new(&[1; 32], [2; 16])],
+        Counter(0),
+        1,
+    )
+    .unwrap();
+    let lms_signature = lms_key.sign(MESSAGE, &mut Source(Rng(1))).unwrap();
+    let lms_public = lms_key.public_key().to_bytes();
+
+    let mut xmss_key =
+        xmss::PrivateKey::generate(true, 2, &[1; 32], &[2; 32], &[3; 32], Counter(0), 1).unwrap();
+    let xmss_signature = xmss_key.sign(MESSAGE).unwrap();
+    let xmss_public = xmss_key.public_key();
+
+    Setup {
+        gcm: (data, tag),
+        lms: (lms_public, lms_signature),
+        lms_key: Mutex::new(lms_key),
+        xmss: (xmss_public, xmss_signature),
+        xmss_key: Mutex::new(xmss_key),
+        poly1305: Mutex::new(Some(chacha::Poly1305::new(&KEY))),
+        chacha: chacha::ChaCha20Poly1305::new(&KEY).unwrap(),
+        x25519: x25519::SecretKey::from_random_octets(KEY),
+    }
+}
+
+fn enter() -> &'static Setup {
+    static SETUP: OnceLock<Setup> = OnceLock::new();
+    let setup = SETUP.get_or_init(build);
+    fips::enable();
+    assert!(fips::is_enabled());
+    setup
+}
+
+#[allow(clippy::needless_pass_by_value)] // the result is made to be looked at here
+fn refused<T: std::fmt::Debug>(result: Result<T, Error>) {
+    assert!(matches!(result, Err(Error::Fips(_))), "{result:?}");
+}
+
+fn panics<T>(what: &str, call: impl FnOnce() -> T) {
+    let Err(panic) = catch_unwind(AssertUnwindSafe(call)) else {
+        panic!("{what} was not refused");
+    };
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(
+        message.starts_with("cryptokit: FIPS mode:"),
+        "{what}: {message}"
+    );
+}
+
+fn key_2048() -> &'static TestKey {
+    static KEY: OnceLock<TestKey> = OnceLock::new();
+    KEY.get_or_init(|| gen_key(0x5eed_2048, 2048, 65537))
+}
+
+fn private(k: &TestKey) -> RsaPrivateKey {
+    RsaPrivateKey::from_be_bytes(&k.n, &k.e, &k.d).unwrap()
+}
+
+fn public(k: &TestKey) -> RsaPublicKey {
+    RsaPublicKey::from_be_bytes(&k.n, &k.e).unwrap()
+}
+
+#[test]
+fn approved_hashes_macs_and_ciphers_work() {
+    let setup = enter();
+    let digest = sha256(b"abc");
+    assert_eq!(digest[..4], [0xba, 0x78, 0x16, 0xbf]); // FIPS 180-4 example "abc"
+    let _ = cryptokit::sha1::sha1(b"abc"); // not for signatures, but approved for other uses
+    let _ = cryptokit::sha2::sha512(b"abc");
+    let _ = cryptokit::sha3::sha3_256(b"abc");
+    let mut out = [0u8; 32];
+    cryptokit::sha3::shake128(b"abc", &mut out);
+
+    let tag = Hmac::<Sha256>::mac(&KEY, b"data");
+    let mut hmac = Hmac::<Sha256>::new(&KEY);
+    hmac.update(b"data");
+    assert!(hmac.verify(tag.as_bytes()));
+    let prk = hkdf::extract::<Sha256>(b"", &KEY);
+    hkdf::expand::<Sha256>(prk.as_bytes(), b"info", &mut out).unwrap();
+
+    let aes = Aes::new(&KEY).unwrap();
+    let mut block = [5u8; 16];
+    aes.encrypt_block(&mut block);
+    aes.decrypt_block(&mut block);
+    assert_eq!(block, [5; 16]);
+    let mut data = [6u8; 32];
+    cryptokit::cbc::encrypt_in_place(&aes, &[0; 16], &mut data).unwrap();
+    cryptokit::cbc::decrypt_in_place(&aes, &[0; 16], &mut data).unwrap();
+    assert_eq!(data, [6; 32]);
+
+    let (mut data, tag) = setup.gcm.clone();
+    gcm::Aes256Gcm::new(&KEY)
+        .unwrap()
+        .open_detached(&NONCE, b"", &mut data, &tag)
+        .unwrap();
+    assert_eq!(data, b"sealed outside the mode");
+    assert_eq!(fips::status(), Ok(()));
+}
+
+#[test]
+fn hash_based_signatures_verify_and_are_not_made() {
+    let setup = enter();
+    lms::verify(&setup.lms.0, MESSAGE, &setup.lms.1).unwrap();
+    lms::HssPublicKey::parse(&setup.lms.0)
+        .unwrap()
+        .verify(MESSAGE, &setup.lms.1)
+        .unwrap();
+    xmss::verify_mt(&setup.xmss.0, MESSAGE, &setup.xmss.1).unwrap();
+
+    let level = lms::LevelParams {
+        lms_type: 5,
+        lmots_type: 4,
+    };
+    let generated = lms::HssPrivateKey::from_level_seeds(
+        &[level],
+        vec![lms::LevelSeed::new(&[1; 32], [2; 16])],
+        Counter(0),
+        1,
+    );
+    assert!(matches!(generated, Err(lms::SignError::Unsupported(_))));
+    let drawn = lms::HssPrivateKey::generate(&[level], &[1; 32], Counter(0), 1);
+    assert!(matches!(drawn, Err(lms::SignError::Unsupported(_))));
+    let mut key = setup.lms_key.lock().unwrap();
+    let signed = key.sign(MESSAGE, &mut Source(Rng(3)));
+    assert!(matches!(signed, Err(lms::SignError::Unsupported(_))));
+    let signed = key.sign_with_randomizer(MESSAGE, &[0; 32]);
+    assert!(matches!(signed, Err(lms::SignError::Unsupported(_))));
+
+    let generated =
+        xmss::PrivateKey::generate(true, 2, &[1; 32], &[2; 32], &[3; 32], Counter(0), 1);
+    assert!(matches!(generated, Err(lms::SignError::Unsupported(_))));
+    let signed = setup.xmss_key.lock().unwrap().sign(MESSAGE);
+    assert!(matches!(signed, Err(lms::SignError::Unsupported(_))));
+
+    // the components of the schemes are not services of their own
+    refused(lms::verify_lmots(&[0; 56], MESSAGE, &[0; 64]));
+    refused(lms::lmots_public_key_candidate(
+        4, &[0; 16], 0, MESSAGE, &[0; 64],
+    ));
+    panics("xmss::keyed_hash", || {
+        xmss::keyed_hash(
+            xmss::Family::Sha256,
+            xmss::KeyedFunction::Prf,
+            &[0; 32],
+            &[0; 32],
+        )
+    });
+
+    // XMSS-SHA2_10_512, a set of RFC 8391 that SP 800-208 does not approve
+    let params = xmss::xmss_params(4).unwrap();
+    assert!(!params.sp800_208_approved());
+    let mut public_key = vec![0u8; params.public_key_len()];
+    public_key[3] = 4;
+    let signature = vec![0u8; params.signature_len()];
+    refused(xmss::verify(&public_key, MESSAGE, &signature));
+}
+
+#[test]
+fn algorithms_that_are_not_approved_are_refused() {
+    let setup = enter();
+    panics("md5", || md5::md5(b"abc"));
+    panics("chacha20_block", || chacha::chacha20_block(&KEY, 0, &NONCE));
+    let mut data = [0u8; 8];
+    refused(chacha::chacha20_xor(&KEY, 0, &NONCE, &mut data));
+    panics("Poly1305::new", || chacha::Poly1305::new(&KEY));
+    let started = setup.poly1305.lock().unwrap().take().unwrap();
+    panics("Poly1305::finalize", || started.finalize());
+    panics("poly1305", || chacha::poly1305(&KEY, b"abc"));
+    panics("poly1305_key_gen", || {
+        chacha::poly1305_key_gen(&KEY, &NONCE)
+    });
+    assert!(matches!(
+        chacha::ChaCha20Poly1305::new(&KEY),
+        Err(Error::Fips(_))
+    ));
+    // a cipher made before the mode was entered
+    let mut tag = [0u8; 16];
+    refused(setup.chacha.seal_detached(&NONCE, b"", &mut data, &mut tag));
+    refused(setup.chacha.open_detached(&NONCE, b"", &mut data, &tag));
+    panics("x25519", || x25519::x25519(&KEY, &KEY));
+    panics("x25519 public_key", || setup.x25519.public_key());
+    assert!(matches!(
+        x25519::diffie_hellman(&setup.x25519, &KEY),
+        Err(Error::Fips(_))
+    ));
+}
+
+#[test]
+fn uses_that_are_not_approved_are_refused() {
+    let setup = enter();
+    // AES-GCM encryption with a nonce of the caller's (IG C.H); a truncated tag
+    let gcm = gcm::Aes256Gcm::new(&KEY).unwrap();
+    let (mut data, mut tag) = setup.gcm.clone();
+    refused(gcm.seal_detached(&NONCE, b"", &mut data, &mut tag));
+    assert_eq!(data, setup.gcm.0, "a refused call produces no output");
+    refused(gcm.open_detached(&NONCE, b"", &mut data, &tag[..12]));
+    // keys under 112 bits, and hashes that are not approved
+    panics("a short HMAC key", || Hmac::<Sha256>::new(&[0; 13]));
+    let _ = Hmac::<Sha256>::new(&[0; 14]);
+    panics("HMAC-MD5", || Hmac::<md5::Md5>::new(&KEY));
+    panics("short HKDF keying material", || {
+        hkdf::extract::<Sha256>(b"salt", &[0; 13])
+    });
+    panics("HKDF-MD5", || hkdf::extract::<md5::Md5>(b"salt", &KEY));
+    let mut okm = [0u8; 16];
+    refused(hkdf::expand::<md5::Md5>(&KEY, b"", &mut okm));
+    assert_eq!(okm, [0; 16]);
+}
+
+#[test]
+fn rsa_signs_with_approved_keys_and_hashes_only() {
+    enter();
+    let key = private(key_2048());
+    let digest = sha256(b"message");
+    let signature = key.sign_pkcs1_v15(HashAlg::Sha256, &digest).unwrap();
+    public(key_2048())
+        .verify_pkcs1_v15(HashAlg::Sha256, &digest, &signature)
+        .unwrap();
+    let pss = key
+        .sign_pss(
+            &ModuleHasher,
+            HashAlg::Sha256,
+            HashAlg::Sha256,
+            &digest,
+            &[3; 32],
+        )
+        .unwrap();
+    public(key_2048())
+        .verify_pss(
+            &ModuleHasher,
+            HashAlg::Sha256,
+            HashAlg::Sha256,
+            32,
+            &digest,
+            &pss,
+        )
+        .unwrap();
+
+    refused(key.sign_pkcs1_v15(HashAlg::Sha1, &[0; 20]));
+    refused(key.sign_pkcs1_v15_raw(&digest));
+    refused(public(key_2048()).verify_pkcs1_v15_raw(&digest, &signature));
+    refused(key.sign_pss(&ModuleHasher, HashAlg::Sha1, HashAlg::Sha1, &[0; 20], &[]));
+    refused(key.sign_pss(
+        &ModuleHasher,
+        HashAlg::Sha256,
+        HashAlg::Sha256,
+        &digest,
+        &[3; 33],
+    ));
+    // a hasher from outside the module, although it computes the same digests
+    refused(key.sign_pss(
+        &common::TestHasher,
+        HashAlg::Sha256,
+        HashAlg::Sha256,
+        &digest,
+        &[3; 32],
+    ));
+    refused(public(key_2048()).verify_pss(
+        &common::TestHasher,
+        HashAlg::Sha256,
+        HashAlg::Sha256,
+        32,
+        &digest,
+        &pss,
+    ));
+
+    let ps = [1u8; 221];
+    refused(public(key_2048()).encrypt_pkcs1_v15(&digest, &ps));
+    refused(key.decrypt_pkcs1_v15(&signature));
+    panics("decrypt_pkcs1_v15_fixed", || {
+        key.decrypt_pkcs1_v15_fixed(&signature, &[0; 48])
+    });
+
+    // under 2048 bits, or with an exponent under 2^16: nothing is signed
+    let small = gen_key(0x5eed_0001, 1024, 65537);
+    refused(private(&small).sign_pkcs1_v15(HashAlg::Sha256, &digest));
+    let e3 = gen_key(0x5eed_0003, 2048, 3);
+    refused(private(&e3).sign_pkcs1_v15(HashAlg::Sha256, &digest));
+}
+
+macro_rules! curve {
+    ($name:ident, $curve:ident, $hmac:ident, $hash:ty) => {
+        #[test]
+        fn $name() {
+            use cryptokit::hash::Hash;
+            enter();
+            let mut rng = Rng(11);
+            let mut key = || {
+                let mut o = [0u8; $curve::SCALAR_LEN];
+                octets(&mut rng)(&mut o).unwrap();
+                o[0] &= 1; // within the order of P-521; harmless on the others
+                $curve::SecretKey::from_random_octets(&o).unwrap()
+            };
+            // each new key has passed its pair-wise consistency test
+            let (a, b) = (key(), key());
+            let ab = $curve::ecdh(&a, &b.public_key()).unwrap();
+            let ba = $curve::ecdh(&b, &a.public_key()).unwrap();
+            assert_eq!(ab.as_bytes(), ba.as_bytes());
+
+            let digest = <$hash>::digest(b"message");
+            let digest = digest.as_bytes();
+            let signature = ecdsa::$curve::sign_deterministic(&a, digest, &$hmac).unwrap();
+            ecdsa::$curve::verify(&a.public_key(), digest, &signature).unwrap();
+
+            refused(ecdsa::$curve::sign_with_nonce(&a, digest, &[1; 32]));
+            refused(ecdsa::$curve::sign_deterministic(&a, &digest[..20], &$hmac));
+            refused(ecdsa::$curve::verify(
+                &a.public_key(),
+                &digest[..19],
+                &signature,
+            ));
+        }
+    };
+}
+
+curve!(p256_in_the_mode, p256, HmacSha256, Sha256);
+curve!(p384_in_the_mode, p384, HmacSha384, Sha384);
+curve!(p521_in_the_mode, p521, HmacSha512, cryptokit::sha2::Sha512);
+
+#[test]
+fn ecdsa_refuses_an_hmac_from_outside_the_module() {
+    struct Outside;
+    impl ecdsa::Hmac for Outside {
+        fn output_len(&self) -> usize {
+            32
+        }
+        fn mac(&self, key: &[u8], parts: &[&[u8]]) -> Vec<u8> {
+            ecdsa::Hmac::mac(&HmacSha256, key, parts)
+        }
+    }
+    enter();
+    let key = p256::SecretKey::from_random_octets(&[5; 32]).unwrap();
+    refused(ecdsa::p256::sign_deterministic(&key, &[1; 32], &Outside));
+}
+
+#[test]
+fn ffdh_agrees_with_new_keys() {
+    enter();
+    let group = ffdhe::Group::Ffdhe2048;
+    let mut rng = Rng(12);
+    let mut key = || {
+        let mut o = vec![0u8; group.exponent_len()];
+        octets(&mut rng)(&mut o).unwrap();
+        ffdhe::SecretKey::from_random_octets(group, &o).unwrap()
+    };
+    let (a, b) = (key(), key());
+    let ab = ffdhe::agree(&a, &b.public_key()).unwrap();
+    let ba = ffdhe::agree(&b, &a.public_key()).unwrap();
+    assert_eq!(ab.as_bytes(), ba.as_bytes());
+}
+
+#[test]
+fn ml_kem_generates_and_agrees_without_its_internal_functions() {
+    enter();
+    let params = mlkem::ParameterSet::MlKem768;
+    let mut rng = Source(Rng(13));
+    let (ek, dk) = mlkem::generate(params, &mut rng).unwrap();
+    let (ciphertext, sent) = mlkem::encapsulate(&ek, &mut rng).unwrap();
+    let received = mlkem::decapsulate(&dk, &ciphertext).unwrap();
+    assert_eq!(sent.as_bytes(), received.as_bytes());
+    panics("generate_from_seed", || {
+        mlkem::generate_from_seed(params, &KEY, &KEY)
+    });
+    panics("encapsulate_with_message", || {
+        mlkem::encapsulate_with_message(&ek, &KEY)
+    });
+}
+
+#[test]
+fn ml_dsa_generates_and_signs_without_its_internal_functions() {
+    enter();
+    let set = mldsa::ParameterSet::MlDsa87;
+    let mut rng = Rng(14);
+    let key = mldsa::MlDsaKey::generate(set, &mut octets(&mut rng)).unwrap();
+    let public = key.public_key();
+    let hedged = key.sign(b"message", b"", &mut octets(&mut rng)).unwrap();
+    public.verify(b"message", b"", &hedged).unwrap();
+    let fixed = key.sign_deterministic(b"message", b"").unwrap();
+    mldsa::verify(public.as_bytes(), b"message", b"", &fixed).unwrap();
+    let strong = mldsa::PreHash::Sha512;
+    let signed = key.sign_prehash(b"message", b"", strong, &[0; 32]).unwrap();
+    public
+        .verify_prehash(b"message", b"", strong, &signed)
+        .unwrap();
+
+    panics("from_seed", || mldsa::MlDsaKey::from_seed(set, &KEY));
+    assert!(matches!(
+        mldsa::MlDsaKey::try_from_seed(set, &KEY),
+        Err(Error::Fips(_))
+    ));
+    refused(key.sign_internal(b"message", &[0; 32]));
+    refused(key.sign_internal_bounded(b"message", &[0; 32], 100));
+    refused(public.verify_internal(b"message", &fixed));
+    // signing randomness chosen by the caller
+    refused(key.sign_with_rnd(b"message", b"", &[1; 32]));
+    refused(key.sign_prehash(b"message", b"", strong, &[1; 32]));
+    refused(key.sign_mu(&[0; 64], &[1; 32]));
+    // a pre-hash weaker than the parameter set
+    let weak = mldsa::PreHash::Sha256;
+    refused(key.sign_prehash(b"message", b"", weak, &[0; 32]));
+    refused(public.verify_prehash(b"message", b"", weak, &signed));
+}

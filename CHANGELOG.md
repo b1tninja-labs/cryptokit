@@ -3,6 +3,12 @@
 ## Unreleased
 
 - Weekly mutation testing and Miri runs, and tests for the gaps the first mutation run found.
+- `selftest` feature (in `full`): known-answer tests of the approved algorithms, run on demand, with a latched error
+  state.
+- `fips-mode` feature (in neither `default` nor `full`): an opt-in mode that runs the tests before first use, refuses
+  what is not approved and runs pair-wise consistency tests on new keys. **Not a FIPS 140-3 validation.**
+- `Error::Fips` is new (`Error` is `non_exhaustive`). With `fips-mode`, `MlKemError` has a `Fips` variant, which an
+  exhaustive match must cover.
 
 ## 0.1.0 - 2026-12-12
 

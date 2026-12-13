@@ -607,11 +607,25 @@ impl Aes {
 
     /// Encrypts every block of `blocks` in place, eight per bitsliced pass (the fast path for many blocks).
     pub fn encrypt_blocks(&self, blocks: &mut [[u8; 16]]) {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::assert(crate::fips::needs::AES_ENCRYPT);
+        self.encrypt_blocks_unchecked(blocks);
+    }
+
+    /// [`encrypt_blocks`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn encrypt_blocks_unchecked(&self, blocks: &mut [[u8; 16]]) {
         self.run(blocks, Self::encrypt_planes);
     }
 
     /// Decrypts every block of `blocks` in place, eight per bitsliced pass (the fast path for many blocks).
     pub fn decrypt_blocks(&self, blocks: &mut [[u8; 16]]) {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::assert(crate::fips::needs::AES_DECRYPT);
+        self.decrypt_blocks_unchecked(blocks);
+    }
+
+    /// [`decrypt_blocks`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn decrypt_blocks_unchecked(&self, blocks: &mut [[u8; 16]]) {
         self.run(blocks, Self::decrypt_planes);
     }
 

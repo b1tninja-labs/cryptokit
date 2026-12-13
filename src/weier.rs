@@ -379,6 +379,18 @@ macro_rules! nist_curve_api {
             /// [`Error::Invalid`] when the octets are out of range (about 2^-32 for P-256, about 2^-194 for P-384, about
             /// 2^-260 for P-521); the caller draws fresh octets and calls again. Never reuse rejected octets.
             pub fn from_random_octets(octets: &[u8]) -> Result<Self, Error> {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::require(crate::fips::needs::ECDH)?;
+                let key = Self::from_random_octets_unchecked(octets)?;
+                #[cfg(feature = "fips-mode")]
+                if crate::fips::is_enabled() {
+                    crate::fips::pairwise(crate::selftest::Test::Ecdh, key.pairwise_consistent())?;
+                }
+                Ok(key)
+            }
+
+            /// [`from_random_octets`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+            pub(crate) fn from_random_octets_unchecked(octets: &[u8]) -> Result<Self, Error> {
                 if octets.len() != SCALAR_LEN {
                     return Self::from_bytes(octets);
                 }
@@ -404,6 +416,28 @@ macro_rules! nist_curve_api {
             /// The matching public key `d * G`.
             #[must_use]
             pub fn public_key(&self) -> PublicKey {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::assert(crate::fips::needs::ECDH);
+                self.public_key_unchecked()
+            }
+
+            /// The pair-wise consistency test of a new key: it and a fixed key (the scalar 2) agree on the same point.
+            #[cfg(feature = "fips-mode")]
+            fn pairwise_consistent(&self) -> bool {
+                let mut two = [0u8; SCALAR_LEN];
+                two[SCALAR_LEN - 1] = 2;
+                Self::from_bytes(&two).is_ok_and(|other| {
+                    agree_on_one_point(
+                        self,
+                        &self.public_key_unchecked(),
+                        &other,
+                        &other.public_key_unchecked(),
+                    )
+                })
+            }
+
+            /// [`public_key`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+            pub(crate) fn public_key_unchecked(&self) -> PublicKey {
                 let q = CURVE.mul(&self.limbs(), &CURVE.generator());
                 let (x, y) = CURVE
                     .to_affine(&q)
@@ -498,6 +532,20 @@ macro_rules! nist_curve_api {
             }
         }
 
+        /// Whether two key pairs compute the same shared secret; for the pair-wise consistency test.
+        #[cfg(feature = "fips-mode")]
+        fn agree_on_one_point(
+            a: &SecretKey,
+            a_public: &PublicKey,
+            b: &SecretKey,
+            b_public: &PublicKey,
+        ) -> bool {
+            match (ecdh_unchecked(a, b_public), ecdh_unchecked(b, a_public)) {
+                (Ok(x), Ok(y)) => crate::ct::eq(x.as_bytes(), y.as_bytes()),
+                _ => false,
+            }
+        }
+
         /// ECDH (ECKAS-DH1 with the identity KDF, as TLS 1.3 uses it): the x-coordinate of `d * Q`.
         ///
         /// The peer key is already validated by [`PublicKey`]. Because `n` is prime and the cofactor is 1, a
@@ -507,6 +555,16 @@ macro_rules! nist_curve_api {
         ///
         /// [`Error::Invalid`] if the product is the identity (unreachable for validated inputs).
         pub fn ecdh(secret: &SecretKey, peer: &PublicKey) -> Result<SharedSecret, Error> {
+            #[cfg(feature = "fips-mode")]
+            crate::fips::require(crate::fips::needs::ECDH)?;
+            ecdh_unchecked(secret, peer)
+        }
+
+        /// [`ecdh`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+        pub(crate) fn ecdh_unchecked(
+            secret: &SecretKey,
+            peer: &PublicKey,
+        ) -> Result<SharedSecret, Error> {
             let (x, y) = peer.affine_mont();
             let shared = Secret::new(CURVE.mul(&secret.limbs(), &CURVE.from_affine(&x, &y)));
             let Some((sx, sy)) = CURVE.to_affine(&shared) else {

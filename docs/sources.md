@@ -40,3 +40,19 @@ that will move; those entries move with the code. Nothing here quotes a specific
 | FIPS 46-3, DES | DES | Unverified: `nist_info` knows the id `fips46-3`; withdrawn status not read |
 | OpenSSH `bcrypt_pbkdf.c` | `kdf.bcrypt_pbkdf` | Unverified: source code, not a specification (`sshkit/docs/extras.md`) |
 | Blowfish | `bcrypt_pbkdf` | Unverified: no source identified |
+
+## Self-tests and the FIPS mode (2026-12-13)
+
+Read for `docs/notes/fips-selftests.md`. The Implementation Guidance was read as a text conversion of the PDF; line
+positions are not stable, so sections are cited.
+
+| Document | Read | Used for |
+|---|---|---|
+| FIPS 140-3 Implementation Guidance, last updated 2026-12-03 (<https://csrc.nist.gov/csrc/media/Projects/cryptographic-module-validation-program/documents/fips%20140-3/FIPS%20140-3%20IG.pdf>) | 1.B, 10.2.A, 10.3.A, 10.3.B, 10.3.D, 10.3.E, C.H, C.K, C.M, C.N, D.F, D.G (parts) | what is tested, gated and refused |
+| SP 800-140 | §6.10 | the error state |
+| SP 800-131A r2 | §3, §5, §8, §9, §10 | sizes and hashes that are disallowed or legacy |
+| FIPS 186-5 | §5.4, §6.3, §6.4.1 | RSA and ECDSA restrictions |
+| FIPS 203 | §3.3 | internal functions, randomness, stored seeds |
+| FIPS 204 | §3.6.1, §3.6.3, §6.2 | the same for ML-DSA |
+
+The sources of the self-tests' expected values are beside each constant in `src/selftest/vectors.rs`.

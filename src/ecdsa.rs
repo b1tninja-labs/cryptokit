@@ -16,6 +16,13 @@ use alloc::vec::Vec;
 /// buffers, the returned `Vec` before this crate wipes it) is out of this crate's hands, so an implementation
 /// should wipe its own state too.
 pub trait Hmac {
+    /// Set by this crate's own HMAC, for the FIPS mode; an implementation outside the crate cannot set it.
+    #[cfg(feature = "fips-mode")]
+    #[doc(hidden)]
+    fn module_hash(&self) -> Option<crate::fips::ModuleHash> {
+        None
+    }
+
     /// Output length in octets, the hash length.
     fn output_len(&self) -> usize;
     /// HMAC of the concatenation of `parts` under `key`.
@@ -127,6 +134,17 @@ macro_rules! ecdsa_curve {
                 digest: &[u8],
                 k: &[u8],
             ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::restrict(false, "FIPS mode: an ECDSA nonce is not chosen by the caller; use sign_deterministic (FIPS 186-5)")?;
+                sign_with_nonce_unchecked(key, digest, k)
+            }
+
+            /// [`sign_with_nonce`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+            pub(crate) fn sign_with_nonce_unchecked(
+                key: &SecretKey,
+                digest: &[u8],
+                k: &[u8],
+            ) -> Result<[u8; SIGNATURE_LEN], Error> {
                 if k.len() < $len {
                     return Err(Error::Truncated);
                 }
@@ -152,6 +170,26 @@ macro_rules! ecdsa_curve {
             ///
             /// [`Error::Unsupported`] when the HMAC output length is zero.
             pub fn sign_deterministic<H: Hmac>(
+                key: &SecretKey,
+                digest: &[u8],
+                hmac: &H,
+            ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::restrict(hmac.module_hash().is_some(), "FIPS mode: deterministic ECDSA needs the HMAC of this crate (fips::HmacSha256 and the like)")?;
+                #[cfg(feature = "fips-mode")]
+                crate::fips::restrict(
+                    digest.len() >= if $len < 64 { $len } else { 64 },
+                    "FIPS mode: the hash is at least as strong as the curve (FIPS 186-5)",
+                )?;
+                #[cfg(feature = "fips-mode")]
+                crate::fips::require(hmac.module_hash().map_or(&[], |hash| hash.0))?;
+                #[cfg(feature = "fips-mode")]
+                crate::fips::require(crate::fips::needs::ECDSA_SIGN)?;
+                sign_deterministic_unchecked(key, digest, hmac)
+            }
+
+            /// [`sign_deterministic`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+            pub(crate) fn sign_deterministic_unchecked<H: Hmac>(
                 key: &SecretKey,
                 digest: &[u8],
                 hmac: &H,
@@ -211,6 +249,15 @@ macro_rules! ecdsa_curve {
             /// [`Error::Truncated`]/[`Error::TooLong`] for a wrong signature width and [`Error::Invalid`]
             /// when `r` or `s` is outside `[1, n-1]` or the signature does not verify.
             pub fn verify(key: &PublicKey, digest: &[u8], signature: &[u8]) -> Result<(), Error> {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::restrict(digest.len() >= 20, "FIPS mode: the digest is not from an approved hash")?;
+                #[cfg(feature = "fips-mode")]
+                crate::fips::require(crate::fips::needs::ECDSA_VERIFY)?;
+                verify_unchecked(key, digest, signature)
+            }
+
+            /// [`verify`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+            pub(crate) fn verify_unchecked(key: &PublicKey, digest: &[u8], signature: &[u8]) -> Result<(), Error> {
                 if signature.len() < SIGNATURE_LEN {
                     return Err(Error::Truncated);
                 }

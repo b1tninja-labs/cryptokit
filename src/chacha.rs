@@ -69,6 +69,8 @@ fn initial_state(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u32; 16] {
 /// The 20-round `ChaCha` block function (RFC 8439 section 2.3): 64 bytes of keystream.
 #[must_use]
 pub fn chacha20_block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64] {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::forbid("FIPS mode: ChaCha20 and Poly1305 are not approved");
     let init = initial_state(key, counter, nonce);
     let mut s = init;
     for _ in 0..10 {
@@ -166,6 +168,8 @@ pub fn chacha20_xor(
     nonce: &[u8; 12],
     buf: &mut [u8],
 ) -> Result<(), Error> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::restrict(false, "FIPS mode: ChaCha20 and Poly1305 are not approved")?;
     let blocks = buf.len().div_ceil(64) as u64;
     if blocks > u64::from(u32::MAX) - u64::from(counter) + 1 {
         return Err(Error::TooLong("ChaCha20 block counter would wrap"));
@@ -226,6 +230,8 @@ impl Poly1305 {
     /// Starts a MAC under the 32-byte one-time `key` (`r` then `s`).
     #[must_use]
     pub fn new(key: &[u8; 32]) -> Self {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::forbid("FIPS mode: ChaCha20 and Poly1305 are not approved");
         let r = [
             le32(&key[0..]) & 0x03ff_ffff,
             (le32(&key[3..]) >> 2) & 0x03ff_ff03,
@@ -326,6 +332,8 @@ impl Poly1305 {
     /// Finishes and returns the 16-byte tag.
     #[must_use]
     pub fn finalize(mut self) -> [u8; 16] {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::forbid("FIPS mode: ChaCha20 and Poly1305 are not approved");
         if self.fill > 0 {
             let mut b = [0u8; 16];
             b[..self.fill].copy_from_slice(&self.buf[..self.fill]);
@@ -402,6 +410,8 @@ pub fn poly1305(key: &[u8; 32], msg: &[u8]) -> [u8; 16] {
 /// (RFC 8439 section 2.6).
 #[must_use]
 pub fn poly1305_key_gen(key: &[u8; 32], nonce: &[u8; 12]) -> [u8; 32] {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::forbid("FIPS mode: ChaCha20 and Poly1305 are not approved");
     let mut block = chacha20_block(key, 0, nonce);
     let mut out = [0u8; 32];
     out.copy_from_slice(&block[..32]);
@@ -436,6 +446,8 @@ impl ChaCha20Poly1305 {
     ///
     /// [`Error::Invalid`] unless `key` has exactly 32 bytes.
     pub fn new(key: &[u8]) -> Result<Self, Error> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(false, "FIPS mode: ChaCha20 and Poly1305 are not approved")?;
         let key: [u8; 32] = key
             .try_into()
             .map_err(|_| Error::Invalid("AEAD key length"))?;
@@ -485,6 +497,8 @@ impl Aead for ChaCha20Poly1305 {
         data: &mut [u8],
         tag: &mut [u8],
     ) -> Result<(), Error> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(false, "FIPS mode: ChaCha20 and Poly1305 are not approved")?;
         let nonce = Self::check(nonce, data, tag.len())?;
         chacha20_xor(&self.key, 1, nonce, data)?;
         tag.copy_from_slice(&self.tag(nonce, aad, data));
@@ -498,6 +512,8 @@ impl Aead for ChaCha20Poly1305 {
         data: &mut [u8],
         tag: &[u8],
     ) -> Result<(), Error> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(false, "FIPS mode: ChaCha20 and Poly1305 are not approved")?;
         let nonce = Self::check(nonce, data, tag.len())?;
         let expected = ct::Secret::new(self.tag(nonce, aad, data));
         if !ct::eq(&*expected, tag) {

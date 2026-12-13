@@ -272,6 +272,18 @@ impl SecretKey {
     ///
     /// [`Error::Truncated`] or [`Error::TooLong`] when `octets` is not [`Group::exponent_len`] long.
     pub fn from_random_octets(group: Group, octets: &[u8]) -> Result<Self> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::FFDH)?;
+        let key = Self::from_random_octets_unchecked(group, octets)?;
+        #[cfg(feature = "fips-mode")]
+        if crate::fips::is_enabled() {
+            crate::fips::pairwise(crate::selftest::Test::Ffdh, key.pairwise_consistent())?;
+        }
+        Ok(key)
+    }
+
+    /// [`from_random_octets`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn from_random_octets_unchecked(group: Group, octets: &[u8]) -> Result<Self> {
         if octets.len() < group.exponent_len() {
             return Err(Error::Truncated);
         }
@@ -305,6 +317,28 @@ impl SecretKey {
     /// is below the modulus width.
     #[must_use]
     pub fn public_key(&self) -> PublicKey {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::assert(crate::fips::needs::FFDH);
+        self.public_key_unchecked()
+    }
+
+    /// The pair-wise consistency test of a new key: it and a fixed key agree on the same secret.
+    #[cfg(feature = "fips-mode")]
+    fn pairwise_consistent(&self) -> bool {
+        let fixed = alloc::vec![0x5a; self.group.exponent_len()];
+        Self::from_random_octets_unchecked(self.group, &fixed).is_ok_and(|other| {
+            match (
+                agree_unchecked(self, &other.public_key_unchecked()),
+                agree_unchecked(&other, &self.public_key_unchecked()),
+            ) {
+                (Ok(x), Ok(y)) => crate::ct::eq(x.as_bytes(), y.as_bytes()),
+                _ => false,
+            }
+        })
+    }
+
+    /// [`public_key`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+    pub(crate) fn public_key_unchecked(&self) -> PublicKey {
         let p = self.group.prime();
         let y = Uint::from_u64(2)
             .mod_exp_secret_bits(&self.exponent(), self.bits(), &p)
@@ -392,6 +426,13 @@ impl core::fmt::Debug for SharedSecret {
 ///
 /// [`Error::Invalid`] when the key and the peer value are in different groups.
 pub fn agree(secret: &SecretKey, peer: &PublicKey) -> Result<SharedSecret> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::require(crate::fips::needs::FFDH)?;
+    agree_unchecked(secret, peer)
+}
+
+/// [`agree`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
+pub(crate) fn agree_unchecked(secret: &SecretKey, peer: &PublicKey) -> Result<SharedSecret> {
     if secret.group != peer.group {
         return Err(Error::Invalid("ffdhe groups differ"));
     }

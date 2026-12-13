@@ -17,6 +17,9 @@ pub enum Error {
     Unsupported(&'static str),
     /// A length or count exceeds the limit the specification or this crate sets.
     TooLong(&'static str),
+    /// The FIPS mode refused: the module is in the error state, or the operation is not approved. Only the `fips-mode`
+    /// feature, after `fips::enable`, returns it.
+    Fips(&'static str),
 }
 
 impl fmt::Display for Error {
@@ -26,6 +29,7 @@ impl fmt::Display for Error {
             Self::Invalid(why) => write!(f, "invalid: {why}"),
             Self::Unsupported(what) => write!(f, "unsupported: {what}"),
             Self::TooLong(what) => write!(f, "too long: {what}"),
+            Self::Fips(why) => f.write_str(why),
         }
     }
 }
