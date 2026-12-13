@@ -1090,7 +1090,7 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("mldsa.rs", "MlDsaKey", Via("ct.rs", "Secret")),
     ("weier.rs", "SecretKey", Own),
     ("weier.rs", "SharedSecret", Own),
-    ("ed25519.rs", "SecretKey", Own),
+    ("ed25519.rs", "SecretKey", Via("ct.rs", "Secret")),
     ("x25519.rs", "SecretKey", Own),
     ("x25519.rs", "SharedSecret", Own),
 ];

@@ -126,7 +126,8 @@ base, accumulators, window table and scratch space; the `ChaCha20` states; `d` o
 the running point and selected entry of `Curve::mul`; the X25519 ladder temporaries, inverse and product; the GCM tag
 mask, GHASH state and output; the KECCAK scratch lanes; the XMSS masked chain value; the ML-DSA formatted message,
 commitment hash and challenge (`w1` was already in a wiped vector); RFC 6979 `K`, `V` and `T`. The HSS level seeds
-are allocated once at their final size.
+are allocated once at their final size. Ed25519, reviewed after this pass, wipes the running point and selected entry
+of its multiplier, the inverse of `Z`, the intermediates of the reduction modulo `L` and the product `k s`.
 
 **What safe Rust cannot guarantee**, and what therefore may remain:
 
@@ -384,11 +385,11 @@ FIPS-mode refusal).
 
 | Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
 |---|---|---|---|---|
-| `SecretKey::from_seed` | seed | SHA-512, clamp, `[s]B`, encode | no | the digest is a guard; the parameter copy of the seed is cleared, the caller's is theirs |
-| `SecretKey::sign` | prefix, `s`, `r` | hash to `r`, `[r]B`, `(r + k s) mod L` | no | `message` length is public; `r`, `s` and the point are guards |
-| `Point::mul`, `lookup` | scalar | 64 windows of four doublings and one complete addition; all 16 entries read, chosen by `mask` | no | the same operations for every scalar (`signing_performs_the_same_operations_for_every_secret`). The selected entry is wiped; copies of the running point on the stack are not reached |
-| `reduce_wide`, `mul_add` | nonce, `s` | `Field` multiply and add modulo `L` | no | masked final subtraction in `mont.rs` |
-| `Point::encode` | projective coordinates of `[s]B`, `[r]B` | `inv(z)` by a public exponent, then octets | no | the result is published |
+| `SecretKey::from_seed` | seed | SHA-512, clamp, `[s]B`, encode | no | the digest and `[s]B` are guards, the scalar and prefix are held in guards; the parameter copy of the seed is cleared, the caller's is theirs |
+| `SecretKey::sign` | prefix, `s`, `r` | hash to `r`, `[r]B`, `(r + k s) mod L` | no | `message` length is public; the nonce digest, `r` as limbs and octets, `s`, `k s` and the point are guards |
+| `Point::mul`, `lookup` | scalar | 64 windows of four doublings and one complete addition; all 16 entries read, chosen by `mask` | no | the same operations for every scalar (`signing_performs_the_same_operations_for_every_secret`). The running point and the selected entry are guards; the table holds multiples of `B` or of a public key; the temporaries of `add` and `double` are not reached |
+| `reduce_wide`, `mul_add` | nonce, `s` | `Field` multiply and add modulo `L` | no | masked final subtraction in `mont.rs`; the halves, their intermediate forms, the result of the reduction and `k s` are guards |
+| `Point::encode` | projective coordinates of `[s]B`, `[r]B` | `inv(z)` by a public exponent, then octets | no | the result is published; the inverse of `Z`, which is not, is a guard |
 | `Point::decode`, `has_small_order`, `verify` | none | square root, range checks, equation | yes, VT | public key, signature and message |
 
 ### `weier`, `p256`, `p384`, `p521` (macro `nist_curve_api`)

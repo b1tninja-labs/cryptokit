@@ -167,22 +167,24 @@ impl Point {
         for i in 1..16 {
             table[i] = table[i - 1].add(self);
         }
-        let mut r = Self::identity();
+        // Which entry was selected, and every partial product, are functions of `k`.
+        let mut r = Secret::new(Self::identity());
+        let mut entry = Secret::new(Self::identity());
         for &octet in k.iter().rev() {
             for digit in [octet >> 4, octet & 15] {
                 for _ in 0..4 {
-                    r = r.double();
+                    *r = r.double();
                 }
-                let mut entry = Self::lookup(&table, digit);
-                r = r.add(&entry);
-                entry.wipe();
+                Self::lookup(&table, digit, &mut entry);
+                *r = r.add(&entry);
             }
         }
-        r
+        *r
     }
 
-    fn lookup(table: &[Self; 16], digit: u8) -> Self {
-        let mut out = Self::identity();
+    /// `table[digit]` for `digit < 16` written into `out`, reading every entry and combining them with masks.
+    fn lookup(table: &[Self; 16], digit: u8, out: &mut Self) {
+        *out = Self::identity();
         for (i, entry) in (0u64..).zip(table) {
             let m = mask(is_zero_bit(&[i ^ u64::from(digit)]));
             out.x = select(m, &entry.x, &out.x);
@@ -190,7 +192,6 @@ impl Point {
             out.z = select(m, &entry.z, &out.z);
             out.t = select(m, &entry.t, &out.t);
         }
-        out
     }
 
     /// Whether `[8] self` is the identity. Public points only: the comparison is not constant-time.
@@ -202,7 +203,8 @@ impl Point {
 
     /// The 32-octet encoding (RFC 8032 section 5.1.2).
     fn encode(&self) -> [u8; 32] {
-        let z_inv = P.inv(&self.z);
+        // The projective `Z` of a point multiplied by a secret says more about the scalar than the point does.
+        let z_inv = SecretLimbs::new(P.inv(&self.z));
         let x = P.from_mont(&P.mul(&self.x, &z_inv));
         let y = P.from_mont(&P.mul(&self.y, &z_inv));
         let mut out = [0u8; 32];
@@ -258,26 +260,29 @@ fn sha512(parts: &[&[u8]]) -> Secret<[u8; 64]> {
 }
 
 /// A 512-bit little-endian integer reduced modulo `L`, without a branch on its value.
-fn reduce_wide(bytes: &[u8; 64]) -> [u64; 4] {
+fn reduce_wide(bytes: &[u8; 64]) -> SecretLimbs<4> {
     let lo = SecretLimbs::new(limbs_from_le::<4>(&bytes[..32]));
     let hi = SecretLimbs::new(limbs_from_le::<4>(&bytes[32..]));
-    let lo = ORDER.from_mont(&ORDER.to_mont(&lo));
+    let lo = SecretLimbs::new(ORDER.to_mont(&lo));
+    let lo = SecretLimbs::new(ORDER.from_mont(&lo));
     // `to_mont` multiplies by 2^256 modulo `L`, which is the weight of the high half.
-    ORDER.add(&lo, &ORDER.to_mont(&hi))
+    let hi = SecretLimbs::new(ORDER.to_mont(&hi));
+    SecretLimbs::new(ORDER.add(&lo, &hi))
 }
 
 /// `(r + k s) mod L` for `r` and `k` below `L` and any `s`.
 fn mul_add(k: &[u64; 4], s: &[u64; 4], r: &[u64; 4]) -> [u64; 4] {
-    let ks = ORDER.mul(&ORDER.to_mont(k), s);
+    // `k` is public in a signature, so `k s` gives away `s`.
+    let ks = SecretLimbs::new(ORDER.mul(&ORDER.to_mont(k), s));
     ORDER.add(r, &ks)
 }
 
 /// A signing key, expanded from its seed. Redacted from `Debug`, overwritten on drop (best effort).
 pub struct SecretKey {
     /// The clamped secret scalar `s`, little-endian.
-    scalar: [u8; 32],
+    scalar: Secret<[u8; 32]>,
     /// The second half of `SHA-512(seed)`, from which each nonce is derived.
-    prefix: [u8; 32],
+    prefix: Secret<[u8; 32]>,
     /// The encoding of `[s]B`.
     public: [u8; PUBLIC_KEY_LEN],
 }
@@ -285,13 +290,6 @@ pub struct SecretKey {
 impl core::fmt::Debug for SecretKey {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("Ed25519 SecretKey(..)")
-    }
-}
-
-impl Drop for SecretKey {
-    fn drop(&mut self) {
-        zeroize(&mut self.scalar);
-        zeroize(&mut self.prefix);
     }
 }
 
@@ -309,8 +307,8 @@ impl SecretKey {
         let h = sha512(&[&seed]);
         zeroize(&mut seed);
         let mut key = Self {
-            scalar: [0; 32],
-            prefix: [0; 32],
+            scalar: Secret::new([0; 32]),
+            prefix: Secret::new([0; 32]),
             public: [0; PUBLIC_KEY_LEN],
         };
         key.scalar.copy_from_slice(&h[..32]);
@@ -338,12 +336,12 @@ impl SecretKey {
     pub fn sign(&self, message: &[u8]) -> [u8; SIGNATURE_LEN] {
         #[cfg(feature = "fips-mode")]
         crate::fips::forbid(NO_SELF_TEST);
-        let r = SecretLimbs::new(reduce_wide(&sha512(&[&self.prefix, message])));
+        let r = reduce_wide(&sha512(&[&*self.prefix, message]));
         let mut r_bytes = Secret::new([0u8; 32]);
         limbs_to_le(&r, &mut *r_bytes);
         let big_r = Secret::new(Point::base().mul(&r_bytes)).encode();
         let k = reduce_wide(&sha512(&[&big_r, &self.public, message]));
-        let s = SecretLimbs::new(limbs_from_le::<4>(&self.scalar));
+        let s = SecretLimbs::new(limbs_from_le::<4>(&*self.scalar));
         let big_s = mul_add(&k, &s, &r);
         let mut signature = [0u8; SIGNATURE_LEN];
         signature[..32].copy_from_slice(&big_r);
@@ -496,7 +494,7 @@ mod tests {
         let big_r = Point::base().mul(&r_bytes).add(&order_2);
         let encoded = big_r.encode();
         let k = reduce_wide(&sha512(&[&encoded, &key.public, message]));
-        let s = mul_add(&k, &limbs_from_le::<4>(&key.scalar), &r);
+        let s = mul_add(&k, &limbs_from_le::<4>(&*key.scalar), &r);
         let mut signature = [0u8; 64];
         signature[..32].copy_from_slice(&encoded);
         limbs_to_le(&s, &mut signature[32..]);
@@ -535,13 +533,19 @@ mod tests {
         use crate::ct::observe;
         let before = observe::nonzero_drops();
         let key = SecretKey::from_seed([7; 32]);
-        // The digest of the seed, the point [s]B, and the table of the inversion that encodes it.
-        assert_eq!(observe::nonzero_drops() - before, 3);
+        // The digest of the seed; the running point and selected entry of [s]B; [s]B; the inverse of its `Z` and
+        // the power table behind it.
+        assert_eq!(observe::nonzero_drops() - before, 6);
         let before = observe::nonzero_drops();
         let _ = key.sign(b"message");
-        // The nonce digest and its two halves, the nonce as limbs and as octets, [r]B and the table of the
-        // inversion that encodes it, the scalar, and the challenge digest and its two halves (public, wiped by
-        // the same code).
-        assert_eq!(observe::nonzero_drops() - before, 11);
+        // The nonce digest; the six values of its reduction, the last being the nonce; the nonce as octets; the
+        // running point and selected entry of [r]B; [r]B; the inverse of its `Z` and the power table; the
+        // challenge digest and the six of its reduction (public, wiped by the same code); the scalar as limbs;
+        // `k s`.
+        assert_eq!(observe::nonzero_drops() - before, 22);
+        // The scalar and the nonce prefix.
+        let before = observe::nonzero_drops();
+        drop(key);
+        assert_eq!(observe::nonzero_drops() - before, 2);
     }
 }
