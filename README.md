@@ -15,4 +15,6 @@ One feature per primitive. Everything except the legacy `sha1` and `md5` is on b
     cargo test --all-features
     cargo doc --no-deps
 
+Mutation testing and Miri run weekly; what they cover and do not is in `docs/notes/assurance.md`.
+
 Minimum supported Rust version: 1.85 (see `docs/msrv.md`). Contributing: `CONTRIBUTING.md`.

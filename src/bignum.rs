@@ -1060,4 +1060,13 @@ mod tests {
         let (t_high, _) = trace::of(|| b.mod_exp(&Uint::from_u64(0xffff_ffff), &n).unwrap());
         assert_ne!(t_low, t_high);
     }
+
+    #[test]
+    fn a_zero_base_modulus_with_no_exponent_bits_is_refused() {
+        let base = Uint::from_u64(2);
+        assert!(
+            base.mod_exp_secret_bits(&Uint::zero(), 0, &Uint::from_u64(5))
+                .is_err()
+        );
+    }
 }

@@ -1152,6 +1152,7 @@ fn every_type_that_owns_key_material_is_wiped_on_drop() {
 fn the_drop_check_rejects_a_drop_that_does_not_wipe() {
     // `Core256` wipes; `Probe`'s own Drop does not exist in any file; both must be told apart.
     assert!(has_wiping_drop("sha2.rs", "Core256"));
+    assert!(has_wiping_drop("sha2.rs", "Core512"));
     assert!(!has_wiping_drop("sha2.rs", "NoSuchType"));
     assert!(
         !has_wiping_drop("hmac.rs", "Hmac"),

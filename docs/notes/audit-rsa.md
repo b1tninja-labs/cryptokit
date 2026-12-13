@@ -130,6 +130,7 @@ Survivors argued equivalent (no test can distinguish them through the public API
 * r33 `emLen < tLen + 11` to `<=` and r38 `k < 11`: unreachable, k >= 128 and tLen + 11 <= 94.
 * b08 `shr` `limb_shift >= len` to `>`: with equality the slice is empty and the loop yields zero.
 * b09 `divrem` `self < d` to `<=`: self = d gives q = 1, r = 0 either way.
+  (Wrong, found 2026-12-13: with `<=` the early return gives q = 0, r = d, so it is not equivalent.)
 * b13 `mod_inverse` `t0 >= qt` to `>`: for equality it yields m instead of 0 for a coefficient, which is
   congruent mod m and is only ever used through `mod_mul`/`sub` against values below m.
 * b27 `mul` zero shortcut on one operand: the schoolbook loop returns zero.

@@ -1526,4 +1526,15 @@ mod tests {
         assert!(k.sign(b"m").is_ok());
         assert_eq!(k.sign(b"m"), Err(SignError::Rollback));
     }
+
+    #[test]
+    fn a_public_key_of_another_parameter_set_is_refused() {
+        let other = check(small(Family::Sha256, 2, 1), &[0u8; 68], b"", &[]);
+        assert!(matches!(
+            other,
+            Err(Error::Invalid(
+                "xmss: public key identifier differs from the parameter set"
+            ))
+        ));
+    }
 }

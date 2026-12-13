@@ -1,0 +1,156 @@
+name: assurance-miri
+
+# Scheduled, never on push or pull request. Miri interprets the tests hundreds of times slower than native code, so
+# this runs the tests that finish under it and names what it leaves out. A Miri diagnostic or a test failure fails
+# the job.
+#
+# The lists were measured (nightly of 2026-12-12, on a 16-core machine, one process per test): 289 tests and the
+# doctest run, 267 are left out.
+#   - A first pass allowed 7 minutes per integration test and about 30 per library unit test, with 26 or more
+#     processes at once. A second gave 10 minutes, with 10 to 12 at once, to 117 of those it dropped and added
+#     15 of them; the other 158 were not measured again, so some may be practical.
+#   - Left out are mostly RSA, finite-field and elliptic-curve arithmetic, the post-quantum and hash-based signature
+#     suites, the Wycheproof files, and the library's operation-count, exhaustive-range and XMSS signing tests.
+#   - robustness::primitives_survive_hostile_input and robustness::public_key_code_survives_hostile_input FAIL under
+#     Miri on their own 20 second wall-clock limit per call (no Miri diagnostic).
+# A command that uses `--skip` picks up a new test of its target by itself; one that names its tests does not, and
+# a new test target must be added to a shard here.
+
+on:
+  schedule:
+    # weekly, Fridays 04:53 UTC; also by hand (workflow_dispatch)
+    - cron: "53 4 * * 5"
+  workflow_dispatch:
+
+# Read-only token, no secrets, nothing uploaded or sent anywhere: results stay in the job log.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  miri:
+    name: miri (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: lib
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --lib -- --exact --skip ecdsa::p256::tests::secret_scalar_operations_perform_the_same_operations_for_every_secret --skip ecdsa::p384::tests::secret_scalar_operations_perform_the_same_operations_for_every_secret --skip ecdsa::p521::tests::deterministic_signing_wipes_key_nonce_and_inverse --skip ecdsa::p521::tests::ecdh_wipes_the_scalar_copy_and_the_shared_point --skip ecdsa::p521::tests::secret_scalar_operations_perform_the_same_operations_for_every_secret --skip ecdsa::p521::tests::signing_with_a_nonce_wipes_the_nonce_and_its_inverse --skip ffdhe::tests::secret_exponentiation_performs_the_same_operations_for_every_exponent_and_peer --skip mldsa::tests::decompose_matches_the_definition_for_every_input --skip mldsa::tests::every_attempt_of_the_signing_loop_performs_the_same_operations_for_every_secret --skip mldsa::tests::power2round_matches_the_definition_for_every_input --skip mldsa::tests::reductions_stay_in_range --skip mldsa::tests::the_recorder_sees_data_dependent_work_when_there_is_some --skip mlkem::tests::decapsulation_performs_the_same_operations_for_valid_and_corrupted_ciphertexts --skip rsa::tests::decryption_wipes_the_decrypted_block --skip rsa::tests::the_private_operation_performs_the_same_operations_for_every_block --skip xmss::tests::a_crash_loses_the_unused_window_and_never_repeats_an_index --skip xmss::tests::a_failing_or_backwards_store_yields_no_signature --skip xmss::tests::a_leaf_matches_the_tree_a_signature_commits_to --skip xmss::tests::a_store_that_repeats_an_index_is_refused --skip xmss::tests::every_family_signs_and_verifies_xmss_and_xmss_mt_at_small_heights --skip xmss::tests::r_is_the_prf_of_the_index_under_sk_prf --skip xmss::tests::refusals_and_redaction --skip xmss::tests::signatures_cross_tree_boundaries_and_indices_beyond_32_bits --skip xmss::tests::signing_is_deterministic_for_an_index_and_needs_no_randomness --skip xmss::tests::the_index_split_of_xmss_mt_is_exercised_at_every_layer --skip xmss::tests::the_store_is_asked_before_signing_and_in_batches
+              cargo +nightly miri test --all-features --doc
+          - shard: lib-slow-1
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --lib -- --exact ecdsa::p256::tests::secret_scalar_operations_perform_the_same_operations_for_every_secret ecdsa::p521::tests::deterministic_signing_wipes_key_nonce_and_inverse mldsa::tests::reductions_stay_in_range mldsa::tests::the_recorder_sees_data_dependent_work_when_there_is_some
+          - shard: lib-slow-2
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --lib -- --exact ecdsa::p521::tests::ecdh_wipes_the_scalar_copy_and_the_shared_point ecdsa::p521::tests::signing_with_a_nonce_wipes_the_nonce_and_its_inverse mlkem::tests::decapsulation_performs_the_same_operations_for_valid_and_corrupted_ciphertexts xmss::tests::the_store_is_asked_before_signing_and_in_batches
+          - shard: lib-slow-3
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --lib -- --exact rsa::tests::decryption_wipes_the_decrypted_block xmss::tests::a_leaf_matches_the_tree_a_signature_commits_to xmss::tests::a_store_that_repeats_an_index_is_refused xmss::tests::refusals_and_redaction
+          - shard: tests-1
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test chacha --test gcm --test smoke
+              cargo +nightly miri test --all-features --test audit_ec -- --exact p256_audit::nonce_giving_s_zero_is_refused p256_audit::nonce_range_is_checked_before_signing p256_audit::verify_identity_sum_is_rejected p256_audit::verify_range_errors_are_the_range_error p384_audit::nonce_giving_s_zero_is_refused p384_audit::nonce_range_is_checked_before_signing p384_audit::verify_identity_sum_is_rejected p384_audit::verify_range_errors_are_the_range_error
+              cargo +nightly miri test --all-features --test audit_rsa -- --exact bignum_work_size_boundaries_are_exact digest_info_prefixes_are_the_rfc_octets zero_result_is_reduced_to_zero_not_the_modulus
+              cargo +nightly miri test --all-features --test bignum -- --exact --skip fermat_on_a_mersenne_prime --skip modexp_known_answers_both_paths --skip modexp_paths_agree_on_random_inputs_and_edge_cases --skip secret_operations_are_constant_time
+              cargo +nightly miri test --all-features --test lms_sign -- --exact level_seeds_are_checked
+              cargo +nightly miri test --all-features --test noleak -- --exact --skip every_type_that_owns_key_material_is_wiped_on_drop --skip no_secret_in_debug_or_error --skip the_drop_check_rejects_a_drop_that_does_not_wipe --skip the_inventory_covers_every_public_type_that_holds_octets
+          - shard: tests-2
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test aes_speed -- --exact --skip gcm_matches_the_old_implementation_for_lengths_0_to_300
+              cargo +nightly miri test --all-features --test base -- --exact --skip random
+              cargo +nightly miri test --all-features --test ec_ecdsa -- --exact curve_table_is_consistent malleable_der_is_refused sign_with_nonce_rejects_bad_nonces test_sha2_matches_published_digests
+              cargo +nightly miri test --all-features --test perf_diff -- --exact chacha20_xor_matches_the_single_block_function
+              cargo +nightly miri test --all-features --test rsa -- --exact bleichenbacher_exponent_three_forgery_is_refused rfc8448_certificate_signature_pkcs1_v15_sha256 rfc8448_rsa_pss_rsae_sha256_certificate_verify test_hashes_match_known_digests unused_helpers_stay_referenced
+              cargo +nightly miri test --all-features --test xmss -- --exact --skip a_wrong_message_or_key_is_refused --skip hostile_sweep_truncations_bit_flips_and_garbage_never_verify_and_never_panic --skip streaming_verifier_equals_the_one_shot_for_every_split
+          - shard: tests-3
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test aead --test audit_der
+              cargo +nightly miri test --all-features --test audit_aead -- --exact --skip chacha_aead_matches_reference_at_every_boundary_length_and_aad_length --skip gcm_counter_carries_out_of_the_low_octet --skip gcm_counter_carries_out_of_the_low_sixteen_bits --skip gcm_matches_reference_at_every_boundary_length_and_aad_length --skip poly1305_matches_bignum_reference_on_every_length_up_to_80
+              cargo +nightly miri test --all-features --test cipher -- --exact --skip gcm
+              cargo +nightly miri test --all-features --test hash -- --exact --skip sha2 --skip sha3
+          - shard: tests-4
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test audit_hash -- --exact --skip expand_matches_reference_around_block_multiples --skip hmac_matches_reference_for_every_key_length --skip no_panics_on_any_length --skip padding_clears_stale_block_buffer
+              cargo +nightly miri test --all-features --test constant_time -- --exact --skip ct_eq_does_not_show_the_early_exit_effect --skip positive_control_detects_an_early_exit_comparison
+              cargo +nightly miri test --all-features --test ec_x25519 -- --exact --skip matches_slow_reference_on_random_inputs --skip rfc7748_5_2_iterated_1_and_1000 --skip small_order_points_are_refused
+              cargo +nightly miri test --all-features --test ffdhe -- --exact constants_have_the_rfc7919_structure_and_q_is_half_of_p_minus_one peer_values_are_validated_as_rfc9846_4_3_8_1_requires
+              cargo +nightly miri test --all-features --test hash_speed -- --exact cbc_rejects_a_partial_block sha1_matches_the_reference
+              cargo +nightly miri test --all-features --test lms -- --exact acvp_lms_sigver_1_0_verdicts an_hss_chain_that_changes_the_hash_function_between_levels_is_refused parameter_tables_match_the_rfc_tables parsed_public_keys_expose_their_parameter_sets_and_reencode rfc9802_appendix_a_hss_certificate_signature_verifies structural_rules_refuse_what_the_standards_refuse
+              cargo +nightly miri test --all-features --test mlkem -- --exact --skip acvp_decapsulation_including_implicit_rejection --skip acvp_decapsulation_key_check --skip acvp_encapsulation_matches_and_the_published_dk_decapsulates_it --skip acvp_keygen_matches_for_every_parameter_set --skip implicit_rejection_returns_j_of_z_and_c --skip wycheproof_decapsulation_from_seed --skip wycheproof_encapsulation_and_key_checks --skip wycheproof_keygen_from_seed --skip wycheproof_semi_expanded_decapsulation_keys
+          - shard: tests-5
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test aes
+              cargo +nightly miri test --all-features --test ec_nist -- --exact --skip coordinate_plus_p_is_refused_even_though_the_residue_is_valid --skip matches_affine_reference_on_random_scalars --skip shared_secret_is_fixed_length_with_leading_zeros
+              cargo +nightly miri test --all-features --test ec_p521 -- --exact key_validation_and_random_octet_masking public_key_validation_refuses_what_the_rules_forbid rfc6979_key_pair_public_key_matches
+              cargo +nightly miri test --all-features --test mldsa -- --exact a_failing_random_source_is_an_error_and_no_key_or_signature debug_prints_no_key_octet public_keys_of_the_wrong_length_are_refused the_rejection_loop_has_a_bound_that_returns_an_error
+              cargo +nightly miri test --all-features --test public_key -- --exact bignum ecdsa x25519
+              cargo +nightly miri test --all-features --test robustness -- --exact harness_catches_a_planted_panic
+              cargo +nightly miri test --all-features --test second_reader -- --exact chacha_and_poly1305_constants_second_computation_match_crate reference_hashes_match_published_abc rsa_digest_info_prefixes_second_computation_match_crate
+              cargo +nightly miri test --all-features --test secret_flow -- --exact secret_flow_fingerprint_counts_what_it_claims
+          - shard: tests-slow-1
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test audit_ec -- --exact p256_audit::zero_coordinates_and_infinity_encodings
+              cargo +nightly miri test --all-features --test bignum -- --exact fermat_on_a_mersenne_prime
+              cargo +nightly miri test --all-features --test hash_speed -- --exact sha384_and_sha512_match_the_reference
+              cargo +nightly miri test --all-features --test lms -- --exact the_one_time_signature_candidate_is_the_leaf_the_tree_commits_to
+              cargo +nightly miri test --all-features --test lms_sign -- --exact a_failing_random_source_yields_no_signature_and_burns_the_index a_store_that_fails_yields_no_signature_and_no_signing_work
+          - shard: tests-slow-2
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test audit_ec -- --exact p256_audit::rfc6979_retry_loop
+              cargo +nightly miri test --all-features --test bignum -- --exact modexp_paths_agree_on_random_inputs_and_edge_cases
+              cargo +nightly miri test --all-features --test hash_speed -- --exact sha512_t_matches_the_reference
+              cargo +nightly miri test --all-features --test lms -- --exact rfc8554_appendix_f_signatures_verify
+              cargo +nightly miri test --all-features --test lms_sign -- --exact keys_and_seeds_are_redacted_in_debug_and_refuse_bad_parameters
+              cargo +nightly miri test --all-features --test mldsa -- --exact sizes_are_table_2_and_keys_and_signatures_have_them
+              cargo +nightly miri test --all-features --test mlkem -- --exact acvp_decapsulation_key_check
+          # Tests written for mutation-run survivors; five of them are too slow here.
+          - shard: mutants
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test mutants_hashes --test mutants_mlkem --test mutants_mldsa
+              cargo +nightly miri test --all-features --test mutants_bignum -- --exact --skip both_exponentiations_agree_with_the_bit_reference --skip the_block_without_a_digest_info_is_exact --skip decryption_checks_each_header_and_separator_octet
+              cargo +nightly miri test --all-features --test mutants_hbs_ec -- --exact --skip a_child_tree_is_signed_by_the_parent_leaf_its_number_selects_when_the_parent_is_taller --skip an_xmss_private_key_debug_names_its_parameter_set
+          # These read the repository's files, which Miri's isolation forbids.
+          - shard: files
+            miriflags: -Zmiri-strict-provenance -Zmiri-disable-isolation
+            run: |
+              cargo +nightly miri test --all-features --test api_paths
+              cargo +nightly miri test --all-features --test mldsa -- --exact the_constant_time_evidence_and_its_review_rows_exist
+              cargo +nightly miri test --all-features --test mlkem -- --exact wycheproof_semi_expanded_decapsulation_keys
+              cargo +nightly miri test --all-features --test noleak -- --exact the_drop_check_rejects_a_drop_that_does_not_wipe
+              cargo +nightly miri test --all-features --test roadmap_rows
+              cargo +nightly miri test --all-features --test vectors -- --exact drift_check_names_the_pinned_commit
+              cargo +nightly miri test --all-features --test wycheproof_cipher -- --exact chacha20_counter chacha20_poly1305
+              cargo +nightly miri test --all-features --test wycheproof_ecdh -- --exact every_run_file_of_the_manifest_has_a_test
+              cargo +nightly miri test --all-features --test wycheproof_ecdsa -- --exact every_run_file_of_the_manifest_has_a_test
+              cargo +nightly miri test --all-features --test wycheproof_rsa -- --exact every_run_file_of_the_manifest_has_a_test
+              cargo +nightly miri test --all-features --test wycheproof_x25519 -- --exact every_run_file_of_the_manifest_has_a_test
+    env:
+      MIRIFLAGS: ${{ matrix.miriflags }}
+    steps:
+      - uses: actions/checkout@v4
+      # The crate forbids unsafe, so Miri is not expected to find a memory error in it. It still checks the tests'
+      # own code, core and alloc as used, and arithmetic and indexing in the primitives.
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+      - run: rustc +nightly --version
+      - run: cargo +nightly miri setup
+      - name: ${{ matrix.shard }}
+        run: ${{ matrix.run }}

@@ -430,4 +430,14 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn hash_key_wipe_zeroes() {
+        let mut h = HKey::new(u128::MAX);
+        h.wipe();
+        for o in [&h.b0, &h.b1, &h.bm] {
+            assert_eq!(o.classes, [0; 4]);
+            assert_eq!(o.top, [0; 4]);
+        }
+    }
 }

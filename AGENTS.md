@@ -44,6 +44,9 @@ gate runs default features only.
   `tlskit` session first (`ROADMAP.md`, D5): two copies that drift are worse than one in the wrong place.
 - Never run `cargo fmt` or `cargo clippy --fix` outside this directory.
 - Do not raise `rust-version` without updating `clippy.toml`, `docs/msrv.md` and CI together.
-- A test that cannot fail is not a test: break the code once, watch it fail, revert.
+- A test that cannot fail is not a test: break the code once, watch it fail, revert. `cargo mutants --file <path>`
+  does this for a module.
+- A new test target must be added to a shard of `.github/workflows/assurance-miri.yml`, or it does not run under Miri
+  (`docs/notes/assurance.md`).
 - Write scratch output outside the repository; `git add -A` will commit it.
 - Commit messages carry no AI attribution trailer.

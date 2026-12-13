@@ -2424,4 +2424,12 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn two_failed_checks_do_not_cancel() {
+        for p in [&P44, &P65, &P87] {
+            assert!(attempt_rejected(p, 0, p.gamma2, p.gamma2, 0));
+            assert!(attempt_rejected(p, 0, 0, p.gamma2, p.omega as u32 + 1));
+        }
+    }
 }

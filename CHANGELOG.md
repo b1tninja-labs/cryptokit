@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Weekly mutation testing and Miri runs, and tests for the gaps the first mutation run found.
+
 ## 0.1.0 - 2026-12-12
 
 - Scaffold: plan, obligation matrix, inventory and sources.

@@ -742,4 +742,11 @@ mod tests {
             assert!(Aes::new(&[0u8; 64][..n]).is_err(), "length {n}");
         }
     }
+
+    #[test]
+    fn wipe_planes_zeroes() {
+        let mut q = [V([u64::MAX; 2]); 8];
+        wipe_planes(&mut q);
+        assert!(q.iter().all(|p| p.0 == [0; 2]));
+    }
 }
