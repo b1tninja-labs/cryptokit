@@ -4,11 +4,15 @@ name: assurance-miri
 # this runs the tests that finish under it and names what it leaves out. A Miri diagnostic or a test failure fails
 # the job.
 #
-# The lists were measured (nightly of 2026-12-12, on a 16-core machine, one process per test): 289 tests and the
-# doctest run, 267 are left out.
+# The lists were measured (nightly of 2026-12-12, on a 16-core machine, one process per test): 308 tests and the
+# doctest run, 248 are left out.
 #   - A first pass allowed 7 minutes per integration test and about 30 per library unit test, with 26 or more
 #     processes at once. A second gave 10 minutes, with 10 to 12 at once, to 117 of those it dropped and added
-#     15 of them; the other 158 were not measured again, so some may be practical.
+#     15 of them.
+#   - A third pass (2026-12-13, 8 at once, 15 minutes of CPU time per test) covered part of the 163 that only the
+#     first had timed, the two robustness tests aside: 19 passed and are in (tests-slow-3, tests-slow-4 and
+#     files-slow), 70 exceeded the limit, and 74, mostly Wycheproof files and pk_speed, are still to be
+#     timed again.
 #   - Left out are mostly RSA, finite-field and elliptic-curve arithmetic, the post-quantum and hash-based signature
 #     suites, the Wycheproof files, and the library's operation-count, exhaustive-range and XMSS signing tests.
 #   - robustness::primitives_survive_hostile_input and robustness::public_key_code_survives_hostile_input FAIL under
@@ -119,6 +123,20 @@ jobs:
               cargo +nightly miri test --all-features --test lms_sign -- --exact keys_and_seeds_are_redacted_in_debug_and_refuse_bad_parameters
               cargo +nightly miri test --all-features --test mldsa -- --exact sizes_are_table_2_and_keys_and_signatures_have_them
               cargo +nightly miri test --all-features --test mlkem -- --exact acvp_decapsulation_key_check
+          - shard: tests-slow-3
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test ec_ecdsa -- --exact der_round_trip_and_verify_der rfc6979_deterministic_signing rfc6979_signatures_with_given_nonce_and_verify
+              cargo +nightly miri test --all-features --test ec_nist -- --exact shared_secret_is_fixed_length_with_leading_zeros
+              cargo +nightly miri test --all-features --test ec_p521 -- --exact digests_longer_than_the_order_keep_the_leftmost_521_bits ecdh_agrees_and_leading_zeros_are_kept verification_rejects_out_of_range_and_wrong_keys
+              cargo +nightly miri test --all-features --test public_key -- --exact ffdhe
+              cargo +nightly miri test --all-features --test rsa -- --exact rfc8448_pss_is_refused_when_anything_changes
+          - shard: tests-slow-4
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test audit_ec -- --exact p384_audit::rfc6979_retry_loop p384_audit::y_not_below_p_is_refused p384_audit::zero_coordinates_and_infinity_encodings x25519_secret_with_zero_xor_is_accepted
+              cargo +nightly miri test --all-features --test ffdhe -- --exact exponent_octets_are_checked_and_the_top_bit_is_forced
+              cargo +nightly miri test --all-features --test second_reader -- --exact ghash_polynomial_second_computation_matches_crate
           # Tests written for mutation-run survivors; five of them are too slow here.
           - shard: mutants
             miriflags: -Zmiri-strict-provenance
@@ -141,6 +159,12 @@ jobs:
               cargo +nightly miri test --all-features --test wycheproof_ecdsa -- --exact every_run_file_of_the_manifest_has_a_test
               cargo +nightly miri test --all-features --test wycheproof_rsa -- --exact every_run_file_of_the_manifest_has_a_test
               cargo +nightly miri test --all-features --test wycheproof_x25519 -- --exact every_run_file_of_the_manifest_has_a_test
+          # Slow tests that read the repository's files.
+          - shard: files-slow
+            miriflags: -Zmiri-strict-provenance -Zmiri-disable-isolation
+            run: |
+              cargo +nightly miri test --all-features --test wycheproof_cipher -- --exact aes_cbc_pkcs5 aes_gcm aes_gmac
+              cargo +nightly miri test --all-features --test public_key -- --exact ecdh
     env:
       MIRIFLAGS: ${{ matrix.miriflags }}
     steps:
