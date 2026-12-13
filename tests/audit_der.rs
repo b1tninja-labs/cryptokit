@@ -1,5 +1,5 @@
 //! Audit of the ECDSA-Sig-Value DER rules against the ITU-T X.690 (02/2021) clauses read from
-//! `the ITU-T X.690 (02/2021) PDF`; see docs/notes/public_key.md ("DER audit"). Every case names its clause.
+//! `the ITU-T X.690 (02/2021) PDF`; see `docs/notes/public_key.md` ("DER audit"). Every case names its clause.
 #![cfg(feature = "ecc")]
 // Test code: narrowing casts on small test values and short names from the specifications.
 #![allow(clippy::pedantic, clippy::type_complexity)]

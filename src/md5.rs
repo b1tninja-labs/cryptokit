@@ -4,7 +4,7 @@
 //! is here because RFC 2246 section 5 and section 7.4.3 hard-code it into the handshake of TLS 1.0 and 1.1 (decision
 //! D12 and the `legacy_tls` opt-in). Every input in that role (handshake transcript, randoms, HMAC keys derived from
 //! a secret) is either public or goes through HMAC, so unlike the AES and SHA code this module makes **no**
-//! constant-time claim for secret data beyond what [`Hmac`](crate::hmac::Hmac) needs: the compression function is
+//! constant-time claim for secret data beyond what `hmac::Hmac` needs: the compression function is
 //! data-independent (no branch or table index on the input), which is what HMAC-MD5 over a secret key requires, but
 //! nothing was measured. The algorithm is read from RFC 1321 section 3 and the reference implementation of its
 //! appendix A; the vectors are its section A.5 (`docs/notes/legacy-tls.md`).

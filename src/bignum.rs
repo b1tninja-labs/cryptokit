@@ -479,7 +479,7 @@ impl Uint {
     /// trimming branches on the number of leading zero limbs of the result (about 2^-64 per limb for a
     /// random residue, certain for a small one). Use it where the result is public. The fixed-width form
     /// that keeps a secret result secret is crate-private (`rsa_private_block`, used by
-    /// [`crate::rsa::RsaPrivateKey::decrypt_pkcs1_v15_fixed`]).
+    /// `rsa::RsaPrivateKey::decrypt_pkcs1_v15_fixed`).
     ///
     /// `self` must already be reduced (`self < m`) and `exp` must have at most as many bits as
     /// `m`; neither is reduced here, because reducing a secret would branch on it.

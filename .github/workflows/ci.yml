@@ -21,6 +21,28 @@ jobs:
       - run: cargo doc --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+  # Each feature on its own: none, then every name under [features] in Cargo.toml with --no-default-features. The
+  # list is read from the manifest, so a new feature is checked without editing this file. Pairs are not checked.
+  features:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: clippy, test and doc with each feature alone
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          features=$(sed -n '/^\[features\]/,/^\[profile/s/^\([a-z0-9_-]*\) *=.*/\1/p' Cargo.toml)
+          test -n "$features"
+          for f in "" $features; do
+            echo "::group::feature: ${f:-none}"
+            cargo clippy --all-targets --no-default-features --features "$f" -- -D warnings
+            cargo test --no-default-features --features "$f"
+            cargo doc --no-deps --no-default-features --features "$f"
+            echo "::endgroup::"
+          done
   msrv:
     runs-on: ubuntu-latest
     steps:
