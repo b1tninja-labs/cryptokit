@@ -42,6 +42,19 @@ ECDH (`nist_curve_api!` in `weier.rs`), the `sha2!` types and the round macro, `
 `by_params!` and `gcm_type!` get no mutants. Their tests are the specification examples, Wycheproof and ACVP vectors.
 The hand mutation records in `audit-*.md` cover some of `gcm_type!`.
 
+### Hand mutation of the macro bodies
+
+A second pass changed the macro bodies and their call-site arguments by hand, one change at a time (2026-12-13).
+
+| Macros | Mutants | Caught before | Caught with the new tests | Unviable | Tests |
+|---|---|---|---|---|---|
+| `ecdsa_curve!`, `nist_curve_api!` | 192 | 161 | 176 | 1 | `tests/mutants_ecdsa.rs`, one unit test in `ecdsa.rs` |
+| `sha1_*`, `sha2_*`, `sha3_hash!`, `shake!`, `gcm_type!`, `by_params!` | 220 | 205 | 209 | 0 | `tests/mutants_macros.rs` |
+
+What survives: changes that cannot alter an output, two ECDSA cases no valid input reaches, and skipped wipes that safe
+code cannot observe (11 in ECDSA and the curve code, 3 `forget`s in the hash finalizers). The pass predates the FIPS
+mode and the wiping changes, and it is not repeated by the weekly run.
+
 ## Miri
 
 `.github/workflows/assurance-miri.yml` runs 289 tests and the doctest in 13 jobs, the longest 56 minutes on a

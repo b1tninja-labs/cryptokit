@@ -335,6 +335,21 @@ macro_rules! ecdsa_curve {
                     assert!(!x_matches_r(&inf, &r), "the identity never matches");
                 }
 
+                /// Signing publishes `x(k G) mod n`. A nonce whose point has `x` in `[n, p)` cannot be built (it needs a
+                /// discrete logarithm), so the private function is driven directly.
+                #[test]
+                fn x_mod_n_reduces_modulo_the_group_order() {
+                    let fp = &CURVE.fp;
+                    let of = |v: &[u64; $n]| super::x_mod_n(&fp.to_mont(v));
+                    let mut five = [0u64; $n];
+                    five[0] = 5;
+                    let (above, carry) = crate::mont::add_n(&five, CURVE.order());
+                    assert_eq!(carry, 0);
+                    assert_eq!(of(&above), five, "n + 5");
+                    assert_eq!(of(CURVE.order()), [0; $n], "n");
+                    assert_eq!(of(&five), five, "below n");
+                }
+
                 /// A deterministic stand-in MAC (not HMAC: only the signing control flow is under test here).
                 struct FakeMac;
 
