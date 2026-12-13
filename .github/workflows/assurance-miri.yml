@@ -17,6 +17,9 @@ name: assurance-miri
 #     suites, the Wycheproof files, and the library's operation-count, exhaustive-range and XMSS signing tests.
 #   - robustness::primitives_survive_hostile_input and robustness::public_key_code_survives_hostile_input FAIL under
 #     Miri on their own 20 second wall-clock limit per call (no Miri diagnostic).
+#   - The counts above predate Ed25519 and the mutants_ecdsa, mutants_macros and x_mod_n tests; the last three run
+#     (the longest test took 35 seconds).
+#   - The fips_mode target is left out: the first of its tests tried exceeded 15 minutes, and the rest were not timed.
 # A command that uses `--skip` picks up a new test of its target by itself; one that names its tests does not, and
 # a new test target must be added to a shard here.
 
@@ -141,7 +144,7 @@ jobs:
           - shard: mutants
             miriflags: -Zmiri-strict-provenance
             run: |
-              cargo +nightly miri test --all-features --test mutants_hashes --test mutants_mlkem --test mutants_mldsa
+              cargo +nightly miri test --all-features --test mutants_hashes --test mutants_mlkem --test mutants_mldsa --test mutants_ecdsa --test mutants_macros
               cargo +nightly miri test --all-features --test mutants_bignum -- --exact --skip both_exponentiations_agree_with_the_bit_reference --skip the_block_without_a_digest_info_is_exact --skip decryption_checks_each_header_and_separator_octet
               cargo +nightly miri test --all-features --test mutants_hbs_ec -- --exact --skip a_child_tree_is_signed_by_the_parent_leaf_its_number_selects_when_the_parent_is_taller --skip an_xmss_private_key_debug_names_its_parameter_set
           # These read the repository's files, which Miri's isolation forbids.

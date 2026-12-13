@@ -57,9 +57,11 @@ mode and the wiping changes, and it is not repeated by the weekly run.
 
 ## Miri
 
-`.github/workflows/assurance-miri.yml` runs 289 tests and the doctest in 13 jobs, the longest 56 minutes on a
-16-core machine. 267 tests are left out, mostly RSA, finite-field and curve arithmetic, the post-quantum and
-hash-based suites and the Wycheproof files; 158 of those were timed only on a loaded machine and some may be
-practical. Two `robustness` tests fail under Miri on their own 20 second wall-clock limit. No undefined-behaviour
-report in any run. The local runs used the Windows target, except the `files` job which also ran for Linux.
+`.github/workflows/assurance-miri.yml` runs in 16 jobs. Before Ed25519 and the last mutation tests were added it
+ran 308 tests and the doctest and left out 248; those counts have not been redone. The longest job measured end to
+end is 56 minutes on a 16-core machine; the three newest jobs are estimated from per-test times at up to about 66
+minutes and have not been run. Left out are mostly RSA, finite-field and curve arithmetic, the post-quantum and
+hash-based suites, the Wycheproof files and the `fips_mode` tests. Of the tests left out, 74 have been timed only on a
+loaded machine and may be practical. Two `robustness` tests fail under Miri on their own 20 second wall-clock limit.
+No undefined-behaviour report in any run. No GitHub run of the workflow has happened yet.
 A new test target is not picked up until a shard names it.
