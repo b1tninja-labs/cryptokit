@@ -65,6 +65,7 @@
     clippy::too_many_arguments
 )]
 
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
@@ -630,7 +631,8 @@ fn bit_unpack(inp: &[u8], b: i32, bits: u32, out: &mut Poly) {
 }
 
 fn simple_bit_pack(w: &Poly, bits: u32, out: &mut [u8]) {
-    let mut v = [0u32; N];
+    // Also packs `w1` of a rejected attempt, which is never published.
+    let mut v = Secret::new([0u32; N]);
     for i in 0..N {
         v[i] = w[i] as u32;
     }
@@ -1652,7 +1654,8 @@ pub fn verify(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<()> {
 pub struct MlDsaKey {
     set: ParameterSet,
     sk: Secret<Vec<u8>>,
-    seed: Option<Secret<[u8; 32]>>,
+    /// Boxed so that moving the key moves a pointer and leaves no copy of the seed behind.
+    seed: Option<Box<Secret<[u8; 32]>>>,
     public: PublicKey,
 }
 
@@ -1741,7 +1744,7 @@ impl MlDsaKey {
     /// [`try_from_seed`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
     pub(crate) fn try_from_seed_unchecked(set: ParameterSet, xi: &[u8; 32]) -> Result<Self> {
         let g = keygen_internal(set.params(), xi)?;
-        let mut seed = Secret::new([0u8; 32]);
+        let mut seed = Box::new(Secret::new([0u8; 32]));
         seed.copy_from_slice(xi);
         Ok(Self {
             set,
@@ -1823,7 +1826,7 @@ impl MlDsaKey {
     /// The seed `xi` the key was made from, if it was: **secret**.
     #[must_use]
     pub fn seed(&self) -> Option<&[u8; 32]> {
-        self.seed.as_deref()
+        self.seed.as_ref().map(|seed| &***seed)
     }
 
     /// `ML-DSA.Sign` (Algorithm 2), the default **hedged** variant: draws 32 random octets `rnd` from `rng`.
@@ -2599,6 +2602,15 @@ mod tests {
     }
     /// `K` from the private key, `mu`, `rho''` and `M'`.
     const DROPS_PER_SIGNATURE: usize = 4;
-    /// The `ExpandMask` output, `w1Encode(w1)`, `c~` and the challenge.
-    const DROPS_PER_ATTEMPT: usize = 4;
+    /// The `ExpandMask` output, `w1Encode(w1)`, `c~`, the challenge and the packing buffer of each of the `k = 4`
+    /// polynomials of `w1`.
+    const DROPS_PER_ATTEMPT: usize = 4 + 4;
+
+    /// The seed is the whole private key; it is behind a pointer, so moving an `MlDsaKey` leaves no copy of it.
+    #[test]
+    fn moving_a_key_does_not_copy_its_seed() {
+        let key = MlDsaKey::from_seed(ParameterSet::MlDsa44, &[5; 32]);
+        assert!(core::mem::size_of_val(&key.seed) <= core::mem::size_of::<usize>());
+        assert_eq!(key.seed(), Some(&[5; 32]));
+    }
 }

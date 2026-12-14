@@ -21,6 +21,7 @@
 //! The nonce must never repeat under one key; this type cannot enforce it (SP 800-38D section 8).
 
 use crate::{aead::Aead, aes::Aes, ct, error::Error};
+use alloc::boxed::Box;
 
 /// The GCM tag length used here.
 pub const TAG_LEN: usize = 16;
@@ -58,13 +59,12 @@ struct Operand {
 }
 
 impl Operand {
-    fn new(y: u64) -> Self {
-        let mut o = Self::default();
+    /// Prepares `y` in place: a returned value would leave a copy of the hash subkey behind.
+    fn set(&mut self, y: u64) {
         for k in 0..4 {
-            o.classes[k] = y & CLASS64[k] & !(0xf << 60);
-            o.top[k] = 0u128.wrapping_sub(u128::from((y >> (60 + k)) & 1));
+            self.classes[k] = y & CLASS64[k] & !(0xf << 60);
+            self.top[k] = 0u128.wrapping_sub(u128::from((y >> (60 + k)) & 1));
         }
-        o
     }
 
     fn wipe(&mut self) {
@@ -113,13 +113,15 @@ const fn halves(x: u128) -> (u64, u64) {
 }
 
 impl HKey {
-    fn new(h: u128) -> Self {
+    /// Boxed, and filled in place, so that moving the cipher moves a pointer and leaves no copy of the hash
+    /// subkey behind.
+    fn new(h: u128) -> Box<Self> {
         let (b0, b1) = halves(h);
-        Self {
-            b0: Operand::new(b0),
-            b1: Operand::new(b1),
-            bm: Operand::new(b0 ^ b1),
-        }
+        let mut key = Box::<Self>::default();
+        key.b0.set(b0);
+        key.b1.set(b1);
+        key.bm.set(b0 ^ b1);
+        key
     }
 
     fn wipe(&mut self) {
@@ -189,7 +191,7 @@ impl<'a> Ghash<'a> {
 /// AES-GCM over any AES key size, shared by the typed wrappers.
 struct Gcm {
     aes: Aes,
-    h: HKey,
+    h: Box<HKey>,
 }
 
 fn len_u64(n: usize) -> u64 {
@@ -472,7 +474,9 @@ mod tests {
                         want ^= u128::from(x) << i;
                     }
                 }
-                assert_eq!(clmul(x, &Operand::new(y)), want, "{x:#x} * {y:#x}");
+                let mut operand = Operand::default();
+                operand.set(y);
+                assert_eq!(clmul(x, &operand), want, "{x:#x} * {y:#x}");
             }
         }
     }

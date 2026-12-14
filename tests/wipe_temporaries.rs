@@ -16,6 +16,30 @@ fn moving_an_aes_does_not_copy_its_key_schedule() {
     assert!(std::mem::size_of::<Aes>() <= 2 * std::mem::size_of::<usize>());
 }
 
+/// The same for the other keyed objects that hold a long-lived secret: the GHASH key inside AES-GCM and the
+/// `ChaCha20-Poly1305` key.
+#[cfg(feature = "gcm")]
+#[test]
+fn moving_an_aead_does_not_copy_its_key() {
+    use cryptokit::chacha::ChaCha20Poly1305;
+    use cryptokit::gcm::{Aes128Gcm, Aes256Gcm};
+    let word = std::mem::size_of::<usize>();
+    // The AES schedule (pointer and round count) and a pointer to the GHASH key.
+    assert!(std::mem::size_of::<Aes128Gcm>() <= 3 * word);
+    assert!(std::mem::size_of::<Aes256Gcm>() <= 3 * word);
+    assert!(std::mem::size_of::<ChaCha20Poly1305>() <= word);
+}
+
+/// An LMS seed gives every one-time key of its tree; it is behind a pointer, so passing a `LevelSeed` by value
+/// leaves no copy of it on the stack. The rest of the type is the identifier and the tree number.
+#[cfg(feature = "lms")]
+#[test]
+fn moving_a_level_seed_does_not_copy_the_seed() {
+    use cryptokit::lms::{ID_LEN, LevelSeed};
+    let word = std::mem::size_of::<usize>();
+    assert!(std::mem::size_of::<LevelSeed>() <= 2 * word + ID_LEN + std::mem::size_of::<u64>());
+}
+
 /// A moved cipher still works: the schedule goes with it.
 #[test]
 fn a_moved_aes_decrypts_what_it_encrypted() {

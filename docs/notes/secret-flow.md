@@ -141,6 +141,24 @@ with the ed25519 findings as the list of things to look for, added these:
   `SecretKey::from_bytes` copies into the key without a second array of `d`; `x25519::SecretKey::from_random_octets`
   clears its parameter. No test can see these three.
 
+A second look at the post-quantum, hash-based and symmetric files, for the classes the Ed25519 review found, then
+wiped: the buffer in which ML-KEM compresses `u` and `v` (for a rejected ciphertext it kept part of `c'`, which is
+itself wiped for that reason); the buffer in which ML-DSA packs `w1` (it kept the last polynomial of `w1`, of rejected
+attempts too); and Poly1305's final accumulator, its reduction and its words (with the published tag they give `s`).
+Put behind a pointer, so that a move copies the pointer and not the secret: the GHASH key, the `ChaCha20Poly1305` key,
+the ML-DSA seed `xi`, the LMS tree seeds, and `SK_PRF` and `S_XMSS` of XMSS. AES now transposes straight between the
+block buffer and the bit planes; it used to make an unwiped copy of the planes on the way, which held the plaintext
+after decryption and the keystream in counter mode. That last change has no test: safe Rust cannot see it.
+
+Left as they are in those files:
+
+* the working variables of SHA-1 and SHA-2, the temporaries of the AES S-box and `MixColumns`, and Poly1305's per-block
+  limbs: wiping them means forcing registers to memory inside the inner loop;
+* the four-octet words of the AES key expansion and the eight-octet lane of KECCAK's absorb;
+* a hasher or keyed `Hmac` moved into `finalize(self)`: the place it was moved from may keep its block buffer (in LMS
+  and XMSS key derivation one that held a seed) or its keyed state;
+* LMS and XMSS chain values and ML-KEM's and ML-DSA's guarded arrays returned by value, and a `Poly1305` moved by value.
+
 **What safe Rust cannot guarantee**, and what therefore may remain:
 
 * registers, and stack slots the optimiser spills them to;

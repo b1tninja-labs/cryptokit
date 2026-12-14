@@ -168,26 +168,25 @@ const fn transpose8(mut x: u64) -> u64 {
     x ^ t ^ (t << 28)
 }
 
-/// 64 bytes to eight 64-bit planes.
-fn pack4(bytes: &[u8]) -> [u64; 8] {
-    let mut q = [0u64; 8];
+/// 64 bytes into word `half` of eight zeroed planes. It and [`unpack4`] work on the caller's planes, so that no
+/// unwiped copy of the state (a plaintext, or a counter-mode keystream) is made between them and the bytes.
+fn pack4(bytes: &[u8], q: &mut Planes, half: usize) {
     for (j, chunk) in bytes.chunks_exact(8).enumerate() {
         let mut w = [0u8; 8];
         w.copy_from_slice(chunk);
         let t = transpose8(u64::from_le_bytes(w));
         for (b, plane) in q.iter_mut().enumerate() {
-            *plane |= ((t >> (8 * b)) & 0xff) << (8 * j);
+            plane.0[half] |= ((t >> (8 * b)) & 0xff) << (8 * j);
         }
     }
-    q
 }
 
-/// Eight 64-bit planes to 64 bytes.
-fn unpack4(q: &[u64; 8], out: &mut [u8]) {
+/// Word `half` of eight planes to 64 bytes.
+fn unpack4(q: &Planes, half: usize, out: &mut [u8]) {
     for (j, chunk) in out.chunks_exact_mut(8).enumerate() {
         let mut t = 0u64;
         for (b, plane) in q.iter().enumerate() {
-            t |= ((plane >> (8 * j)) & 0xff) << (8 * b);
+            t |= ((plane.0[half] >> (8 * j)) & 0xff) << (8 * b);
         }
         chunk.copy_from_slice(&transpose8(t).to_le_bytes());
     }
@@ -195,17 +194,16 @@ fn unpack4(q: &[u64; 8], out: &mut [u8]) {
 
 /// 128 bytes (eight blocks) to eight planes.
 fn pack(bytes: &[u8; 128]) -> Planes {
-    let lo = pack4(&bytes[..64]);
-    let hi = pack4(&bytes[64..]);
-    core::array::from_fn(|b| V([lo[b], hi[b]]))
+    let mut q = [V::ZERO; 8];
+    pack4(&bytes[..64], &mut q, 0);
+    pack4(&bytes[64..], &mut q, 1);
+    q
 }
 
 /// Eight planes to 128 bytes.
 fn unpack(q: &Planes, out: &mut [u8; 128]) {
-    let lo: [u64; 8] = core::array::from_fn(|b| q[b].0[0]);
-    let hi: [u64; 8] = core::array::from_fn(|b| q[b].0[1]);
-    unpack4(&lo, &mut out[..64]);
-    unpack4(&hi, &mut out[64..]);
+    unpack4(q, 0, &mut out[..64]);
+    unpack4(q, 1, &mut out[64..]);
 }
 
 /// The forward S-box on every byte of the planes: the 113-gate Boyar-Peralta circuit (32 AND, the rest XOR and

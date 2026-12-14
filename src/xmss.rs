@@ -38,6 +38,7 @@ use crate::hash::Hash;
 use crate::lms::{MAX_SIGNING_HEIGHT, SignError, StateStore, StoreError};
 use crate::sha2::{Sha256, Sha512};
 use crate::sha3::{Shake128, Shake256};
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -847,14 +848,15 @@ fn prf_keygen(
 
 /// A secret `n`-octet value: wiped on drop, `Debug` shows nothing.
 struct Secret {
-    bytes: [u8; MAX_N],
+    /// Boxed so that moving a key or a tree moves a pointer and leaves no copy of the seed behind.
+    bytes: Box<[u8; MAX_N]>,
     len: usize,
 }
 
 impl Secret {
     fn new(bytes: &[u8]) -> Self {
         let mut s = Self {
-            bytes: [0; MAX_N],
+            bytes: Box::new([0; MAX_N]),
             len: bytes.len(),
         };
         s.bytes[..bytes.len()].copy_from_slice(bytes);
@@ -867,7 +869,7 @@ impl Secret {
 
 impl Drop for Secret {
     fn drop(&mut self) {
-        ct::zeroize(&mut self.bytes);
+        ct::zeroize(&mut *self.bytes);
     }
 }
 
@@ -1593,6 +1595,12 @@ mod tests {
                 "xmss: public key identifier differs from the parameter set"
             ))
         ));
+    }
+
+    /// `SK_PRF` and `S_XMSS` are behind pointers, so returning or moving a `PrivateKey` leaves no copy of them.
+    #[test]
+    fn moving_a_secret_does_not_copy_it() {
+        assert!(core::mem::size_of::<Secret>() <= 2 * core::mem::size_of::<usize>());
     }
 
     /// The masked chain value, which gives away the value it masks, is wiped.

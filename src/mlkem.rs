@@ -708,16 +708,16 @@ fn k_pke_encrypt<const K: usize>(
     let (du, dv) = (p.du(), p.dv());
     let mut c = alloc::vec![0u8; p.ciphertext_len()];
     let c1_len = 32 * du as usize;
+    // The compressed coefficients are those of `c`, which for a rejected ciphertext is as secret as `u` and `v`.
+    let mut z = Secret::new([0u32; N]);
     ev(op::COMPRESS);
     for i in 0..K {
-        let mut z = [0u32; N];
         for (zc, uc) in z.iter_mut().zip(u[i].iter()) {
             *zc = compress(du, *uc);
         }
         byte_encode(&z, du, &mut c[c1_len * i..c1_len * (i + 1)]);
     }
     ev(op::COMPRESS);
-    let mut z = [0u32; N];
     for (zc, vc) in z.iter_mut().zip(v.iter()) {
         *zc = compress(dv, *vc);
     }
@@ -1405,8 +1405,9 @@ mod tests {
         // The only byte vector among them is the re-encrypted ciphertext `c'`.
         assert_eq!(ct::observe::vec_octets() - octets, c.len(), "c'");
         let wiped = ct::observe::nonzero_drops() - before;
+        // The last of them is the scratch buffer of the compression, which holds coefficients of `c'`.
         assert_eq!(
-            wiped, 20,
+            wiped, 21,
             "every non-zero intermediate guard of ML-KEM-512 decapsulation is wiped"
         );
         drop(out);

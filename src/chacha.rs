@@ -12,6 +12,7 @@
 
 use crate::ct::{self, Secret, Wipe};
 use crate::{aead::Aead, error::Error};
+use alloc::boxed::Box;
 
 /// Key length of `ChaCha20` and of the AEAD.
 pub const KEY_LEN: usize = 32;
@@ -359,60 +360,52 @@ impl Poly1305 {
             b[self.fill] = 1;
             self.block(&b, 0);
         }
-        let [mut h0, mut h1, mut h2, mut h3, mut h4] = self.h;
+        // The tag is public and is `h + s`, so `h`, its reduction and its words give away `s`: all are wiped.
+        let mut acc = Secret::new(self.h);
         let m26 = 0x03ff_ffffu32;
-        let mut c = h1 >> 26;
-        h1 &= m26;
-        h2 += c;
-        c = h2 >> 26;
-        h2 &= m26;
-        h3 += c;
-        c = h3 >> 26;
-        h3 &= m26;
-        h4 += c;
-        c = h4 >> 26;
-        h4 &= m26;
-        h0 += c * 5;
-        c = h0 >> 26;
-        h0 &= m26;
-        h1 += c;
+        let mut c = acc[1] >> 26;
+        acc[1] &= m26;
+        acc[2] += c;
+        c = acc[2] >> 26;
+        acc[2] &= m26;
+        acc[3] += c;
+        c = acc[3] >> 26;
+        acc[3] &= m26;
+        acc[4] += c;
+        c = acc[4] >> 26;
+        acc[4] &= m26;
+        acc[0] += c * 5;
+        c = acc[0] >> 26;
+        acc[0] &= m26;
+        acc[1] += c;
 
-        // g = h + 5 - 2^130; keep g if h >= 2^130 - 5, in constant time.
-        let mut g0 = h0 + 5;
-        c = g0 >> 26;
-        g0 &= m26;
-        let mut g1 = h1 + c;
-        c = g1 >> 26;
-        g1 &= m26;
-        let mut g2 = h2 + c;
-        c = g2 >> 26;
-        g2 &= m26;
-        let mut g3 = h3 + c;
-        c = g3 >> 26;
-        g3 &= m26;
-        let g4 = h4.wrapping_add(c).wrapping_sub(1 << 26);
-        let keep_g = core::hint::black_box((g4 >> 31).wrapping_sub(1)); // all ones when no borrow
+        // sub = h + 5 - 2^130; keep sub if h >= 2^130 - 5, in constant time.
+        let mut sub = Secret::new([0u32; 5]);
+        c = 5;
+        for i in 0..4 {
+            sub[i] = acc[i] + c;
+            c = sub[i] >> 26;
+            sub[i] &= m26;
+        }
+        sub[4] = acc[4].wrapping_add(c).wrapping_sub(1 << 26);
+        let keep_g = core::hint::black_box((sub[4] >> 31).wrapping_sub(1)); // all ones when no borrow
         let keep_h = !keep_g;
-        h0 = (h0 & keep_h) | (g0 & keep_g);
-        h1 = (h1 & keep_h) | (g1 & keep_g);
-        h2 = (h2 & keep_h) | (g2 & keep_g);
-        h3 = (h3 & keep_h) | (g3 & keep_g);
-        h4 = (h4 & keep_h) | (g4 & keep_g);
+        for i in 0..5 {
+            acc[i] = (acc[i] & keep_h) | (sub[i] & keep_g);
+        }
 
         // Repack to four 32-bit words (truncation intended) and add s modulo 2^128.
-        let w0 = h0 | (h1 << 26);
-        let w1 = (h1 >> 6) | (h2 << 20);
-        let w2 = (h2 >> 12) | (h3 << 14);
-        let w3 = (h3 >> 18) | (h4 << 8);
-        let mut f = u64::from(w0) + u64::from(self.pad[0]);
+        let mut words = Secret::new([0u32; 4]);
+        words[0] = acc[0] | (acc[1] << 26);
+        words[1] = (acc[1] >> 6) | (acc[2] << 20);
+        words[2] = (acc[2] >> 12) | (acc[3] << 14);
+        words[3] = (acc[3] >> 18) | (acc[4] << 8);
+        let mut f = 0u64;
         let mut out = [0u8; 16];
-        out[0..4].copy_from_slice(&f.to_le_bytes()[..4]);
-        f = u64::from(w1) + u64::from(self.pad[1]) + (f >> 32);
-        out[4..8].copy_from_slice(&f.to_le_bytes()[..4]);
-        f = u64::from(w2) + u64::from(self.pad[2]) + (f >> 32);
-        out[8..12].copy_from_slice(&f.to_le_bytes()[..4]);
-        f = u64::from(w3) + u64::from(self.pad[3]) + (f >> 32);
-        out[12..16].copy_from_slice(&f.to_le_bytes()[..4]);
+        for ((o, &word), &pad) in out.chunks_exact_mut(4).zip(words.iter()).zip(&self.pad) {
+            f = u64::from(word) + u64::from(pad) + (f >> 32);
+            o.copy_from_slice(&f.to_le_bytes()[..4]);
+        }
         out
     }
 }
@@ -440,7 +433,8 @@ pub fn poly1305_key_gen(key: &[u8; 32], nonce: &[u8; 12]) -> [u8; 32] {
 
 /// `AEAD_CHACHA20_POLY1305` (RFC 8439 section 2.8), 12-byte nonce, 16-byte tag.
 pub struct ChaCha20Poly1305 {
-    key: [u8; 32],
+    /// Boxed so that moving the cipher moves a pointer and leaves no copy of the key behind.
+    key: Box<[u8; 32]>,
 }
 
 impl core::fmt::Debug for ChaCha20Poly1305 {
@@ -451,7 +445,7 @@ impl core::fmt::Debug for ChaCha20Poly1305 {
 
 impl Drop for ChaCha20Poly1305 {
     fn drop(&mut self) {
-        ct::zeroize(&mut self.key);
+        ct::zeroize(&mut *self.key);
     }
 }
 
@@ -467,10 +461,13 @@ impl ChaCha20Poly1305 {
     pub fn new(key: &[u8]) -> Result<Self, Error> {
         #[cfg(feature = "fips-mode")]
         crate::fips::restrict(false, "FIPS mode: ChaCha20 and Poly1305 are not approved")?;
-        let key: [u8; 32] = key
+        let key: &[u8; 32] = key
             .try_into()
             .map_err(|_| Error::Invalid("AEAD key length"))?;
-        Ok(Self { key })
+        // Copied straight to the heap.
+        let mut boxed = Box::new([0u8; 32]);
+        boxed.copy_from_slice(key);
+        Ok(Self { key: boxed })
     }
 
     fn tag(&self, nonce: &[u8; 12], aad: &[u8], ct: &[u8]) -> [u8; 16] {
@@ -559,6 +556,17 @@ mod tests {
         assert_eq!(ct::observe::nonzero_drops() - before, 3);
     }
 
+    /// The last accumulator `h` is the tag minus the second half of the one-time key, so it, the reduction of it and
+    /// its repacking into words are wiped.
+    #[test]
+    fn finalize_wipes_the_final_accumulator() {
+        let mut p = Poly1305::new(&[0x42; 32]);
+        p.update(b"a message of some length");
+        let before = ct::observe::nonzero_drops();
+        let _ = p.finalize();
+        assert_eq!(ct::observe::nonzero_drops() - before, 3);
+    }
+
     #[test]
     fn open_wipes_the_expected_tag() {
         let c = ChaCha20Poly1305::new(&[9u8; 32]).unwrap();
@@ -572,11 +580,11 @@ mod tests {
             c.open_detached(&nonce, b"aad", &mut data.clone(), &bad)
                 .is_err()
         );
-        // The one-time key's block (initial and working state) and the expected tag.
-        assert_eq!(ct::observe::nonzero_drops() - before, 3);
+        // The one-time key's block (initial and working state), Poly1305's three final buffers and the expected tag.
+        assert_eq!(ct::observe::nonzero_drops() - before, 6);
         c.open_detached(&nonce, b"aad", &mut data, &tag).unwrap();
-        // The same three again, then decryption: the initial state and one block's two states.
-        assert_eq!(ct::observe::nonzero_drops() - before, 9);
+        // The same six again, then decryption: the initial state and one block's two states.
+        assert_eq!(ct::observe::nonzero_drops() - before, 15);
         assert_eq!(&data, b"some plaintext!!");
     }
 }

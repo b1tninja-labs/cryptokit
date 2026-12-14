@@ -49,6 +49,7 @@ use crate::hash::Hash;
 use crate::random::Random;
 use crate::sha2::Sha256;
 use crate::sha3::Shake256;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -945,14 +946,15 @@ const MAX_INDEX_BITS: u32 = 62;
 
 /// A secret `n`-octet value (a seed): wiped on drop, `Debug` shows nothing.
 struct Secret {
-    bytes: [u8; MAX_N],
+    /// Boxed so that moving a key or a tree moves a pointer and leaves no copy of the seed behind.
+    bytes: Box<[u8; MAX_N]>,
     len: usize,
 }
 
 impl Secret {
     fn new(bytes: &[u8]) -> Self {
         let mut s = Self {
-            bytes: [0; MAX_N],
+            bytes: Box::new([0; MAX_N]),
             len: bytes.len(),
         };
         s.bytes[..bytes.len()].copy_from_slice(bytes);
@@ -965,7 +967,7 @@ impl Secret {
 
 impl Drop for Secret {
     fn drop(&mut self) {
-        ct::zeroize(&mut self.bytes);
+        ct::zeroize(&mut *self.bytes);
     }
 }
 
