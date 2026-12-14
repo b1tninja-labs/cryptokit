@@ -703,16 +703,17 @@ mod tests {
         use crate::ct::observe;
         let before = observe::nonzero_drops();
         let key = SecretKey::from_seed([7; 32]);
-        // The digest of the seed; the running point and selected entry of [s]B; [s]B; the inverse of its `Z` and
-        // the power table behind it.
-        assert_eq!(observe::nonzero_drops() - before, 6);
+        // The digest of the seed; the running point and selected entry of [s]B; [s]B; the inverse of its `Z`, the
+        // power table and the running power behind it.
+        assert_eq!(observe::nonzero_drops() - before, 7);
         let before = observe::nonzero_drops();
         let _ = key.sign(b"message");
         // The nonce digest; the six values of its reduction, the last being the nonce; the nonce as octets; the
-        // running point and selected entry of [r]B; [r]B; the inverse of its `Z` and the power table; the
+        // running point and selected entry of [r]B; [r]B; the inverse of its `Z`, the power table and the running
+        // power; the
         // challenge digest and the six of its reduction (public, wiped by the same code); the scalar as limbs;
         // `k s`.
-        assert_eq!(observe::nonzero_drops() - before, 22);
+        assert_eq!(observe::nonzero_drops() - before, 23);
         // The scalar and the nonce prefix.
         let before = observe::nonzero_drops();
         drop(key);

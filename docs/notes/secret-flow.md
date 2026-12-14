@@ -129,13 +129,26 @@ commitment hash and challenge (`w1` was already in a wiped vector); RFC 6979 `K`
 are allocated once at their final size. Ed25519, reviewed after this pass, wipes the running point and selected entry
 of its multiplier, the inverse of `Z`, the intermediates of the reduction modulo `L` and the product `k s`.
 
+A second pass over the other public-key code (`ecdsa`, `weier`, `x25519`, `rsa`, `ffdhe`, `bignum`, `mont`, `ct`),
+with the ed25519 findings as the list of things to look for, added these:
+
+* ECDSA signing left `r d` and `e + r d` (Montgomery form) in unguarded temporaries. `r` and `e` are public, so
+  either value gives the private key. Both are guards now, counted by the signing tests.
+* `Field::pow` kept its running power in a plain local; its last value is the result, which in signing is the
+  inverse of the nonce. It is a guard now, counted by the tests of every curve. The returned value is still a copy,
+  which the callers that pass a secret hold in a guard.
+* The nonce candidate is shifted in place (`drop_excess_bits`) rather than passed and returned by value; a NIST
+  `SecretKey::from_bytes` copies into the key without a second array of `d`; `x25519::SecretKey::from_random_octets`
+  clears its parameter. No test can see these three.
+
 **What safe Rust cannot guarantee**, and what therefore may remain:
 
 * registers, and stack slots the optimiser spills them to;
 * copies made by a move or a by-value return, for instance a `Secret` returned from `prf` or `hash_g`, a digest
   returned by `finalize`, or a key type moved by its owner;
 * unnamed temporaries inside the arithmetic: the accumulator of `Field::mul`, the locals of `Curve::add` and `double`,
-  the nested calls in the X25519 ladder step;
+  the difference `lt` computes and drops (`k - n` for a nonce's range check), the nested calls in the X25519 ladder
+  step;
 * the store itself: without a volatile write, `fill(0)` followed by `black_box` and a fence can still be elided;
 * what a caller's `Hmac` or buffers keep.
 
@@ -361,7 +374,7 @@ Table lookups: none. `Backend::BitslicedConstantTime` matches the code. Early re
 | `Field::mul`, `sqr` | both operands | CIOS loops over `N` limbs; final conditional subtraction `select(mask(hi \| (borrow ^ 1)), d, t)`; `sqr` is `mul(a, a)` | no | the conditional subtraction is masked, mask behind `black_box` |
 | `Field::add`, `sub`, `reduce_once` | operands | trial subtract or add, `select` | no | same |
 | `select`, `cswap`, `mask`, `is_zero_bit` | mask, limbs | and, or, xor; `is_zero_bit` is `((acc \| -acc) >> 63) ^ 1` | no | |
-| `Field::pow` | base (secret); exponent (public) | 4-bit windows: `table[digit]` with `digit` from the exponent, `if digit != 0 { mul }` | yes, on exponent digits | the only caller is `inv`, with the exponent `m - 2`, a compile-time constant of the prime; the base is never branched or indexed on. A future caller with a secret exponent would be a bug. |
+| `Field::pow` | base (secret); exponent (public) | 4-bit windows: `table[digit]` with `digit` from the exponent, `if digit != 0 { mul }` | yes, on exponent digits | the only caller is `inv`, with the exponent `m - 2`, a compile-time constant of the prime; the base is never branched or indexed on. The table and the running power are guards. A future caller with a secret exponent would be a bug. |
 | `Field::inv` | `a` | Fermat, `pow(a, m - 2)` | no on `a` | `inv(0) = 0`, no special case |
 | `to_mont`, `from_mont` | value | `mul` by `r2` or by 1 | no | |
 | `lt` (formerly `lt_vartime`) | either | `sub_n(a, b).1 == 1` | no | callers branch on the result only to reject |
@@ -417,7 +430,7 @@ octet are cleared in `from_random_octets`, a public constant per curve) and `lim
 
 The macro gained `EXCESS_BITS` and `drop_excess_bits` (a shift of the nonce candidate `T` by a **public** constant, 7 for P-521 and
 0 for the others; the `if EXCESS_BITS == 0` branch is on a constant) and a long-form DER length (public data only). The nonce
-candidate shift is straight-line code over all limbs.
+candidate shift is straight-line code over all limbs, done in place so that no by-value copy of the candidate is made.
 
 ### `ffdhe` (RFC 7919 groups)
 
@@ -432,7 +445,7 @@ candidate shift is straight-line code over all limbs.
 | Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
 |---|---|---|---|---|
 | `digest_to_scalar` | digest (public) | `digest.len() > $len`, `reduce_once` | branch on length | public |
-| `sign_scalar` | `d`, `k` | `Curve::mul(k, G)`; `to_affine(..)?`; `is_zero_bit(r) == 1`; `inv(k)` by Fermat; `s = k^-1 (e + r d)`; `is_zero_bit(s) == 1` | yes, on `r == 0`, `s == 0`, identity | each has probability about 2^-256 and only rejects the nonce; no variable-time inversion of the nonce; `k`, `km`, `kinv`, `dm`, `sm`, `rp`, `y` in guards |
+| `sign_scalar` | `d`, `k` | `Curve::mul(k, G)`; `to_affine(..)?`; `is_zero_bit(r) == 1`; `inv(k)` by Fermat; `s = k^-1 (e + r d)`; `is_zero_bit(s) == 1` | yes, on `r == 0`, `s == 0`, identity | each has probability about 2^-256 and only rejects the nonce; no variable-time inversion of the nonce; `k`, `km`, `kinv`, `dm`, `r d`, `e + r d`, `sm`, `rp`, `x`, `y` in guards |
 | `sign_with_nonce` | nonce | length checks; `in_range(&kl)` | yes, reject-only | |
 | `sign_deterministic` | `d`, RFC 6979 state `K`, `V` | HMAC calls through the caller's `Hmac`; `while t.len() < $len`; `if in_range(&k)` else regenerate | yes: the generation loop and the retry | trip counts are fixed by lengths; the retry reveals that a rejected candidate (never used) was out of range (about 2^-32 on P-256), which RFC 6979 accepts; `kk`, `v`, `t` wiped, the key copy `x` and `k` in guards |
 | `verify`, `verify_der`, `parse_der`, `take_integer`, `encode_der`, `x_matches_r` | none (public) | all VT, `mul_add_vartime` | yes | public; `x_matches_r` compares public field elements with `==` |

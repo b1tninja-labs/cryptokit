@@ -380,9 +380,10 @@ macro_rules! nist_curve_api {
                 if is_zero_bit(&d) == 1 || !lt(&d, CURVE.order()) {
                     return Err(Error::Invalid("private scalar outside [1, n-1]"));
                 }
-                let mut out = [0u8; SCALAR_LEN];
-                out.copy_from_slice(bytes);
-                Ok(Self(out))
+                // Copied straight into the key, which wipes itself: no second local holds `d`.
+                let mut key = Self([0u8; SCALAR_LEN]);
+                key.0.copy_from_slice(bytes);
+                Ok(key)
             }
 
             /// Key generation by rejection sampling (FIPS 186-5 A.2.2, which converts by the discard method of A.4.2 so

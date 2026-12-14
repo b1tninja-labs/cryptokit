@@ -338,6 +338,7 @@ impl<const N: usize> Field<N> {
     /// multiplication happens, depend on the bits of `e` only; `a` may be secret.
     pub(crate) fn pow(&self, a: &[u64; N], e: &[u64; N]) -> [u64; N] {
         // Powers of `a`, which may be secret (a nonce, a projective `Z`), so the table is wiped on return.
+        // The returned value is the caller's to guard.
         let mut table = crate::ct::Secret::new([self.one; 16]);
         table[1] = *a;
         for i in 2..16 {
@@ -347,17 +348,18 @@ impl<const N: usize> Field<N> {
                 self.mul(&table[i - 1], a)
             };
         }
-        let mut r = self.one;
+        // The partial powers are as secret as the table: the last one is the result.
+        let mut r = crate::ct::Secret::new(self.one);
         for w in (0..16 * N).rev() {
             for _ in 0..4 {
-                r = self.sqr(&r);
+                *r = self.sqr(&r);
             }
             let digit = ((e[w / 16] >> (4 * (w % 16))) & 15) as usize;
             if digit != 0 {
-                r = self.mul(&r, &table[digit]);
+                *r = self.mul(&r, &table[digit]);
             }
         }
-        r
+        *r
     }
 
     /// `a ^ -1` by Fermat's little theorem; the inverse of zero is zero. The modulus must be prime.

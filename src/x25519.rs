@@ -131,8 +131,10 @@ impl SecretKey {
     /// Takes 32 octets from a cryptographically secure source supplied by the caller (this crate has none).
     /// Every 32-octet string is a valid key; clamping happens in the ladder.
     #[must_use]
-    pub fn from_random_octets(octets: [u8; KEY_LEN]) -> Self {
-        Self(octets)
+    pub fn from_random_octets(mut octets: [u8; KEY_LEN]) -> Self {
+        let key = Self(octets);
+        wipe(&mut octets); // the parameter is a copy; the caller's array is theirs to clear
+        key
     }
 
     /// The matching public u-coordinate, `X25519(k, 9)`.
@@ -193,12 +195,12 @@ mod tests {
     use super::*;
     use crate::ct::observe;
 
-    /// The power table of the inversion, the inverse of `z2` and the product `x2 / z2` are wiped. The ladder's
+    /// The power table and running power of the inversion, the inverse of `z2` and the product `x2 / z2` are wiped. The ladder's
     /// own intermediates are plain locals overwritten at the end, which no test can observe.
     #[test]
     fn the_inversion_and_the_product_are_wiped() {
         let before = observe::nonzero_drops();
         let _ = x25519(&[0x42; KEY_LEN], &BASEPOINT);
-        assert_eq!(observe::nonzero_drops() - before, 3);
+        assert_eq!(observe::nonzero_drops() - before, 4);
     }
 }
