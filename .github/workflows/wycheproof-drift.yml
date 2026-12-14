@@ -12,7 +12,7 @@ jobs:
   drift:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: fetch upstream Wycheproof (data only, never built or executed)
         run: git clone --depth 1 https://github.com/C2SP/wycheproof "$RUNNER_TEMP/wycheproof"
       - name: compare every file with the pinned list

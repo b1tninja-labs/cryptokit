@@ -37,7 +37,7 @@ fields or listed; it is not silently skipped.
 
 ## How they are kept
 
-Recommended: the applicable JSON files verbatim under `tests/data/wycheproof/`, with the upstream commit, a SHA-256
+As built (the counts and the `tlskit` column above are from before the move): the applicable JSON files verbatim under `tests/data/wycheproof/`, with the upstream commit, a SHA-256
 manifest and the licence file, read by a small `std` JSON reader in the tests (`tlskit` has one). Roughly 50 MB,
 outside the published package. `tlskit` converts most files to text with a script that is not in its repository; verbatim
 files need none. A test that finds no data fails; it never skips.

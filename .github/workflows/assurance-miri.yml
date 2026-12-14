@@ -174,7 +174,7 @@ jobs:
     env:
       MIRIFLAGS: ${{ matrix.miriflags }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The crate forbids unsafe, so Miri is not expected to find a memory error in it. It still checks the tests'
       # own code, core and alloc as used, and arithmetic and indexing in the primitives.
       - uses: dtolnay/rust-toolchain@nightly

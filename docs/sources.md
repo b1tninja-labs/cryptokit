@@ -2,7 +2,8 @@
 
 Started 2026-12-12. **Status** means `rfc_info` or `nist_info` confirmed number, title and status on that day, and the
 text was not read here. Section numbers are cited only where a row below says the text was read. `tlskit/docs/sources.md` records the sections read for the code
-that will move; those entries move with the code. Nothing here quotes a specification.
+that moved here; `docs/notes/sources-carried.md` lists the entries still to be copied into this file. Nothing here quotes
+a specification.
 
 | Document | Used for | State |
 |---|---|---|

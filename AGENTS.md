@@ -3,7 +3,7 @@
 `cryptokit` is a Rust library crate (edition 2024, MSRV 1.85): cryptographic primitives, written from the published
 specifications, that the sibling projects (`tlskit`, `sshkit`, `rdpkit`, the `pkix` family) take pieces of. `PLAN.md`
 is the design and the ladder, `ROADMAP.md` the obligation matrix and the open owner decisions, `docs/sources.md` the
-specification spine, `docs/inventory.md` where each primitive lives today. This file takes precedence over
+specification spine, `docs/inventory.md` where each primitive lived before the move. This file takes precedence over
 `D:\code\AGENTS.md` for work in this project. Read `docs/layout.md` before adding modules.
 
 ## Commands
@@ -38,8 +38,9 @@ gate runs default features only.
 
 ## Rules
 
-- `tlskit`'s tests read this repository's sources, unit tests and `docs/notes/secret-flow.md` through `../cryptokit`;
-  renaming or moving them breaks its build. Change both together.
+- `tlskit`'s tests read this crate's `src/`, unit tests included, from whichever copy cargo builds (the published one, or
+  a checkout named by a local `[patch]`; `tlskit/tests/cryptokit_src`). Renaming or moving a source file or a unit test
+  breaks `tlskit` when it takes that version. Change both together.
 - Code moved from `tlskit` is moved, not rewritten, in one commit that names the source commit. Coordinate with the
   `tlskit` session first (`ROADMAP.md`, D5): two copies that drift are worse than one in the wrong place.
 - Never run `cargo fmt` or `cargo clippy --fix` outside this directory.

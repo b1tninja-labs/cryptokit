@@ -1,13 +1,15 @@
 # cryptokit: plan
 
 One home for the cryptographic primitives the Rust projects of this workspace need, so that each takes only its
-pieces. `tlskit` holds most of them today (`docs/inventory.md`). Nothing has moved yet: the split below is a
-recommendation and the decisions it rests on are in `ROADMAP.md`.
+pieces. What `tlskit` held has moved here (`docs/inventory.md` is the survey taken before the move), 0.1.0 is on
+crates.io, and `tlskit`'s main branch depends on it; `tlskit` 0.2.0 is not published. The split below is what was
+built, and the decisions it rests on are in `ROADMAP.md`.
 
 ## Split (recommended): one crate, one feature per primitive
 
-`cryptokit` stays a single crate. `default` is everything but the legacy `sha1` and `md5`, so that plain gates cover the code; a consumer turns defaults
-off and names what it takes; `full` takes everything.
+`cryptokit` stays a single crate. `default` is everything but the legacy `sha1` and `md5` and the `selftest` and
+`fips-mode` features, so that plain gates cover the code; a consumer turns defaults off and names what it takes; `full`
+takes everything but `fips-mode`, which changes behaviour once a program enters the mode.
 
 | Feature | Modules | Needs | Source |
 |---|---|---|---|
@@ -32,7 +34,9 @@ off and names what it takes; `full` takes everything.
 | `mldsa` | `mldsa` | `sha2`, `sha3` | `tlskit` |
 | `lms`, `xmss` | same names | `sha2`, `sha3`; `xmss` needs `lms` | `tlskit` |
 
-`Cargo.toml` gains these features with the first code that needs them, not before.
+Two more features have no family of their own: `selftest` (the `selftest` module) and `fips-mode` (the `fips` module;
+implies `selftest`). `md4`, `pbkdf2`, `rc4`, `des`, the `ctr` module and the RFC 3526 MODP groups are not built.
+`Cargo.toml` gains a feature with the first code that needs it, not before.
 
 **Why not a workspace of small crates.** `mont` is used by `bignum`, `ecdsa`, `ffdhe`, `rsa`, the NIST curves and
 `x25519`; `ct`'s wiping types and the block buffer of `hash` are used across families. Across crate boundaries each of
@@ -50,7 +54,7 @@ TLS 1.2 PRF), `wire`, `signer` (it implements the TLS servers' `Signer` traits),
 
 ## How tlskit keeps its names
 
-`tlskit` re-exports, so every path of 0.1.0 stays valid:
+`tlskit`'s main branch re-exports, so every path of its 0.1.0 stays valid:
 
     pub use cryptokit::{aead, aes, bignum, chacha, ct, ecdsa, ffdhe, gcm, hash, hmac, lms, md5, mldsa, mlkem, p256,
         p384, p521, rsa, sha1, sha2, sha3, x25519, xmss};
@@ -58,20 +62,22 @@ TLS 1.2 PRF), `wire`, `signer` (it implements the TLS servers' `Signer` traits),
     pub mod hkdf { pub use cryptokit::hkdf::{extract, expand}; /* plus the TLS labels */ }
     // in tls: pub use cryptokit::random::{Random, RandomError};
 
-The paths stay; **the error type does not**. About fifty public functions of `bignum`, `cbc`, `ffdhe`, `gcm`, `hkdf`,
-`lms`, `rsa`, `ecdsa`, `x25519`, `chacha` and `xmss`, and the `Aead` trait, return `tlskit::Error`, which has a TLS
-`Alert` variant that has no place here. After the move they return `cryptokit::Error`. `tlskit` supplies
+The paths stay; **the error type does not**. In `tlskit` 0.1.0 about fifty public functions of `bignum`, `cbc`, `ffdhe`,
+`gcm`, `hkdf`, `lms`, `rsa`, `ecdsa`, `x25519`, `chacha` and `xmss`, and the `Aead` trait, return `tlskit::Error`, which
+has a TLS `Alert` variant that has no place here. Since the move they return `cryptokit::Error`. `tlskit` supplies
 `From<cryptokit::Error> for tlskit::Error`, so `?` keeps working; code that names the type (a `match` on the result, an
-implementation of `Aead`) breaks. That is a breaking change: `tlskit` 0.2.0, not 0.1.1. Two smaller points: the
-`pub(crate)` probe `cbc::probe`, read by a unit test in `record_tls12.rs`, does not cross a crate boundary (move the
-test); and `tlskit`'s rule that the core has no dependency of any kind, checked by its `tests/smoke.rs`, has to allow
-this one first-party crate (D2).
+implementation of `Aead`) breaks. That is a breaking change: `tlskit` 0.2.0, not 0.1.1. `tlskit`'s rule that the core
+has no dependency was amended to allow this one first-party crate (D2).
 
 ## Moving tlskit to 0.2.0
 
 Decided 2026-12-12 (`ROADMAP.md`, D1 and D2). The inventory was read at `tlskit` `cea4ff9`; by `3e0632a` only protocol
 files under `src/` had changed, so no module that moves had. Copy from `3e0632a` (D5); the `tlskit` session
 checked it and will say before editing a moving module until 0.2.0 lands.
+
+**Done** on both sides as of `tlskit` `40b138b`, apart from publishing `tlskit` 0.2.0. The lists below are the plan as it
+was written. One difference: `tlskit` names `cryptokit` by `version` alone, with no `path`, so its builds take the
+published crate (`tlskit/docs/notes/workspace.md` says how to build against a checkout).
 
 Here, before `tlskit` changes:
 
@@ -99,12 +105,14 @@ Release order is the one below: `cryptokit` 0.1.0 is on crates.io before `tlskit
 
 ## Versions and release order
 
-1. `cryptokit` 0.1.0: the moved code and its vectors, gates green, published.
-2. `tlskit` 0.2.0, depending on `cryptokit = { version = "0.1", path = "../cryptokit" }`. It is tagged and published
-   only after step 1 is on crates.io.
-3. `tlskit-io` 0.2.0, then `tlskit-pki` 0.2.0, then `tlskit-cli` 0.2.0: each names `tlskit` `^0.1.0` today.
-4. The path consumers that are not published (`pemkit/extras`, `certpath/extras`, `rdpkit/tools`) add the sibling
-   checkout to CI and to their junction instructions. `rdpkit`'s published crate is not touched in this step.
+1. `cryptokit` 0.1.0: the moved code and its vectors, gates green, published. Done 2026-12-12.
+2. `tlskit` 0.2.0, depending on `cryptokit = { version = "0.1.0", features = ["full"] }`. Not yet published. If
+   `cryptokit`'s next release is 0.2.0, `tlskit` does not take it until that requirement is changed.
+3. `tlskit-io` 0.2.0, then `tlskit-pki` 0.2.0, then `tlskit-cli` 0.2.0: the published 0.1.0 of each names `tlskit`
+   `^0.1.0`.
+4. The path consumers that are not published (`pemkit/extras`, `certpath/extras`, `rdpkit/tools`) get `cryptokit` from
+   crates.io through `tlskit`; whether each of them builds against `tlskit` 0.2.0 has not been checked here. `rdpkit`'s
+   published crate is not touched in this step.
 
 `tlskit` 0.1.0 stays on crates.io as it is.
 

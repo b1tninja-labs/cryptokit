@@ -2,7 +2,8 @@
 
 Cryptographic primitives in Rust: no third-party dependency, no unsafe, `no_std` with `alloc`.
 
-Status: the primitives of `tlskit` `3e0632a` are here with their tests and vectors; `tlskit` still has its own copy.
+Status: 0.1.0 is on crates.io. The primitives of `tlskit` `3e0632a` are here with their tests and vectors, and `tlskit`'s
+main branch takes them from this crate.
 `ROADMAP.md` says what is proven and what is not built. No review or audit of any kind has been done.
 
 One feature per primitive. Everything except the legacy `sha1` and `md5` and the self-tests is on by default; take only

@@ -3,6 +3,9 @@
 Read on 2026-12-12 from `tlskit` at `cea4ff9` (clean tree), `rdpkit` at `83f83f4` and the siblings' checked-out trees.
 Line counts are whole files, comments and unit tests included. None of these crates has a third-party dependency.
 
+**A record from before the move, not the present state.** The `tlskit` modules below have since moved here, and Ed25519
+has been built. The title and the sections are as read on that day.
+
 ## tlskit: modules that move
 
 "Uses" is what the module imports from its own crate. "Protocol callers" are the `tlskit` modules that stay. Test files

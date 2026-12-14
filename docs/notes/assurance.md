@@ -74,10 +74,10 @@ entry in `Point::mul`, the seed, and the scalar and prefix in `Drop` (`tests/nol
 ## Miri
 
 `.github/workflows/assurance-miri.yml` runs in 16 jobs. Before Ed25519 and the last mutation tests were added it
-ran 308 tests and the doctest and left out 248; those counts have not been redone. The longest job measured end to
-end is 56 minutes on a 16-core machine; the three newest jobs are estimated from per-test times at up to about 66
-minutes and have not been run. Left out are mostly RSA, finite-field and curve arithmetic, the post-quantum and
+ran 308 tests and the doctest and left out 248; those counts have not been redone. In the first GitHub run (started
+by hand on `120cf83`, 2026-12-13) all 16 jobs passed; the longest took 121 minutes.
+Left out are mostly RSA, finite-field and curve arithmetic, the post-quantum and
 hash-based suites, the Wycheproof files and the `fips_mode` tests. Of the tests left out, 74 have been timed only on a
 loaded machine and may be practical. Two `robustness` tests fail under Miri on their own 20 second wall-clock limit.
-No undefined-behaviour report in any run. No GitHub run of the workflow has happened yet.
+No undefined-behaviour report in any run.
 A new test target is not picked up until a shard names it.
