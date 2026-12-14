@@ -71,18 +71,26 @@ All 31 together: about 400 ms, of which the four HSS and XMSS^MT generation and 
 
 * each approved operation first runs the self-tests of its algorithm, and of the hashes under it, if they have not run
   (IG 10.3.A GeneralNote4 and GeneralNote8);
-* after a failed test nothing gated produces output (data output is inhibited in an error state: AS03.07 as cited in IG 1.B, on hybrid modules;
-  AS10.07 in SP 800-140 section 6.10);
+* after a failed test nothing gated produces output (a failed self-test puts the module in an error state: AS10.07 in
+  SP 800-140 section 6.10; data output is inhibited there: AS03.07 as cited in IG 1.B, on hybrid modules);
 * what is not approved is refused;
 * a generated key pair passes a pair-wise consistency test before it is returned.
 
-The self-tests reach the algorithms through crate-private ungated functions. There is no global "tests are running"
-flag, which another thread could slip through.
+The self-tests reach the operation under test through crate-private ungated functions. What that operation rests on
+(a hash under HMAC, HKDF, LMS or ML-DSA, SHA-3 under ML-KEM, the AES block cipher under GCM) is reached through the
+gated functions, which run its own self-test first. There is no global "tests are running" flag, which another thread
+could slip through.
 
 **Atomics.** The switch, the record of passed tests and the error state are only loaded and stored (8 and 32 bits), so a
 target needs `target_has_atomic_load_store` for those widths and no compare-and-swap. A thread that was already inside an
 operation when another latched the error state finishes it. Two threads that first use an algorithm at once may both run
-its test.
+its test. A call that is running while another thread calls `enable` may finish as outside the mode, or be refused (or
+panic) at a check inside it.
+
+**Values made before `enable`.** A key or a streaming state can be made with the mode off and used in it. The use is
+checked, not the making: an HMAC keyed with a short key or an outside hash, a ChaCha20-Poly1305 key and an XMSS verifier
+of a set outside SP 800-208 are refused when they are used. A key pair generated before has had no pair-wise consistency
+test and is treated as an imported one, also one made from a seed by a function the mode refuses.
 
 ### How a refusal reaches the caller
 
@@ -95,6 +103,8 @@ the error state or, where marked "always", on every call in the mode:
 | `sha1::sha1`, `sha2::sha224` to `sha512`, `Hash::finalize` and `Hash::digest` of those | error state |
 | `sha3` one-shots and `finalize`, SHAKE one-shots, `finalize_xof`, `Xof::squeeze` | error state |
 | `Hmac::new`, `finalize`, `verify`, `mac` | error state; a key under 14 octets or a hash that is not approved |
+| `ecdsa::Hmac::mac` of `fips::HmacSha256`, `HmacSha384`, `HmacSha512` | error state; a key under 14 octets |
+| `rsa::RsaHasher::digest` of `fips::ModuleHasher` | error state |
 | `hkdf::extract` | error state; input keying material under 14 octets or a hash that is not approved |
 | `Aes::encrypt_block`, `encrypt_blocks`, `decrypt_block`, `decrypt_blocks` | error state |
 | `p256`, `p384`, `p521` and `ffdhe` `SecretKey::public_key` | error state |
@@ -121,7 +131,7 @@ module hash other than SHA-256, for one), or if another thread latches the error
 | AES-GCM encryption (`seal`) | IG C.H: the IV must be made under the module's control; here the caller gives the nonce |
 | an AES-GCM tag shorter than 128 bits | this crate's choice, stricter than needed |
 | RSAES-PKCS1-v1_5 encryption and decryption | IG D.G: the key transport allowance ended 31 December 2023 |
-| RSA signing with a modulus under 2048 bits | SP 800-131A r2 section 3, Table 2 (1024 bits and up still verify: legacy use, IG C.M) |
+| RSA signing with a modulus under 2048 bits, or of an odd number of bits | SP 800-131A r2 section 3, Table 2 (1024 bits and up still verify: legacy use, IG C.M); FIPS 186-5 section 5.1 |
 | RSA signing with `e` not in `(2^16, 2^256)` | FIPS 186-5 section 5.4 (e) |
 | RSA PKCS#1 v1.5 without a `DigestInfo` (the `_raw` functions) | FIPS 186-5 section 5.4 (c): the hash is then not checked |
 | a PSS salt longer than the digest | FIPS 186-5 section 5.4 (g) |
@@ -130,12 +140,13 @@ module hash other than SHA-256, for one), or if another thread latches the error
 | `ecdsa::sign_with_nonce` | FIPS 186-5 section 6.3: the per-message secret is not the caller's to choose |
 | deterministic ECDSA with an `Hmac` from outside the crate (use `fips::HmacSha256`, `HmacSha384`, `HmacSha512`) | the HMAC would be outside the module |
 | ECDSA signing of a digest shorter than the curve order (P-521: under 64 octets) | FIPS 186-5 section 6.4.1 |
+| deterministic ECDSA with an HMAC whose length is not that of the digest | FIPS 186-5 appendix A.3.3: the HMAC_DRBG uses the hash of the message |
 | ECDSA verification of a digest under 20 octets | no approved hash is that short |
 | HMAC keys under 14 octets, also to verify | SP 800-131A r2 section 10 (stricter than needed: it leaves verification as legacy use) |
 | HKDF input keying material under 14 octets | SP 800-131A r2 section 8 |
 | ML-KEM `KeyGen_internal` and `Encaps_internal` | FIPS 203 section 3.3 |
 | ML-DSA internal functions; signing randomness chosen by the caller, other than 32 zero octets | FIPS 204 sections 3.6.1 and 6 |
-| HashML-DSA with a hash weaker than the parameter set | FIPS 204 section 5.4 |
+| HashML-DSA with a hash weaker than the parameter set (`compute_mu_prehash`, which is not told the set, refuses only a hash too weak for every set) | FIPS 204 section 5.4 |
 | LMS and XMSS key generation and signing | IG C.N, IG 10.3.A Note8: SP 800-208 allows them only in hardware modules (below) |
 | XMSS parameter sets outside SP 800-208; `lms::verify_lmots` and `lmots_public_key_candidate` | SP 800-208; a component is not a signature scheme |
 

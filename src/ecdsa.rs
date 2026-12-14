@@ -188,6 +188,11 @@ macro_rules! ecdsa_curve {
                     "FIPS mode: the hash is at least as strong as the curve (FIPS 186-5)",
                 )?;
                 #[cfg(feature = "fips-mode")]
+                crate::fips::restrict(
+                    digest.len() == hmac.output_len(),
+                    "FIPS mode: the HMAC is that of the hash of the digest (FIPS 186-5 A.3.3)",
+                )?;
+                #[cfg(feature = "fips-mode")]
                 crate::fips::require(hmac.module_hash().map_or(&[], |hash| hash.0))?;
                 #[cfg(feature = "fips-mode")]
                 crate::fips::require(crate::fips::needs::ECDSA_SIGN)?;

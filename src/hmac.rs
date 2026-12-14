@@ -12,6 +12,9 @@ use crate::hash::{Digest, Hash, MAX_BLOCK_LEN};
 pub struct Hmac<H: Hash> {
     inner: H,
     outer: H,
+    /// Keyed by [`Hmac::new`] with under 112 bits: the mode refuses to finish it, also when it was keyed before.
+    #[cfg(feature = "fips-mode")]
+    short_key: bool,
 }
 
 impl<H: Hash> Hmac<H> {
@@ -31,6 +34,12 @@ impl<H: Hash> Hmac<H> {
         );
         #[cfg(feature = "fips-mode")]
         crate::fips::assert(crate::fips::needs::HMAC);
+        #[cfg(feature = "fips-mode")]
+        return Self {
+            short_key: key.len() < 14,
+            ..Self::new_unchecked(key)
+        };
+        #[cfg(not(feature = "fips-mode"))]
         Self::new_unchecked(key)
     }
 
@@ -56,7 +65,12 @@ impl<H: Hash> Hmac<H> {
         let mut outer = H::new();
         outer.update(&pad[..block_len]);
         ct::zeroize(&mut pad);
-        Self { inner, outer }
+        Self {
+            inner,
+            outer,
+            #[cfg(feature = "fips-mode")]
+            short_key: false,
+        }
     }
 
     /// Absorb message data.
@@ -69,12 +83,25 @@ impl<H: Hash> Hmac<H> {
     pub fn finalize(self) -> Digest {
         #[cfg(feature = "fips-mode")]
         crate::fips::assert(crate::fips::needs::HMAC);
+        // a value keyed before the mode was entered did not pass the checks of `new`
+        #[cfg(feature = "fips-mode")]
+        crate::fips::forbid_unless(
+            !self.short_key,
+            "FIPS mode: an HMAC key is at least 112 bits",
+        );
+        #[cfg(feature = "fips-mode")]
+        crate::fips::forbid_unless(
+            H::MODULE_HASH.is_some(),
+            "FIPS mode: HMAC needs an approved hash of this crate",
+        );
         self.finalize_unchecked()
     }
 
     /// [`finalize`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
     pub(crate) fn finalize_unchecked(self) -> Digest {
-        let Self { inner, mut outer } = self;
+        let Self {
+            inner, mut outer, ..
+        } = self;
         let inner_digest = inner.finalize();
         outer.update(inner_digest.as_bytes());
         outer.finalize()

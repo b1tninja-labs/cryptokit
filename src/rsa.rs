@@ -596,8 +596,8 @@ impl RsaPrivateKey {
         )?;
         #[cfg(feature = "fips-mode")]
         crate::fips::restrict(
-            self.public.n.bits() >= 2048,
-            "FIPS mode: RSA signing needs a modulus of 2048 bits or more",
+            self.public.n.bits() >= 2048 && self.public.n.bits() % 2 == 0,
+            "FIPS mode: RSA signing needs a modulus of an even number of bits, 2048 or more",
         )?;
         #[cfg(feature = "fips-mode")]
         crate::fips::restrict(
@@ -673,8 +673,8 @@ impl RsaPrivateKey {
         )?;
         #[cfg(feature = "fips-mode")]
         crate::fips::restrict(
-            self.public.n.bits() >= 2048,
-            "FIPS mode: RSA signing needs a modulus of 2048 bits or more",
+            self.public.n.bits() >= 2048 && self.public.n.bits() % 2 == 0,
+            "FIPS mode: RSA signing needs a modulus of an even number of bits, 2048 or more",
         )?;
         #[cfg(feature = "fips-mode")]
         crate::fips::restrict(

@@ -1490,6 +1490,12 @@ pub fn compute_mu(tr: &[u8; 64], ctx: &[u8], msg: &[u8]) -> Result<[u8; 64]> {
 pub fn compute_mu_prehash(tr: &[u8; 64], ctx: &[u8], msg: &[u8], ph: PreHash) -> Result<[u8; 64]> {
     #[cfg(feature = "fips-mode")]
     crate::fips::require(crate::fips::needs::SHA3)?;
+    // `tr` does not say the parameter set, so only a hash that is too weak for every set can be refused
+    #[cfg(feature = "fips-mode")]
+    crate::fips::restrict(
+        ph.is_strong_enough_for(ParameterSet::MlDsa44),
+        "FIPS mode: the pre-hash is weaker than every parameter set (FIPS 204 section 5.4)",
+    )?;
     let m = format_prehash(ctx, msg, ph)?;
     let mut mu = [0u8; 64];
     h_into(&[tr, &m], &mut mu);

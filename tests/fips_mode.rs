@@ -16,6 +16,7 @@ use cryptokit::aead::Aead;
 use cryptokit::aes::Aes;
 use cryptokit::error::Error;
 use cryptokit::fips::{self, HmacSha256, HmacSha384, HmacSha512, ModuleHasher};
+use cryptokit::hash::{Digest, Hash};
 use cryptokit::hmac::Hmac;
 use cryptokit::random::{Random, RandomError};
 use cryptokit::rsa::{HashAlg, RsaPrivateKey, RsaPublicKey};
@@ -65,6 +66,29 @@ struct Setup {
     chacha: chacha::ChaCha20Poly1305,
     x25519: x25519::SecretKey,
     ed25519: (ed25519::SecretKey, [u8; 64]),
+    short_hmac: Hmac<Sha256>,
+    outside_hmac: Hmac<OutsideHash>,
+}
+
+/// SHA-256 reached through a `Hash` of a caller: the same digests, but not a hash of the module.
+#[derive(Clone)]
+struct OutsideHash(Sha256);
+
+impl Hash for OutsideHash {
+    const BLOCK_LEN: usize = Sha256::BLOCK_LEN;
+    const OUTPUT_LEN: usize = Sha256::OUTPUT_LEN;
+
+    fn new() -> Self {
+        Self(Sha256::new())
+    }
+
+    fn update(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    fn finalize(self) -> Digest {
+        self.0.finalize()
+    }
 }
 
 const KEY: [u8; 32] = [7; 32];
@@ -112,6 +136,8 @@ fn build() -> Setup {
             let signature = key.sign(MESSAGE);
             (key, signature)
         },
+        short_hmac: Hmac::new(&[0; 13]),
+        outside_hmac: Hmac::new(&KEY),
     }
 }
 
@@ -307,7 +333,7 @@ fn uses_that_are_not_approved_are_refused() {
     refused(gcm.open_detached(&NONCE, b"", &mut data, &tag[..12]));
     // keys under 112 bits, and hashes that are not approved
     panics("a short HMAC key", || Hmac::<Sha256>::new(&[0; 13]));
-    let _ = Hmac::<Sha256>::new(&[0; 14]);
+    let _ = Hmac::<Sha256>::new(&[0; 14]).finalize(); // 112 bits is enough, to the end
     panics("HMAC-MD5", || Hmac::<md5::Md5>::new(&KEY));
     panics("short HKDF keying material", || {
         hkdf::extract::<Sha256>(b"salt", &[0; 13])
@@ -316,6 +342,61 @@ fn uses_that_are_not_approved_are_refused() {
     let mut okm = [0u8; 16];
     refused(hkdf::expand::<md5::Md5>(&KEY, b"", &mut okm));
     assert_eq!(okm, [0; 16]);
+}
+
+#[test]
+fn a_mac_keyed_before_the_mode_is_judged_when_it_is_used() {
+    let setup = enter();
+    panics("a short key from before the mode, finalize", || {
+        setup.short_hmac.clone().finalize()
+    });
+    panics("a short key from before the mode, verify", || {
+        setup.short_hmac.clone().verify(&[0; 32])
+    });
+    panics("a hash from outside, keyed before the mode", || {
+        setup.outside_hmac.clone().finalize()
+    });
+}
+
+#[test]
+fn hash_ml_dsa_mu_is_not_made_with_a_hash_too_weak_for_every_set() {
+    enter();
+    for weak in [
+        mldsa::PreHash::Sha224,
+        mldsa::PreHash::Sha512_224,
+        mldsa::PreHash::Sha3_224,
+    ] {
+        refused(mldsa::compute_mu_prehash(&[0; 64], b"", b"m", weak));
+    }
+    mldsa::compute_mu_prehash(&[0; 64], b"", b"m", mldsa::PreHash::Sha256).unwrap();
+}
+
+#[test]
+fn deterministic_ecdsa_takes_the_hmac_of_the_hash_of_the_digest() {
+    enter();
+    let key = p256::SecretKey::from_random_octets(&[5; 32]).unwrap();
+    // RFC 6979's HMAC_DRBG uses the hash that made the digest; their lengths show a mismatch
+    refused(ecdsa::p256::sign_deterministic(&key, &[1; 32], &HmacSha384));
+    refused(ecdsa::p256::sign_deterministic(&key, &[1; 32], &HmacSha512));
+    ecdsa::p256::sign_deterministic(&key, &[1; 48], &HmacSha384).unwrap();
+}
+
+#[test]
+fn rsa_does_not_sign_with_a_modulus_of_odd_length() {
+    enter();
+    // 2^2048 + 1: 2049 bits. Nothing is computed with it, the refusal comes first.
+    let mut n = vec![0u8; 257];
+    (n[0], n[256]) = (1, 1);
+    let key = RsaPrivateKey::from_be_bytes(&n, &[1, 0, 1], &[3]).unwrap();
+    let digest = sha256(b"message");
+    refused(key.sign_pkcs1_v15(HashAlg::Sha256, &digest));
+    refused(key.sign_pss(
+        &ModuleHasher,
+        HashAlg::Sha256,
+        HashAlg::Sha256,
+        &digest,
+        &[3; 32],
+    ));
 }
 
 #[test]
@@ -393,7 +474,6 @@ macro_rules! curve {
     ($name:ident, $curve:ident, $hmac:ident, $hash:ty) => {
         #[test]
         fn $name() {
-            use cryptokit::hash::Hash;
             enter();
             let mut rng = Rng(11);
             let mut key = || {

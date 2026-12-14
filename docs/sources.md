@@ -54,8 +54,8 @@ positions are not stable, so sections are cited.
 | FIPS 140-3 Implementation Guidance, last updated 2026-12-03 (<https://csrc.nist.gov/csrc/media/Projects/cryptographic-module-validation-program/documents/fips%20140-3/FIPS%20140-3%20IG.pdf>) | 1.B, 10.2.A, 10.3.A, 10.3.B, 10.3.D, 10.3.E, C.H, C.K, C.M, C.N, D.F, D.G (parts); 10.3.A again for Ed25519 (Resolution 10 with Note11 and Note12, GeneralNote3, Additional Comment 1) | what is tested, gated and refused |
 | SP 800-140 | §6.10 | the error state |
 | SP 800-131A r2 | §3, §5, §8, §9, §10 | sizes and hashes that are disallowed or legacy |
-| FIPS 186-5 | §5.4, §6.3, §6.4.1, §7 (§7.1 to §7.7), §A.2.3 | RSA and ECDSA restrictions; EdDSA is approved, with SHA-512 for Ed25519, and how its keys are made |
+| FIPS 186-5 | §5.1, §5.4, §6.3, §6.4.1, §7 (§7.1 to §7.7), §A.2.3, §A.3.3 | RSA and ECDSA restrictions; EdDSA is approved, with SHA-512 for Ed25519, and how its keys are made |
 | FIPS 203 | §3.3 | internal functions, randomness, stored seeds |
-| FIPS 204 | §3.6.1, §3.6.3, §6.2 | the same for ML-DSA |
+| FIPS 204 | §3.6.1, §3.6.3, §5.4, §6.2 | the same for ML-DSA |
 
 The sources of the self-tests' expected values are beside each constant in `src/selftest/vectors.rs`.
