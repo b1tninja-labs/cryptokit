@@ -574,6 +574,18 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         "the Ed448 secret scalar and nonce prefix",
     ),
     (
+        "policy.rs",
+        "Alg",
+        Class::Public,
+        "a fieldless enum naming an algorithm family; the name matches `Alg` only by spelling",
+    ),
+    (
+        "policy.rs",
+        "Policy",
+        Class::Public,
+        "numeric limits and name sets chosen by the caller; no key material",
+    ),
+    (
         "random.rs",
         "RandomError",
         Class::Public,

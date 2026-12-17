@@ -1,11 +1,14 @@
-//! AES-GCM authenticated encryption (NIST SP 800-38D), with 96-bit nonces and 128-bit tags, as TLS uses it
-//! (the `AEAD_AES_128_GCM` and `AEAD_AES_256_GCM` of RFC 5116 sections 5.1 and 5.2).
+//! AES-GCM authenticated encryption (NIST SP 800-38D), as TLS uses it (the `AEAD_AES_128_GCM` and `AEAD_AES_256_GCM` of
+//! RFC 5116 sections 5.1 and 5.2) and as `IPsec` and SRTP use it: any IV length and a tag of 4, 8 or 12 to 16 octets.
 //!
 //! # Limits enforced
 //!
 //! SP 800-38D section 5.2.1.1 bounds the plaintext at `2^39 - 256` bits, that is `2^36 - 32` bytes, and the AAD at
 //! `2^64 - 1` bits. RFC 5116 section 5.1 states `P_MAX = 2^36 - 31`; this crate applies the tighter NIST figure.
-//! The IV is exactly 12 bytes (the length SP 800-38D recommends restricting to), the tag exactly 16 bytes.
+//! The IV is any length from 1 byte (SP 800-38D section 5.2.1.1; 12 bytes, the length it recommends and the one all
+//! the profiles above use, avoids a GHASH over the IV) and the tag any of [`TAG_LENS`]; a floor on either is a
+//! [`crate::policy::Policy`], applied by `seal_detached_under_policy` and `open_detached_under_policy`. A shorter tag
+//! is the leftmost octets of the full one, and a forger's chance per attempt is `2^-(8 * len)`: the caller chose it.
 //! The specification contains no "all-zero" rejection rule that applies to this profile; the only failure
 //! outcome of decryption is `FAIL` on a tag mismatch, here [`Error::Invalid`].
 //!
@@ -25,6 +28,14 @@ use alloc::boxed::Box;
 
 /// The GCM tag length used here.
 pub const TAG_LEN: usize = 16;
+
+/// The authentication tag lengths accepted, in bytes: SP 800-38D section 5.2.1.2 lists 128, 120, 112, 104 and 96 bits and,
+/// "for certain applications", 64 and 32 (`IPsec` uses 8, 12 and 16 octets, RFC 4106 section 12; SRTP uses 4). A caller
+/// that wants a floor sets [`crate::policy::Policy::aead_min_tag_len`] and uses [`Aes128Gcm::seal_detached_under_policy`].
+pub const TAG_LENS: [usize; 7] = [4, 8, 12, 13, 14, 15, 16];
+
+/// The longest IV, in bytes: SP 800-38D section 5.2.1.1 bounds it by `2^64 - 1` bits.
+pub const MAX_IV_LEN: u64 = (1 << 61) - 1;
 /// The GCM nonce (IV) length used here.
 pub const NONCE_LEN: usize = 12;
 /// Maximum plaintext length in bytes: `2^36 - 32` (SP 800-38D section 5.2.1.1).
@@ -212,11 +223,11 @@ impl Gcm {
     }
 
     fn check(nonce: &[u8], aad: &[u8], data: &[u8], tag_len: usize) -> Result<(), Error> {
-        if nonce.len() != NONCE_LEN {
-            return Err(Error::Invalid("GCM nonce must be 12 bytes"));
+        if nonce.is_empty() || len_u64(nonce.len()) > MAX_IV_LEN {
+            return Err(Error::Invalid("GCM nonce must be 1 byte to 2^61 - 1 bytes"));
         }
-        if tag_len != TAG_LEN {
-            return Err(Error::Invalid("GCM tag must be 16 bytes"));
+        if !TAG_LENS.contains(&tag_len) {
+            return Err(Error::Invalid("GCM tag must be 4, 8 or 12 to 16 bytes"));
         }
         if len_u64(data.len()) > MAX_PLAINTEXT_LEN {
             return Err(Error::TooLong("GCM plaintext"));
@@ -230,9 +241,15 @@ impl Gcm {
     /// `GCTR` from the counter block after J0, i.e. starting at inc32(J0); eight blocks per AES pass. With
     /// `with_mask`, the block `E(K, J0)` that masks the tag rides in the first pass (the first group then carries
     /// seven data blocks), saving a pass; it is written to `mask`, which is otherwise untouched.
-    fn ctr_xor(&self, nonce: &[u8], data: &mut [u8], with_mask: bool, mask: &mut [u8; 16]) {
+    fn ctr_xor(&self, j0: &[u8; 16], data: &mut [u8], with_mask: bool, mask: &mut [u8; 16]) {
         const GROUP: usize = 8;
-        let mut ctr = if with_mask { 1u32 } else { 2u32 };
+        // `inc32` of `J0` is the first counter block of the data (SP 800-38D section 6.5); `J0` itself is the mask's.
+        let base = u32::from_be_bytes([j0[12], j0[13], j0[14], j0[15]]);
+        let mut ctr = if with_mask {
+            base
+        } else {
+            base.wrapping_add(1)
+        };
         let mut rest = data;
         let mut lead = usize::from(with_mask);
         loop {
@@ -241,7 +258,7 @@ impl Gcm {
             let mut blocks = [[0u8; 16]; GROUP];
             let n = lead + take.div_ceil(16);
             for block in &mut blocks[..n] {
-                block[..12].copy_from_slice(nonce);
+                block[..12].copy_from_slice(&j0[..12]);
                 block[12..].copy_from_slice(&ctr.to_be_bytes());
                 ctr = ctr.wrapping_add(1);
             }
@@ -279,32 +296,53 @@ impl Gcm {
         tag
     }
 
-    /// `E(K, J0)` into `j0`, for a caller that verifies before it decrypts.
-    fn j0_mask(&self, nonce: &[u8], j0: &mut [u8; 16]) {
-        j0[..12].copy_from_slice(nonce);
-        j0[12..].copy_from_slice(&1u32.to_be_bytes());
-        self.aes.encrypt_block(j0);
+    /// `E(K, J0)` into `mask`, for a caller that verifies before it decrypts.
+    fn j0_mask(&self, j0: &[u8; 16], mask: &mut [u8; 16]) {
+        *mask = *j0;
+        self.aes.encrypt_block(mask);
+    }
+
+    /// The pre-counter block `J0` (SP 800-38D section 7.1 step 2): `IV || 0^31 || 1` for the 96-bit IV, else
+    /// `GHASH(IV || 0^(s+64) || [len(IV)]_64)`. It depends on the public IV and the secret hash subkey, so a caller
+    /// wipes it when the IV is not 96 bits (for 96 bits it is the IV and a constant).
+    fn j0(&self, nonce: &[u8]) -> [u8; 16] {
+        if nonce.len() == NONCE_LEN {
+            let mut j0 = [0u8; 16];
+            j0[..12].copy_from_slice(nonce);
+            j0[15] = 1;
+            return j0;
+        }
+        let mut gh = Ghash::new(&self.h);
+        gh.update_padded(nonce);
+        gh.finish(0, len_u64(nonce.len())).to_be_bytes()
     }
 
     fn seal(&self, nonce: &[u8], aad: &[u8], data: &mut [u8], tag: &mut [u8]) -> Result<(), Error> {
         Self::check(nonce, aad, data, tag.len())?;
+        let mut j0 = self.j0(nonce);
         // `E(K, J0)` with a published tag gives the GHASH output, and two of those give `H`.
         let mut mask = ct::Secret::new([0u8; 16]);
-        self.ctr_xor(nonce, data, true, &mut mask);
-        tag.copy_from_slice(&self.tag_with(&mask, aad, data));
+        self.ctr_xor(&j0, data, true, &mut mask);
+        ct::zeroize(&mut j0);
+        let full = self.tag_with(&mask, aad, data);
+        // A shorter tag is the leftmost octets of the full one (SP 800-38D section 5.2.1.2).
+        tag.copy_from_slice(&full[..tag.len()]);
         Ok(())
     }
 
     fn open(&self, nonce: &[u8], aad: &[u8], data: &mut [u8], tag: &[u8]) -> Result<(), Error> {
         Self::check(nonce, aad, data, tag.len())?;
+        let mut j0 = self.j0(nonce);
         let mut mask = ct::Secret::new([0u8; 16]);
-        self.j0_mask(nonce, &mut mask);
+        self.j0_mask(&j0, &mut mask);
         let expected = ct::Secret::new(self.tag_with(&mask, aad, data));
-        if !ct::eq(&*expected, tag) {
+        if !ct::eq(&expected[..tag.len()], tag) {
+            ct::zeroize(&mut j0);
             return Err(Error::Invalid("authentication failed"));
         }
         drop(expected);
-        self.ctr_xor(nonce, data, false, &mut mask);
+        self.ctr_xor(&j0, data, false, &mut mask);
+        ct::zeroize(&mut j0);
         Ok(())
     }
 }
@@ -346,6 +384,47 @@ macro_rules! gcm_type {
         }
 
         impl $name {
+            /// [`Aead::seal_detached`] after the rules of `policy`: AES-GCM allowed, the key length at least
+            /// `aes_min_key_len` and the tag at least `aead_min_tag_len`. `tag` is any of [`TAG_LENS`] long.
+            ///
+            /// # Errors
+            ///
+            /// [`Error::Policy`] for a refusal; otherwise as [`Aead::seal_detached`].
+            pub fn seal_detached_under_policy(
+                &self,
+                nonce: &[u8],
+                aad: &[u8],
+                data: &mut [u8],
+                tag: &mut [u8],
+                policy: &crate::policy::Policy,
+            ) -> Result<(), Error> {
+                self.check_policy(tag.len(), policy)?;
+                self.seal_detached(nonce, aad, data, tag)
+            }
+
+            /// [`Aead::open_detached`] after the rules of `policy`; see [`Self::seal_detached_under_policy`].
+            ///
+            /// # Errors
+            ///
+            /// [`Error::Policy`] for a refusal; otherwise as [`Aead::open_detached`].
+            pub fn open_detached_under_policy(
+                &self,
+                nonce: &[u8],
+                aad: &[u8],
+                data: &mut [u8],
+                tag: &[u8],
+                policy: &crate::policy::Policy,
+            ) -> Result<(), Error> {
+                self.check_policy(tag.len(), policy)?;
+                self.open_detached(nonce, aad, data, tag)
+            }
+
+            fn check_policy(&self, tag_len: usize, policy: &crate::policy::Policy) -> Result<(), Error> {
+                policy.check_alg(crate::policy::Alg::AesGcm)?;
+                policy.check_aes_key(Self::KEY_LEN)?;
+                policy.check_aead_tag(tag_len)
+            }
+
             /// `seal_detached` without the gate of the FIPS mode, for that mode's own self-tests.
             pub(crate) fn seal_unchecked(
                 &self,
@@ -411,6 +490,11 @@ gcm_type!(
     /// AES-128-GCM (`AEAD_AES_128_GCM`).
     Aes128Gcm,
     16
+);
+gcm_type!(
+    /// AES-192-GCM: the key size of RFC 4106 section 7 (ESP) and SP 800-38D that TLS does not register.
+    Aes192Gcm,
+    24
 );
 gcm_type!(
     /// AES-256-GCM (`AEAD_AES_256_GCM`).

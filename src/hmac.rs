@@ -123,6 +123,49 @@ impl<H: Hash> Hmac<H> {
         self.outer.finalize_reset()
     }
 
+    /// [`Hmac::new`] after the rules of `policy`: [`crate::policy::Alg::Hmac`] allowed, the hash in `mac_hashes` and the
+    /// key at least `mac_min_key_len` octets. [`Hmac::new`] itself accepts any key, including none.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::error::Error::Policy`] for a refusal.
+    pub fn new_under_policy(
+        key: &[u8],
+        policy: &crate::policy::Policy,
+    ) -> crate::error::Result<Self> {
+        policy.check_alg(crate::policy::Alg::Hmac)?;
+        policy.check_mac_hash_type::<H>()?;
+        policy.check_mac_key(key.len())?;
+        Ok(Self::new(key))
+    }
+
+    /// Finish and compare the **leftmost `expected.len()` octets** of the MAC with `expected` in constant time: a MAC
+    /// truncated by the protocol (`IPsec`'s HMAC-SHA-256-128 and HMAC-SHA-1-96, SRTP's 32-bit tag, RFC 2104 section 5).
+    /// An empty `expected`, or one longer than the MAC, is false. **There is no floor here beyond one octet**: a
+    /// forger's chance per attempt is `2^-(8 * len)`, and a caller that takes the length from the peer must bound it
+    /// itself or use [`Hmac::verify_truncated_under_policy`].
+    #[must_use]
+    pub fn verify_truncated(self, expected: &[u8]) -> bool {
+        let mac = self.finalize();
+        let n = expected.len();
+        n != 0 && n <= mac.as_bytes().len() && ct::eq(&mac.as_bytes()[..n], expected)
+    }
+
+    /// [`Hmac::verify_truncated`] after the rules of `policy`: the tag at least `mac_min_tag_len` octets.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::error::Error::Policy`] for a tag under the floor; otherwise `Ok` of the comparison.
+    pub fn verify_truncated_under_policy(
+        self,
+        expected: &[u8],
+        policy: &crate::policy::Policy,
+    ) -> crate::error::Result<bool> {
+        policy.check_alg(crate::policy::Alg::Hmac)?;
+        policy.check_mac_tag(expected.len())?;
+        Ok(self.verify_truncated(expected))
+    }
+
     /// Finish and compare against `expected` in constant time. A wrong length is simply false.
     #[must_use]
     pub fn verify(mut self, expected: &[u8]) -> bool {

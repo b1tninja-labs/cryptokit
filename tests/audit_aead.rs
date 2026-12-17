@@ -485,7 +485,10 @@ fn aead_rejects_every_wrong_nonce_and_tag_length_on_seal_and_open() {
         let mut tag = [0u8; 16];
         a.seal_detached(&[1u8; 12], b"aad", &mut sealed, &mut tag)
             .unwrap();
-        for n in (0..=24usize).filter(|n| *n != 12) {
+        // AES-GCM takes any IV of at least one octet and a tag of 4, 8 or 12 to 16 octets (SP 800-38D; the widened
+        // cases have their own tests in `tests/policy.rs`); the other AEADs are exact.
+        let gcm = name.starts_with("aes");
+        for n in (0..=24usize).filter(|n| *n != 12 && !(gcm && *n != 0)) {
             let nonce = vec![1u8; n];
             let mut d = sealed.clone();
             let mut t = [0u8; 16];
@@ -500,7 +503,8 @@ fn aead_rejects_every_wrong_nonce_and_tag_length_on_seal_and_open() {
             );
             assert_eq!(d, sealed, "{name} data untouched after open error");
         }
-        for n in (0..=32usize).filter(|n| *n != 16) {
+        for n in (0..=32usize).filter(|n| *n != 16 && !(gcm && [4, 8, 12, 13, 14, 15].contains(n)))
+        {
             let mut d = sealed.clone();
             let mut t = vec![0u8; n];
             assert!(

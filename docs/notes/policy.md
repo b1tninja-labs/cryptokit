@@ -1,0 +1,104 @@
+# Policy: what is a primitive's business and what is a deployment's
+
+Owner rule, 2026-12-16: **cryptokit is an implementation, not a preference.** If DNSSEC, TLS, SSH or any protocol
+supports an algorithm, a key size or a parameter, cryptokit supports it. Refusals belong in policy layers: the
+`fips-mode` feature, the `Policy` value of `src/policy.rs`, and a profile for CNSA 2.0.
+
+## The mechanism
+
+`cryptokit::policy::Policy` is a `Copy`, `no_std`, allocation-free struct of public fields (`#[non_exhaustive]`, so a
+field can be added; build a custom one from a profile: `let mut p = Policy::PERMISSIVE; p.rsa_min_sign_bits = 3072;`).
+Its fields are: the allowed algorithm families (`AlgSet`), the hashes allowed to sign, to verify and to key an HMAC or
+HKDF (`HashSet`), the RSA floors and ceilings (verify and sign separately), the finite-field prime floor, the curves
+(`CurveSet`), the AES key floor, the AEAD and truncated-MAC tag floors, the HMAC key floor and the ML-KEM and ML-DSA
+parameter-set floors. `0` and `usize::MAX` mean "no limit from the policy".
+
+* Pure `check_*` methods take plain numbers and names and return `Error::Policy(&'static str)`; they read public values
+  only, so a policy check adds no secret-dependent branch (`docs/notes/secret-flow.md`).
+* A module's `*_under_policy` function is the plain function after those checks. There is no global policy, so two
+  callers in one program can hold different ones, and the plain function is exactly `Policy::PERMISSIVE`.
+* Profiles: `Policy::PERMISSIVE` (the default), `Policy::FIPS` and `Policy::CNSA2`.
+* `fips-mode` is unchanged: its self-tests, error state and refusals still run inside the plain functions after
+  `fips::enable()`. `Policy::FIPS` renders only its **input limits**; `tests/fips_mode.rs` runs the same inputs through
+  both and asserts they agree on the RSA limits.
+
+## 1. Kept: malformed input and properties every protocol needs
+
+| Where | What stays refused | Why |
+|---|---|---|
+| `rsa` | even modulus; modulus over 16384 bits; even `e` or `e < 3`; `e >= n`; `d` even or `>= n`; a signature that is not exactly `k` octets, is zero or is `>= n`; a `DigestInfo` that is not the whole canonical block; block type 0; a PSS salt that does not fit; a digest of the wrong length | malformed, or the Bleichenbacher defence (whole-block compare, nothing parsed) |
+| `ecdsa`, `p256`/`p384`/`p521` | `r` or `s` outside `[1, n-1]`; a point off the curve, with a coordinate `>= p`, or not a 65/97/133-octet uncompressed point; a private scalar outside `[1, n-1]`; non-strict DER | invalid points are never valid; FIPS 186-5 |
+| `ed25519` | non-canonical `S` (`S >= L`), an `R` or `A` that does not decode | RFC 8032 section 5.1.7 and its errata |
+| `x25519` | `diffie_hellman` refuses an all-zero result (small-order peer) | RFC 9846 7.4.2 MUST, RFC 7748 6.1 MAY; the raw `x25519()` function does not |
+| `ffdhe` | a peer value that is not `prime_len` octets or not in `(1, p-1)` | RFC 9846 4.3.8.1 |
+| `gcm` | an empty IV; a tag that is not 4, 8 or 12 to 16 octets; a plaintext over `2^36-32` octets | SP 800-38D 5.2.1.1, 5.2.1.2 |
+| `chacha` | key and nonce lengths, the 32-bit counter wrap, the 16-octet tag | RFC 8439 defines them |
+| `hkdf` | `okm` over 255 blocks; a PRK shorter than the hash output | RFC 5869 2.3 (the PRK rule: see section 3) |
+| `hmac` | an empty or over-long truncated tag in `verify_truncated` | an empty tag matches everything |
+| `aes`, `cbc` | key lengths other than 16, 24, 32; input not a multiple of 16 | not AES |
+
+## 2. Moved into a policy (a preference or a strength floor)
+
+| Was | Is now | Source of the wider rule |
+|---|---|---|
+| `RsaPublicKey::new` refused a modulus under 1024 bits (`Error::Unsupported`) | accepted down to the structural minimum; `Policy::rsa_min_verify_bits` / `rsa_min_sign_bits`; `MIN_MODULUS_BITS` kept as a value | RFC 5702 section 2.1: 512 to 4096 bits. `tests/policy.rs` verifies and reproduces the RRSIG of section 6.1 with the 512-bit key |
+| `RsaPublicKey::new` refused an exponent over 256 bits (`Error::TooLong`) | accepted below `n`; `Policy::rsa_max_exponent_bits`; `MAX_EXPONENT_BITS` kept as a value | RFC 3110 section 2: up to 4096 bits. A real 401-bit pair is signed and verified; a 4095-bit exponent in a 4096-bit modulus is a key |
+| `HashAlg` had SHA-1, SHA-256, SHA-384, SHA-512 | adds MD5, SHA-224, SHA-512/224, SHA-512/256 (`DigestInfo` only for the last two in PSS: no SHA-512/t hasher) | RFC 8017 9.2 note 1. `Policy::sign_hashes` and `verify_hashes` refuse by name |
+| GCM IV exactly 12 octets | any IV of one octet or more | SP 800-38D 7.1; all 730 Wycheproof GCM and GMAC cases compute |
+| GCM tag exactly 16 octets | 4, 8, 12, 13, 14, 15, 16; `Policy::aead_min_tag_len` | SP 800-38D 5.2.1.2, RFC 4106 section 12 |
+| no `Aes192Gcm` | added | RFC 4106 allows 128, 192 and 256-bit keys; `Policy::aes_min_key_len` |
+| `Hmac::verify` only took the whole MAC | `verify_truncated` (leftmost octets); `Policy::mac_min_tag_len` | RFC 2104 section 5; IPsec HMAC-SHA-256-128; RFC 4231 test case 5 reproduced |
+| any algorithm could be called | `Policy::algs`; `Policy::curves`; `Policy::ffdh_min_prime_bits`; ML-KEM and ML-DSA parameter floors | a deployment's choice |
+
+Weak signing: a plain `sign_*` function signs with a 512-bit key or with SHA-1 or MD5. That is the owner's rule, and the
+risk is the caller's. The `*_under_policy` variants and `fips-mode` refuse it.
+
+The checks of `fips-mode` were not touched. In particular the mode still demands a 16-octet GCM tag, a 2048-bit even
+modulus to sign, an exponent of at least 2^16 and at most 2^256 to sign, and an HMAC key of at least 14 octets.
+
+## 3. Unclear: the owner decides
+
+1. **Ed25519 small-order public keys.** `verify` refuses an `A` of small order. RFC 8032 does not require it, and
+   consensus protocols (ZIP-215) accept such keys and non-canonical encodings. Today: refused. If a protocol needs the
+   other behaviour, it is a verification mode, not a floor.
+2. **`x25519::diffie_hellman` and the all-zero check.** Required by TLS 1.3 and SSH; optional in RFC 7748. Kept, with
+   the raw `x25519()` as the way out. A policy field would make the caller's choice explicit.
+3. **`RsaVerifyPolicy::Strict` as the default** (D23): RFC 5246 section 4.7 says a TLS 1.2 verifier MUST accept a
+   `DigestInfo` with absent parameters. The crate's default deviates on purpose, and the type already is a policy.
+4. **`hkdf::expand` refuses a PRK shorter than the hash output.** RFC 5869 2.3 says "at least HashLen"; some protocols
+   feed shorter keys. Kept as a spec rule; a policy floor would replace it.
+5. **`bignum::MAX_BITS` (16384) bounds every RSA modulus** and DH value. A resource limit, not a protocol one; no
+   protocol read here needs more, but SSH allows large RSA keys and none was checked.
+6. **ECDSA and ECDH only parse the uncompressed SEC1 point.** Compressed points (SEC1, X.509, RFC 5656 as an option) and
+   DNSSEC's bare `X || Y` are not accepted: a missing feature, not a refusal of a property. Needs a decision on
+   compression (it needs a modular square root).
+7. **`ffdhe` has only the five RFC 7919 groups.** SSH's MODP groups (RFC 3526, RFC 8268), group exchange (RFC 4419) and
+   IKE groups need a group with a caller's `p` and `g`: missing, not refused.
+8. **ChaCha20-Poly1305 has a 96-bit nonce and the RFC 8439 tag only.** OpenSSH's `chacha20-poly1305@openssh.com` and
+   `XChaCha20` are different constructions: missing.
+9. **Whether `Policy::FIPS` should carry the 16-octet tag.** The mode offers only that, but nothing read sets a floor, so
+   the profile has the permissive 4. Likewise a floor for `mac_min_tag_len` (SP 800-107 was not read).
+10. **`Alg::Lms`, `Alg::Xmss`, `Alg::AesCbc`, `Alg::ChaCha20Poly1305`** are in the sets but those modules have no
+    `*_under_policy` function yet (HSS and XMSS parameter sets, `Alg::RsaPkcs1Raw` aside, were not audited for hard-coded
+    preferences). A caller applies `policy.check_alg(...)` itself until they do.
+11. **`PreHash` strength** (`is_strong_enough_for`) is not part of the policy: only `fips-mode` enforces it.
+
+## CNSA 2.0
+
+`Policy::CNSA2` is built from `draft-becker-cnsa2-tls-profile-07` sections 3 and 4, an Internet-Draft, **not from the
+NSA advisory**, which is in no corpus of the `primarysource` server (`nist`, `rfc`, `draft`, `info` were searched, the
+`rfc` hits being only the CNSA 1.0 profiles RFC 8603, 9206 and 9212 and a reference in RFC 9958). It refuses what that
+text does not list: RSA, ECDSA, ECDH, finite-field DH, X25519, Ed25519, ChaCha20-Poly1305, AES under 256 bits,
+ML-KEM-512 and -768, ML-DSA-44 and -65, HashML-DSA, and SHA-256 and the other hashes as signature or MAC hashes. It
+leaves open what the draft does not say: LMS and XMSS parameters, tag lengths, dates, and whether SHA-256 is accepted
+anywhere. **Treat it as a documented stub to be completed from the advisory.**
+
+## Not verified
+
+* RFC 4034's byte layout of the signed data was not re-read; the published RFC 5702 signature verifying is the evidence.
+* CNSA 2.0 as the NSA states it (above). `docs/sources.md` lists what was read.
+* The new `*_under_policy` functions are covered for the refusals and for the permissive pass-through, not on every
+  parameter combination (for example PSS salt rules are checked by `Policy::FIPS` agreement in `tests/fips_mode.rs` for
+  one salt length).
+* GCM with an IV that is not 96 bits is not timing-measured; the new branches are on public lengths
+  (`docs/notes/secret-flow.md`).

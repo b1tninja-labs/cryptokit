@@ -9,6 +9,16 @@ main branch takes them from this crate.
 One feature per primitive. Everything except the legacy `sha1` and `md5` and the self-tests is on by default; take only
 what you need with `default-features = false`.
 
+## Policy
+
+cryptokit is an implementation, not a preference: a primitive accepts what a published protocol uses (a 512-bit RSA key
+for DNSSEC, an RSA exponent of 4096 bits, a truncated HMAC or GCM tag, a GCM IV of any length) and refuses what is
+malformed or breaks a property every protocol needs (a point off the curve, a non-canonical Ed25519 `S`). What a
+deployment refuses is a `cryptokit::policy::Policy` passed to the `*_under_policy` variants: `Policy::PERMISSIVE` (what
+the plain functions do), `Policy::FIPS` (the input limits of the FIPS mode) and `Policy::CNSA2` (the algorithm set of
+CNSA 2.0 as an IETF draft states it; partial). **A plain function does not refuse a weak key or hash; sign through a
+policy variant if you want to be refused.** `docs/notes/policy.md` says what each module accepts and what stays refused.
+
 ## Self-tests and FIPS mode
 
 **This crate is not FIPS 140-3 validated.** It has no CMVP certificate and no software integrity test, and nothing below

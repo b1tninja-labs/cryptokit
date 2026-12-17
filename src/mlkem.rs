@@ -79,6 +79,29 @@ pub enum ParameterSet {
 }
 
 impl ParameterSet {
+    /// The name's number: 512, 768 or 1024.
+    #[must_use]
+    pub const fn number(self) -> u16 {
+        match self {
+            Self::MlKem512 => 512,
+            Self::MlKem768 => 768,
+            Self::MlKem1024 => 1024,
+        }
+    }
+
+    /// Whether `policy` lets this parameter set be used: [`crate::policy::Alg::MlKem`] allowed and the set at least
+    /// `mlkem_min_param`. Call it before [`generate`] or a key import; the functions themselves refuse nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::error::Error::Policy`].
+    pub const fn check_under_policy(
+        self,
+        policy: &crate::policy::Policy,
+    ) -> crate::error::Result<()> {
+        policy.check_mlkem(self.number())
+    }
+
     /// The module dimension `k`.
     #[must_use]
     pub const fn k(self) -> usize {

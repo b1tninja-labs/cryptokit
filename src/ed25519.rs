@@ -352,6 +352,24 @@ impl SecretKey {
         self.sign_unchecked(message)
     }
 
+    /// [`SecretKey::sign`] after the rules of `policy`: [`crate::policy::Alg::Ed25519`] allowed.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal.
+    ///
+    /// # Panics
+    ///
+    /// As [`SecretKey::sign`].
+    pub fn sign_under_policy(
+        &self,
+        message: &[u8],
+        policy: &crate::policy::Policy,
+    ) -> Result<[u8; SIGNATURE_LEN], Error> {
+        policy.check_alg(crate::policy::Alg::Ed25519)?;
+        Ok(self.sign(message))
+    }
+
     /// Whether `public` verifies a signature of this key.
     #[cfg(feature = "fips-mode")]
     pub(crate) fn signs_for(&self, public: &[u8; PUBLIC_KEY_LEN]) -> bool {
@@ -391,6 +409,21 @@ pub fn verify(
     #[cfg(feature = "fips-mode")]
     crate::fips::require(crate::fips::needs::ED25519_VERIFY)?;
     verify_unchecked(public, message, signature)
+}
+
+/// [`verify`] after the rules of `policy`: [`crate::policy::Alg::Ed25519`] allowed.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`verify`].
+pub fn verify_under_policy(
+    public: &[u8; PUBLIC_KEY_LEN],
+    message: &[u8],
+    signature: &[u8; SIGNATURE_LEN],
+    policy: &crate::policy::Policy,
+) -> Result<(), Error> {
+    policy.check_alg(crate::policy::Alg::Ed25519)?;
+    verify(public, message, signature)
 }
 
 /// [`verify`] without the gate of the FIPS mode.

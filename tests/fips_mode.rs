@@ -614,3 +614,101 @@ fn ml_dsa_generates_and_signs_without_its_internal_functions() {
     refused(key.sign_prehash(b"message", b"", weak, &[0; 32]));
     refused(public.verify_prehash(b"message", b"", weak, &signed));
 }
+
+/// `Policy::FIPS` says the same as the mode about the input limits it renders: a case the mode refuses, the policy
+/// refuses, and a case the mode lets through, the policy lets through. (The mode adds self-tests and the error state;
+/// the policy is only the limits.)
+#[test]
+fn the_fips_policy_agrees_with_the_mode_on_rsa_limits() {
+    use cryptokit::error::Error;
+    use cryptokit::policy::Policy;
+    enter();
+    let digest = sha256(b"message");
+    let policy = Policy::FIPS;
+    let mode_refuses = |r: Result<Vec<u8>, Error>| matches!(r, Err(Error::Fips(_)));
+
+    let good = private(key_2048());
+    assert!(!mode_refuses(good.sign_pkcs1_v15(HashAlg::Sha256, &digest)));
+    assert!(
+        good.sign_pkcs1_v15_under_policy(HashAlg::Sha256, &digest, &policy)
+            .is_ok()
+    );
+
+    let small = private(&gen_key(0x5eed_0001, 1024, 65537));
+    assert!(mode_refuses(small.sign_pkcs1_v15(HashAlg::Sha256, &digest)));
+    assert!(matches!(
+        small.sign_pkcs1_v15_under_policy(HashAlg::Sha256, &digest, &policy),
+        Err(Error::Policy(_))
+    ));
+    // 1024 bits still verifies in both (legacy use), SHA-1 verifies in the policy
+    assert!(small.public_key().check_under_policy(&policy).is_ok());
+
+    let e3 = private(&gen_key(0x5eed_0003, 2048, 3));
+    assert!(mode_refuses(e3.sign_pkcs1_v15(HashAlg::Sha256, &digest)));
+    assert!(matches!(
+        e3.sign_pkcs1_v15_under_policy(HashAlg::Sha256, &digest, &policy),
+        Err(Error::Policy(_))
+    ));
+
+    let mut n = vec![0u8; 257];
+    (n[0], n[256]) = (1, 1);
+    let odd = RsaPrivateKey::from_be_bytes(&n, &[1, 0, 1], &[3]).unwrap();
+    assert!(mode_refuses(odd.sign_pkcs1_v15(HashAlg::Sha256, &digest)));
+    assert!(matches!(
+        odd.sign_pkcs1_v15_under_policy(HashAlg::Sha256, &digest, &policy),
+        Err(Error::Policy(_))
+    ));
+
+    assert!(mode_refuses(good.sign_pkcs1_v15(HashAlg::Sha1, &[0; 20])));
+    assert!(matches!(
+        good.sign_pkcs1_v15_under_policy(HashAlg::Sha1, &[0; 20], &policy),
+        Err(Error::Policy(_))
+    ));
+    assert!(mode_refuses(good.sign_pkcs1_v15_raw(&digest)));
+    assert!(matches!(
+        good.sign_pkcs1_v15_raw_under_policy(&digest, &policy),
+        Err(Error::Policy(_))
+    ));
+    assert!(mode_refuses(good.sign_pss(
+        &ModuleHasher,
+        HashAlg::Sha256,
+        HashAlg::Sha256,
+        &digest,
+        &[3; 33]
+    )));
+    assert!(matches!(
+        good.sign_pss_under_policy(
+            &ModuleHasher,
+            HashAlg::Sha256,
+            HashAlg::Sha256,
+            &digest,
+            &[3; 33],
+            &policy
+        ),
+        Err(Error::Policy(_))
+    ));
+    assert!(
+        good.sign_pss_under_policy(
+            &ModuleHasher,
+            HashAlg::Sha256,
+            HashAlg::Sha256,
+            &digest,
+            &[3; 32],
+            &policy
+        )
+        .is_ok()
+    );
+    assert!(matches!(
+        public(key_2048()).encrypt_pkcs1_v15_under_policy(&digest, &[1u8; 221], &policy),
+        Err(Error::Policy(_))
+    ));
+    // X25519 is refused by both
+    assert!(matches!(
+        cryptokit::x25519::diffie_hellman_under_policy(
+            &cryptokit::x25519::SecretKey::from_random_octets([7; 32]),
+            &[9; 32],
+            &policy
+        ),
+        Err(Error::Policy(_))
+    ));
+}

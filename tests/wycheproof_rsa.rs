@@ -35,6 +35,7 @@ fn digest(alg: HashAlg, msg: &[u8]) -> Vec<u8> {
         HashAlg::Sha256 => sha256(msg).to_vec(),
         HashAlg::Sha384 => sha384(msg).to_vec(),
         HashAlg::Sha512 => sha512(msg).to_vec(),
+        _ => unreachable!("a hash these tests do not use"),
     }
 }
 

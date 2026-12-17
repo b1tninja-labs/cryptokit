@@ -1,6 +1,6 @@
 //! Project Wycheproof (C2SP, Apache-2.0) vectors for the cipher family, read verbatim from `tests/data/wycheproof/`
 //! (commit `c0cfeee0654850a5f407628a00381e6e685227cd`). Every case of every file is executed. A case that asks for
-//! something the crate does not have (AES-192 GCM, a nonce that is not 96 bits, `XChaCha20`) must be refused; each test
+//! something the crate does not have (a ChaCha20-Poly1305 nonce that is not 96 bits, `XChaCha20`) must be refused; each test
 //! pins how many cases were computed and how many refused, by verdict. The decisions are in `docs/notes/cipher.md`.
 
 #![cfg(all(feature = "aes", feature = "gcm", feature = "chacha"))]
@@ -13,7 +13,7 @@ use cryptokit::aead::Aead;
 use cryptokit::aes::Aes;
 use cryptokit::cbc;
 use cryptokit::chacha::{ChaCha20Poly1305, chacha20_xor};
-use cryptokit::gcm::{Aes128Gcm, Aes256Gcm};
+use cryptokit::gcm::{Aes128Gcm, Aes192Gcm, Aes256Gcm};
 use json::Json;
 
 /// Cases by verdict.
@@ -90,18 +90,18 @@ fn bits(group: &Json, key: &str) -> usize {
     usize::try_from(group.field(key).int()).unwrap()
 }
 
-/// The GCM object for `key`, or `None` for AES-192, after checking that both types refuse it.
-fn gcm_for(key: &[u8], id: &str) -> Option<Box<dyn Aead>> {
+/// The GCM object for `key`; for AES-192, after checking that the other two sizes refuse it.
+fn gcm_for(key: &[u8], id: &str) -> Box<dyn Aead> {
     match key.len() {
-        16 => Some(Box::new(Aes128Gcm::new(key).unwrap())),
-        32 => Some(Box::new(Aes256Gcm::new(key).unwrap())),
+        16 => Box::new(Aes128Gcm::new(key).unwrap()),
+        32 => Box::new(Aes256Gcm::new(key).unwrap()),
         24 => {
             assert!(
                 matches!(Aes128Gcm::new(key), Err(Error::Invalid(_)))
                     && matches!(Aes256Gcm::new(key), Err(Error::Invalid(_))),
-                "{id}: a 24-octet GCM key was not refused"
+                "{id}: a 24-octet key was not refused by the other two sizes"
             );
-            None
+            Box::new(Aes192Gcm::new(key).unwrap())
         }
         n => panic!("{id}: key of {n} octets"),
     }
@@ -177,9 +177,7 @@ fn aes_gcm() {
         let key = case.hex("key");
         assert_eq!(key.len() * 8, bits(group, "keySize"), "{id}");
         assert_eq!(bits(group, "tagSize"), 128, "{id}");
-        let Some(cipher) = gcm_for(&key, id) else {
-            return Outcome::Refused;
-        };
+        let cipher = gcm_for(&key, id);
         let (nonce, aad, msg, ct, tag) = (
             case.hex("iv"),
             case.hex("aad"),
@@ -187,18 +185,16 @@ fn aes_gcm() {
             case.hex("ct"),
             case.hex("tag"),
         );
-        if bits(group, "ivSize") != 96 {
-            assert_nonce_refused(cipher.as_ref(), &nonce, &aad, &msg, &ct, &tag, id);
-            return Outcome::Refused;
-        }
+        // Every IV size of the file is computed: the crate takes any IV length (SP 800-38D section 7.1), and these are the
+        // published vectors for the 8-, 16-, 64- and 1024-bit-style sizes it used to refuse.
         aead_computed(cipher.as_ref(), &nonce, &aad, &msg, &ct, &tag, valid, id);
         Outcome::Computed
     });
     assert_eq!(
         tally,
         Tally {
-            computed: count(79, 54),
-            refused: count(150, 33),
+            computed: count(229, 87),
+            refused: count(0, 0),
         }
     );
 }
@@ -210,22 +206,16 @@ fn aes_gmac() {
         let key = case.hex("key");
         assert_eq!(key.len() * 8, bits(group, "keySize"), "{id}");
         assert_eq!(bits(group, "tagSize"), 128, "{id}");
-        let Some(cipher) = gcm_for(&key, id) else {
-            return Outcome::Refused;
-        };
+        let cipher = gcm_for(&key, id);
         let (nonce, msg, tag) = (case.hex("iv"), case.hex("msg"), case.hex("tag"));
-        if bits(group, "ivSize") != 96 {
-            assert_nonce_refused(cipher.as_ref(), &nonce, &msg, &[], &[], &tag, id);
-            return Outcome::Refused;
-        }
         aead_computed(cipher.as_ref(), &nonce, &msg, &[], &[], &tag, valid, id);
         Outcome::Computed
     });
     assert_eq!(
         tally,
         Tally {
-            computed: count(30, 108),
-            refused: count(60, 216),
+            computed: count(90, 324),
+            refused: count(0, 0),
         }
     );
 }

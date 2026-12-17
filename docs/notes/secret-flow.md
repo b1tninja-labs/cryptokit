@@ -574,33 +574,46 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/chacha.rs` | secret | 28 | 1 |
 | `src/ct.rs` | secret | 13 | 0 |
 | `src/ecdsa.rs` | secret | 48 | 0 |
-| `src/ed25519.rs` | secret | 18 | 0 |
+| `src/ed25519.rs` | secret | 20 | 0 |
 | `src/ed448.rs` | secret | 24 | 0 |
 | `src/error.rs` | public | - | 0 |
-| `src/ffdhe.rs` | secret | 31 | 1 |
+| `src/ffdhe.rs` | secret | 34 | 1 |
 | `src/fips.rs` | public | - | 0 |
-| `src/gcm.rs` | secret | 27 | 1 |
+| `src/gcm.rs` | secret | 35 | 1 |
 | `src/hash.rs` | secret | 6 | 1 |
-| `src/hkdf.rs` | secret | 9 | 0 |
-| `src/hmac.rs` | secret | 3 | 1 |
+| `src/hkdf.rs` | secret | 13 | 0 |
+| `src/hmac.rs` | secret | 10 | 2 |
 | `src/lib.rs` | plan | - | 0 |
 | `src/lms.rs` | secret | 139 | 2 |
 | `src/md5.rs` | secret | 7 | 0 |
-| `src/mldsa.rs` | secret | 128 | 5 |
-| `src/mlkem.rs` | secret | 53 | 4 |
+| `src/mldsa.rs` | secret | 132 | 5 |
+| `src/mlkem.rs` | secret | 54 | 4 |
 | `src/mont.rs` | secret | 16 | 0 |
 | `src/p256.rs` | secret | 0 | 0 |
 | `src/p384.rs` | secret | 0 | 0 |
 | `src/p521.rs` | secret | 0 | 0 |
+| `src/policy.rs` | public | - | 0 |
 | `src/random.rs` | public | - | 0 |
-| `src/rsa.rs` | secret | 134 | 4 |
+| `src/rsa.rs` | secret | 159 | 4 |
 | `src/selftest.rs` | public | - | 30 |
 | `src/sha1.rs` | secret | 1 | 0 |
 | `src/sha2.rs` | secret | 0 | 0 |
 | `src/sha3.rs` | secret | 17 | 0 |
-| `src/weier.rs` | secret | 35 | 1 |
-| `src/x25519.rs` | secret | 3 | 0 |
+| `src/weier.rs` | secret | 37 | 1 |
+| `src/x25519.rs` | secret | 4 | 0 |
 | `src/xmss.rs` | secret | 62 | 1 |
+
+### Review of the policy change (2026-12-16)
+
+The branch-site counts above moved for the `*_under_policy` wrappers and for the widening of GCM, and each new site was
+read. The wrappers (`rsa`, `ecdsa` through `weier`, `ffdhe`, `x25519`, `ed25519`, `hmac`, `hkdf`, `mlkem`, `mldsa`) branch
+on the caller's [`Policy`](../../src/policy.rs) and on key sizes, hash names and tag lengths, which are public, and then
+call the unchanged plain function; none reads a secret. In `gcm`, the new branches are on the IV length (public: it
+selects between `IV || 0^31 || 1` and the GHASH of the IV), on the tag length (public) and the `?` of the new checks;
+the tag comparison is still one `ct::eq`, now over the first `tag.len()` octets of the recomputed tag, whose length is
+public. `J0` for a non-96-bit IV is a function of the public IV and the secret hash subkey: it is overwritten with
+`ct::zeroize` before each return, and the mask `E(K, J0)` stays in a `Secret`. `Hmac::verify_truncated` branches on the
+length of the expected tag (public) and compares with `ct::eq`. `src/policy.rs` holds no secret.
 
 ## What `tests/timing.rs` and `tests/constant_time.rs` do and do not show
 

@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- **Policy, not preference** (owner rule of 2026-12-16): a primitive accepts what a published protocol uses, and what a
+  deployment refuses is a `cryptokit::policy::Policy`, a `Copy`, `no_std`, allocation-free value with the profiles
+  `PERMISSIVE` (the default of every function without a policy argument), `FIPS` (the input limits of `fips-mode`, which
+  is unchanged) and `CNSA2` (the algorithm set of the IETF CNSA 2.0 TLS profile draft; partial, see its documentation).
+  Each module has `*_under_policy` variants; `docs/notes/policy.md` lists what is widened, kept and unclear.
+- `rsa`: **behaviour widened.** `RsaPublicKey::new` no longer refuses a modulus under 1024 bits (`Error::Unsupported`) or
+  an exponent over 256 bits (`Error::TooLong`): RFC 5702 section 2.1 allows 512-bit keys and RFC 3110 section 2 allows
+  4096-bit exponents. The structural rules stay (odd modulus of at most 16384 bits, odd `e >= 3`, `e < n`).
+  `MIN_MODULUS_BITS` and `MAX_EXPONENT_BITS` are kept as values for building a policy and are no longer enforced.
+  **Signing with a weak key or hash through a plain function now works**; use the `*_under_policy` variants or
+  `fips-mode` to be refused. New: `RsaPublicKey::exponent_bits`, `check_under_policy`, `new_under_policy`.
+- `rsa::HashAlg` is now `#[non_exhaustive]` and gains `Md5`, `Sha224`, `Sha512_224` and `Sha512_256` (the `DigestInfo`
+  of RFC 8017 section 9.2 note 1). **Breaking for an exhaustive `match` outside the crate** (the crate is unpublished
+  beyond 0.1.0). The PSS functions still need a hasher the caller supplies, and this crate has no SHA-512/t.
+- `gcm`: **behaviour widened.** Any IV of one octet or more (SP 800-38D section 7.1; the Wycheproof files with 8-, 16-
+  and other IV sizes now compute) and a tag of 4, 8 or 12 to 16 octets (`gcm::TAG_LENS`). The `Aead` trait still
+  reports 12 and 16. `fips-mode` still wants a 16-octet tag.
+- `gcm::Aes192Gcm` is new (the key size of RFC 4106 for ESP). All 730 cases of the Wycheproof GCM and GMAC files now
+  compute; before, 459 were refused for the IV size or the key size.
+- `hmac`: `Hmac::verify_truncated` (a leftmost-octets check, as IPsec and SRTP use) and `new_under_policy`.
+- `Error::Policy` is new (`Error` is `non_exhaustive`).
+- `Hmac`, `hkdf`, `ecdsa`, `p256`/`p384`/`p521` (`ecdh_under_policy`, `CURVE_ID`), `ffdhe`, `x25519`, `ed25519`,
+  `mlkem::ParameterSet` and `mldsa::{ParameterSet, PreHash}` have policy variants or checks.
+
 - Ed25519 (RFC 8032 PureEdDSA), feature `ed25519`, on by default: signing from a seed and verification.
 - Ed448 (RFC 8032 section 5.2 PureEdDSA, SHAKE256 with `dom4`), feature `ed448` (needs `sha3`), on by default and in
   `full`: signing from a 57-octet seed, with an optional context of up to 255 octets, and verification with the same

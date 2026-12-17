@@ -51,6 +51,37 @@ pub fn expand<H: Hash>(prk: &[u8], info: &[u8], okm: &mut [u8]) -> Result<(), Er
     expand_unchecked::<H>(prk, info, okm)
 }
 
+/// [`expand`] after the rules of `policy`: [`crate::policy::Alg::Hkdf`] allowed and the hash in `mac_hashes`.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`expand`].
+pub fn expand_under_policy<H: Hash>(
+    prk: &[u8],
+    info: &[u8],
+    okm: &mut [u8],
+    policy: &crate::policy::Policy,
+) -> Result<(), Error> {
+    policy.check_alg(crate::policy::Alg::Hkdf)?;
+    policy.check_mac_hash_type::<H>()?;
+    expand::<H>(prk, info, okm)
+}
+
+/// [`extract`] after the rules of `policy`: [`crate::policy::Alg::Hkdf`] allowed and the hash in `mac_hashes`.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal.
+pub fn extract_under_policy<H: Hash>(
+    salt: &[u8],
+    ikm: &[u8],
+    policy: &crate::policy::Policy,
+) -> Result<Digest, Error> {
+    policy.check_alg(crate::policy::Alg::Hkdf)?;
+    policy.check_mac_hash_type::<H>()?;
+    Ok(extract::<H>(salt, ikm))
+}
+
 /// [`expand`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
 pub(crate) fn expand_unchecked<H: Hash>(
     prk: &[u8],

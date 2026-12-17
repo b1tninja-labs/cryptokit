@@ -280,6 +280,27 @@ impl ParameterSet {
         }
     }
 
+    /// The name's number: 44, 65 or 87.
+    #[must_use]
+    pub const fn number(self) -> u16 {
+        match self {
+            Self::MlDsa44 => 44,
+            Self::MlDsa65 => 65,
+            Self::MlDsa87 => 87,
+        }
+    }
+
+    /// Whether `policy` lets this parameter set be used: [`crate::policy::Alg::MlDsa`] allowed and the set at least
+    /// `mldsa_min_param`. Call it before generating, importing or verifying with a key; the functions themselves
+    /// refuse nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`].
+    pub const fn check_under_policy(self, policy: &crate::policy::Policy) -> Result<()> {
+        policy.check_mldsa(self.number())
+    }
+
     /// The name of the set, such as `ML-DSA-87`.
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -1350,6 +1371,34 @@ pub enum PreHash {
 }
 
 impl PreHash {
+    /// Whether `policy` lets the pre-hash form be used with this hash: [`crate::policy::Alg::HashMlDsa`] allowed and
+    /// the hash in `sign_hashes` (SHAKE128 and SHAKE256 are named in the policy as such). It does not check the
+    /// strength rule of [`PreHash::is_strong_enough_for`]; that stays the caller's call.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`].
+    pub const fn check_under_policy(self, policy: &crate::policy::Policy) -> Result<()> {
+        use crate::policy::HashId;
+        if let Err(e) = policy.check_alg(crate::policy::Alg::HashMlDsa) {
+            return Err(e);
+        }
+        policy.check_sign_hash(match self {
+            Self::Sha224 => HashId::Sha224,
+            Self::Sha256 => HashId::Sha256,
+            Self::Sha384 => HashId::Sha384,
+            Self::Sha512 => HashId::Sha512,
+            Self::Sha512_224 => HashId::Sha512_224,
+            Self::Sha512_256 => HashId::Sha512_256,
+            Self::Sha3_224 => HashId::Sha3_224,
+            Self::Sha3_256 => HashId::Sha3_256,
+            Self::Sha3_384 => HashId::Sha3_384,
+            Self::Sha3_512 => HashId::Sha3_512,
+            Self::Shake128 => HashId::Shake128,
+            Self::Shake256 => HashId::Shake256,
+        })
+    }
+
     /// The DER encoding of the OID, tag and length included (Algorithm 4, steps 12, 15 and 18).
     #[must_use]
     pub fn der_oid(self) -> [u8; 11] {

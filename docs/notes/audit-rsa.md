@@ -47,6 +47,11 @@ literals copied from the RFC (mutations r36a, r36c, r36d survived before it).
 
 ## Step-by-step comparison with the code
 
+> **Update 2026-12-16.** The size bounds below are no longer enforced by key construction: the modulus floor (1024 bits)
+> and the exponent ceiling (256 bits) moved into `cryptokit::policy` (`docs/notes/policy.md`). A key is accepted for
+> its structure (odd modulus of at most 16384 bits, odd `e` of at least 3 below `n`); `emLen < tLen + 11` is now
+> reachable for a small modulus and returns `Error::Unsupported`. The text of the review is left as it was.
+
 * **§3.1**: the code requires odd n of 1024..16384 bits, odd e with 3 <= e < 2^256 and e < n. Stricter
   than the RFC on purpose (odd e is implied by gcd(e, lambda(n)) = 1 since lambda(n) is even; the
   size bounds are policy). Not checkable: that n is a product of distinct odd primes. No deviation

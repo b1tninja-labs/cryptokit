@@ -190,6 +190,20 @@ pub fn diffie_hellman(secret: &SecretKey, peer: &[u8; KEY_LEN]) -> Result<Shared
     Ok(shared)
 }
 
+/// [`diffie_hellman`] after the rules of `policy`: [`crate::policy::Alg::X25519`] allowed.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`diffie_hellman`].
+pub fn diffie_hellman_under_policy(
+    secret: &SecretKey,
+    peer: &[u8; KEY_LEN],
+    policy: &crate::policy::Policy,
+) -> Result<SharedSecret, Error> {
+    policy.check_alg(crate::policy::Alg::X25519)?;
+    diffie_hellman(secret, peer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

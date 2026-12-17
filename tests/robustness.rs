@@ -61,6 +61,7 @@ impl RsaHasher for TestHasher {
             HashAlg::Sha256 => sha256(&msg),
             HashAlg::Sha384 => sha384(&msg),
             HashAlg::Sha512 => Sha512::digest(&msg).as_bytes().to_vec(),
+            _ => unreachable!("a hash these tests do not use"),
         }
     }
 }

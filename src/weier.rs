@@ -334,10 +334,13 @@ impl<const N: usize> Curve<N> {
 /// Generates the key and ECDH API of one NIST curve in the module that invokes it. The module must define
 /// `CURVE: Curve<$n>` and use the lengths given here.
 macro_rules! nist_curve_api {
-    ($n:literal, $scalar_len:literal, $point_len:literal, $name:literal, $top_mask:literal) => {
+    ($n:literal, $scalar_len:literal, $point_len:literal, $name:literal, $top_mask:literal, $id:ident) => {
         use crate::ct::Secret;
         use crate::error::Error;
         use crate::mont::{SecretLimbs, limbs_from_be, limbs_to_be, lt, wipe};
+
+        /// The name of this curve for a [`crate::policy::Policy`].
+        pub const CURVE_ID: crate::policy::Curve = crate::policy::Curve::$id;
 
         /// Length in octets of a private scalar, a coordinate and the ECDH shared secret.
         pub const SCALAR_LEN: usize = $scalar_len;
@@ -579,6 +582,21 @@ macro_rules! nist_curve_api {
             #[cfg(feature = "fips-mode")]
             crate::fips::require(crate::fips::needs::ECDH)?;
             ecdh_unchecked(secret, peer)
+        }
+
+        /// [`ecdh`] after the rules of `policy`: ECDH allowed and this curve allowed.
+        ///
+        /// # Errors
+        ///
+        /// [`Error::Policy`] for a refusal; otherwise as [`ecdh`].
+        pub fn ecdh_under_policy(
+            secret: &SecretKey,
+            peer: &PublicKey,
+            policy: &crate::policy::Policy,
+        ) -> Result<SharedSecret, Error> {
+            policy.check_alg(crate::policy::Alg::Ecdh)?;
+            policy.check_curve(CURVE_ID)?;
+            ecdh(secret, peer)
         }
 
         /// [`ecdh`] without the gate of the FIPS mode: for that mode's own self-tests and checks.

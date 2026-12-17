@@ -529,6 +529,54 @@ macro_rules! ecdsa_curve {
                 }
             }
 
+            /// [`verify`] after the rules of `policy`: ECDSA allowed and this curve allowed.
+            ///
+            /// # Errors
+            ///
+            /// [`Error::Policy`] for a refusal; otherwise as [`verify`].
+            pub fn verify_under_policy(
+                key: &PublicKey,
+                digest: &[u8],
+                signature: &[u8],
+                policy: &crate::policy::Policy,
+            ) -> Result<(), Error> {
+                policy.check_alg(crate::policy::Alg::Ecdsa)?;
+                policy.check_curve(crate::$curve::CURVE_ID)?;
+                verify(key, digest, signature)
+            }
+
+            /// [`verify_der`] after the rules of `policy`.
+            ///
+            /// # Errors
+            ///
+            /// [`Error::Policy`] for a refusal; otherwise as [`verify_der`].
+            pub fn verify_der_under_policy(
+                key: &PublicKey,
+                digest: &[u8],
+                der: &[u8],
+                policy: &crate::policy::Policy,
+            ) -> Result<(), Error> {
+                policy.check_alg(crate::policy::Alg::Ecdsa)?;
+                policy.check_curve(crate::$curve::CURVE_ID)?;
+                verify_der(key, digest, der)
+            }
+
+            /// [`sign_deterministic`] after the rules of `policy`.
+            ///
+            /// # Errors
+            ///
+            /// [`Error::Policy`] for a refusal; otherwise as [`sign_deterministic`].
+            pub fn sign_deterministic_under_policy<H: Hmac>(
+                key: &SecretKey,
+                digest: &[u8],
+                hmac: &H,
+                policy: &crate::policy::Policy,
+            ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                policy.check_alg(crate::policy::Alg::Ecdsa)?;
+                policy.check_curve(crate::$curve::CURVE_ID)?;
+                sign_deterministic(key, digest, hmac)
+            }
+
             /// Verifies a DER `ECDSA-Sig-Value` signature; see [`parse_der`] for the strictness applied.
             ///
             /// # Errors

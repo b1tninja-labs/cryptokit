@@ -17,10 +17,14 @@
 //!   also take an [`RsaHasher`], a one-method trait the caller implements over its hash module.
 //! * There is no randomness here. Encryption and PSS signing take the random bytes (`PS`, the
 //!   salt) from the caller.
-//! * Keys are checked on construction: odd modulus of 1024 to 16384 bits, odd public exponent of
-//!   at least 3 and at most 256 bits, below the modulus. Exponent 3 is accepted (certificates
-//!   with it exist and must verify); [`RsaPublicKey::has_conventional_exponent`] lets a policy
-//!   layer refuse it.
+//! * Keys are checked on construction for **structure only**: an odd modulus of at most 16384 bits ([`MAX_BITS`], the
+//!   working size of [`crate::bignum`]) and an odd public exponent of at least 3 and below the modulus. Nothing about
+//!   strength is refused: DNSSEC keys of 512 bits (RFC 5702 section 2.1) and exponents of up to 4096 bits
+//!   (RFC 3110 section 2) are keys like any other, and exponent 3 is accepted (certificates with it exist and must
+//!   verify). What a deployment refuses (a modulus under 2048 bits, an exponent of 3, SHA-1, a PSS salt longer than the
+//!   digest) is a [`crate::policy::Policy`], applied by the `*_under_policy` functions of this module; the plain
+//!   functions apply [`crate::policy::Policy::PERMISSIVE`]. **Signing with a weak key or hash through a plain function
+//!   works and is the caller's risk**: use the policy variants, or the `fips-mode` feature, to be refused.
 //!
 //! RSA key exchange in TLS 1.2 is deprecated (RFC 10015, section 4: clients MUST NOT offer and
 //! servers MUST NOT select RSA cipher suites). [`RsaPublicKey::encrypt_pkcs1_v15`] and the matching
@@ -50,34 +54,68 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
-/// The smallest modulus accepted, in bits.
+use crate::policy::{Alg, Policy};
+
+/// The smallest modulus the crate used to accept, in bits. **No longer enforced**: key construction checks structure
+/// only. The value is kept for callers that build a [`crate::policy::Policy`] with the old floor
+/// (`rsa_min_verify_bits`); RFC 5702 section 2.1 allows 512.
 pub const MIN_MODULUS_BITS: usize = 1024;
 
-/// The longest public exponent accepted, in bits.
+/// The longest public exponent the crate used to accept, in bits. **No longer enforced**: RFC 3110 section 2 allows
+/// exponents of up to 4096 bits. The value is kept for callers that build a [`crate::policy::Policy`] with the old
+/// ceiling (`rsa_max_exponent_bits`); [`crate::policy::Policy::FIPS`] has it.
 pub const MAX_EXPONENT_BITS: usize = 256;
 
 const BAD_SIGNATURE: Error = Error::Invalid("rsa signature invalid");
 
-/// A hash function named in a `DigestInfo` or used inside RSASSA-PSS.
+/// A hash function named in a `DigestInfo` or used inside RSASSA-PSS. The nine of RFC 8017 appendix B.1 are here except
+/// MD2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HashAlg {
+    /// MD5 (legacy: `md5WithRSAEncryption` certificates, RFC 8017 section 9.2 note 1).
+    Md5,
     /// SHA-1 (legacy; certificates only).
     Sha1,
+    /// SHA-224.
+    Sha224,
     /// SHA-256.
     Sha256,
     /// SHA-384.
     Sha384,
     /// SHA-512.
     Sha512,
+    /// SHA-512/224. Only the `DigestInfo` and the length are here: this crate has no SHA-512/t hasher for PSS.
+    Sha512_224,
+    /// SHA-512/256. As [`HashAlg::Sha512_224`].
+    Sha512_256,
 }
 
 impl HashAlg {
+    /// The name of this hash for a [`crate::policy::Policy`].
+    #[must_use]
+    pub const fn hash_id(self) -> crate::policy::HashId {
+        use crate::policy::HashId;
+        match self {
+            Self::Md5 => HashId::Md5,
+            Self::Sha1 => HashId::Sha1,
+            Self::Sha224 => HashId::Sha224,
+            Self::Sha256 => HashId::Sha256,
+            Self::Sha384 => HashId::Sha384,
+            Self::Sha512 => HashId::Sha512,
+            Self::Sha512_224 => HashId::Sha512_224,
+            Self::Sha512_256 => HashId::Sha512_256,
+        }
+    }
+
     /// The digest length in octets.
     #[must_use]
     pub const fn digest_len(self) -> usize {
         match self {
+            Self::Md5 => 16,
             Self::Sha1 => 20,
-            Self::Sha256 => 32,
+            Self::Sha224 | Self::Sha512_224 => 28,
+            Self::Sha256 | Self::Sha512_256 => 32,
             Self::Sha384 => 48,
             Self::Sha512 => 64,
         }
@@ -87,6 +125,22 @@ impl HashAlg {
     #[must_use]
     pub const fn digest_info_prefix(self) -> &'static [u8] {
         match self {
+            Self::Md5 => &[
+                0x30, 0x20, 0x30, 0x0c, 0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x05,
+                0x05, 0x00, 0x04, 0x10,
+            ],
+            Self::Sha224 => &[
+                0x30, 0x2d, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x04, 0x05, 0x00, 0x04, 0x1c,
+            ],
+            Self::Sha512_224 => &[
+                0x30, 0x2d, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x05, 0x05, 0x00, 0x04, 0x1c,
+            ],
+            Self::Sha512_256 => &[
+                0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x06, 0x05, 0x00, 0x04, 0x20,
+            ],
             Self::Sha1 => &[
                 0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04,
                 0x14,
@@ -112,6 +166,22 @@ impl HashAlg {
     #[must_use]
     pub const fn digest_info_prefix_without_null(self) -> &'static [u8] {
         match self {
+            Self::Md5 => &[
+                0x30, 0x1e, 0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x05,
+                0x04, 0x10,
+            ],
+            Self::Sha224 => &[
+                0x30, 0x2b, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x04, 0x04, 0x1c,
+            ],
+            Self::Sha512_224 => &[
+                0x30, 0x2b, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x05, 0x04, 0x1c,
+            ],
+            Self::Sha512_256 => &[
+                0x30, 0x2f, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x06, 0x04, 0x20,
+            ],
             Self::Sha1 => &[
                 0x30, 0x1f, 0x30, 0x07, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x04, 0x14,
             ],
@@ -193,27 +263,56 @@ impl RsaPublicKey {
         Self::new(Uint::from_be_bytes(n)?, Uint::from_be_bytes(e)?)
     }
 
-    /// Build a key, applying the size and exponent rules in the module documentation.
+    /// [`RsaPublicKey::new`], then the key rules of `policy` for checking a signature.
     ///
     /// # Errors
     ///
-    /// [`Error::Unsupported`] for a modulus under [`MIN_MODULUS_BITS`]; [`Error::Invalid`] for an
-    /// even modulus, an even or tiny exponent, or an exponent not below the modulus;
-    /// [`Error::TooLong`] for a modulus over [`MAX_BITS`] or an exponent over
-    /// [`MAX_EXPONENT_BITS`].
+    /// As [`RsaPublicKey::new`]; [`Error::Policy`] when `policy` refuses RSA or this key's size.
+    pub fn new_under_policy(n: Uint, e: Uint, policy: &Policy) -> Result<Self> {
+        let key = Self::new(n, e)?;
+        key.check_under_policy(policy)?;
+        Ok(key)
+    }
+
+    /// [`RsaPublicKey::from_be_bytes`], then the key rules of `policy` for checking a signature.
+    ///
+    /// # Errors
+    ///
+    /// As [`RsaPublicKey::new_under_policy`], plus [`Error::TooLong`] for oversized integers.
+    pub fn from_be_bytes_under_policy(n: &[u8], e: &[u8], policy: &Policy) -> Result<Self> {
+        Self::new_under_policy(Uint::from_be_bytes(n)?, Uint::from_be_bytes(e)?, policy)
+    }
+
+    /// Whether `policy` lets this key check a signature: RSA allowed, modulus at least `rsa_min_verify_bits`, exponent
+    /// at most `rsa_max_exponent_bits`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`].
+    pub fn check_under_policy(&self, policy: &Policy) -> Result<()> {
+        policy.check_alg(Alg::Rsa)?;
+        policy.check_rsa_public(self.n.bits(), self.e.bits())
+    }
+
+    /// The exponent's length in bits.
+    #[must_use]
+    pub fn exponent_bits(&self) -> usize {
+        self.e.bits()
+    }
+
+    /// Build a key, applying the structural rules of the module documentation and no strength floor.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] for an even modulus, an even or tiny exponent, or an exponent not below the modulus;
+    /// [`Error::TooLong`] for a modulus over [`MAX_BITS`].
     pub fn new(n: Uint, e: Uint) -> Result<Self> {
         let bits = n.bits();
         if bits > MAX_BITS {
             return Err(Error::TooLong("rsa modulus"));
         }
-        if bits < MIN_MODULUS_BITS {
-            return Err(Error::Unsupported("rsa modulus under 1024 bits"));
-        }
         if !n.is_odd() {
             return Err(Error::Invalid("rsa modulus is even"));
-        }
-        if e.bits() > MAX_EXPONENT_BITS {
-            return Err(Error::TooLong("rsa public exponent"));
         }
         if !e.is_odd() || e.bits() < 2 {
             return Err(Error::Invalid(
@@ -449,6 +548,185 @@ impl RsaPublicKey {
         em.extend_from_slice(msg);
         let c = self.public_op(&Uint::from_be_bytes(&em)?)?;
         c.to_be_bytes_padded(self.k)
+    }
+}
+
+// ---- the operations under a policy -----------------------------------------------------------------------------
+//
+// Each is the plain operation after the rules of a [`Policy`] have been checked. The checks read public values only
+// (sizes, the hash name, the choice of scheme), so they add no secret-dependent branch.
+
+impl RsaPublicKey {
+    /// [`RsaPublicKey::verify_pkcs1_v15_with_policy`] after the rules of `policy`: RSA allowed, the key's size and
+    /// exponent, and `alg` in `verify_hashes`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`RsaPublicKey::verify_pkcs1_v15`].
+    pub fn verify_pkcs1_v15_under_policy(
+        &self,
+        alg: HashAlg,
+        digest: &[u8],
+        sig: &[u8],
+        digest_info: RsaVerifyPolicy,
+        policy: &Policy,
+    ) -> Result<()> {
+        self.check_under_policy(policy)?;
+        policy.check_verify_hash(alg.hash_id())?;
+        self.verify_pkcs1_v15_with_policy(alg, digest, sig, digest_info)
+    }
+
+    /// [`RsaPublicKey::verify_pkcs1_v15_raw`] after the rules of `policy`: [`Alg::RsaPkcs1Raw`] and the key rules.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`RsaPublicKey::verify_pkcs1_v15_raw`].
+    pub fn verify_pkcs1_v15_raw_under_policy(
+        &self,
+        data: &[u8],
+        sig: &[u8],
+        policy: &Policy,
+    ) -> Result<()> {
+        policy.check_alg(Alg::RsaPkcs1Raw)?;
+        self.check_under_policy(policy)?;
+        self.verify_pkcs1_v15_raw(data, sig)
+    }
+
+    /// [`RsaPublicKey::verify_pss`] after the rules of `policy`: the key rules, `alg` and `mgf_alg` in
+    /// `verify_hashes`, and the salt rule.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`RsaPublicKey::verify_pss`].
+    #[allow(clippy::too_many_arguments, reason = "`verify_pss` and a policy")]
+    pub fn verify_pss_under_policy<H: RsaHasher>(
+        &self,
+        hasher: &H,
+        alg: HashAlg,
+        mgf_alg: HashAlg,
+        salt_len: usize,
+        digest: &[u8],
+        sig: &[u8],
+        policy: &Policy,
+    ) -> Result<()> {
+        self.check_under_policy(policy)?;
+        policy.check_verify_hash(alg.hash_id())?;
+        policy.check_verify_hash(mgf_alg.hash_id())?;
+        policy.check_pss_salt(salt_len, alg.digest_len())?;
+        self.verify_pss(hasher, alg, mgf_alg, salt_len, digest, sig)
+    }
+
+    /// [`RsaPublicKey::encrypt_pkcs1_v15`] after the rules of `policy`: [`Alg::RsaPkcs1Encryption`] and the key rules.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`RsaPublicKey::encrypt_pkcs1_v15`].
+    pub fn encrypt_pkcs1_v15_under_policy(
+        &self,
+        msg: &[u8],
+        ps: &[u8],
+        policy: &Policy,
+    ) -> Result<Vec<u8>> {
+        policy.check_alg(Alg::RsaPkcs1Encryption)?;
+        self.check_under_policy(policy)?;
+        self.encrypt_pkcs1_v15(msg, ps)
+    }
+}
+
+impl RsaPrivateKey {
+    /// Whether `policy` lets this key sign or decrypt: RSA allowed, and the signing rules for the modulus, the
+    /// exponent and the parity of the modulus length.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`].
+    pub fn check_under_policy(&self, policy: &Policy) -> Result<()> {
+        policy.check_alg(Alg::Rsa)?;
+        policy.check_rsa_private(
+            self.public.n.bits(),
+            self.public.e.bits(),
+            self.public.has_conventional_exponent(),
+        )
+    }
+
+    /// [`RsaPrivateKey::sign_pkcs1_v15`] after the rules of `policy`: the signing rules for the key and `alg` in
+    /// `sign_hashes`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`RsaPrivateKey::sign_pkcs1_v15`].
+    pub fn sign_pkcs1_v15_under_policy(
+        &self,
+        alg: HashAlg,
+        digest: &[u8],
+        policy: &Policy,
+    ) -> Result<Vec<u8>> {
+        self.check_under_policy(policy)?;
+        policy.check_sign_hash(alg.hash_id())?;
+        self.sign_pkcs1_v15(alg, digest)
+    }
+
+    /// [`RsaPrivateKey::sign_pkcs1_v15_raw`] after the rules of `policy`: [`Alg::RsaPkcs1Raw`] and the signing rules.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`RsaPrivateKey::sign_pkcs1_v15_raw`].
+    pub fn sign_pkcs1_v15_raw_under_policy(&self, data: &[u8], policy: &Policy) -> Result<Vec<u8>> {
+        policy.check_alg(Alg::RsaPkcs1Raw)?;
+        self.check_under_policy(policy)?;
+        self.sign_pkcs1_v15_raw(data)
+    }
+
+    /// [`RsaPrivateKey::sign_pss`] after the rules of `policy`: the signing rules, `alg` and `mgf_alg` in
+    /// `sign_hashes`, and the salt rule.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`RsaPrivateKey::sign_pss`].
+    pub fn sign_pss_under_policy<H: RsaHasher>(
+        &self,
+        hasher: &H,
+        alg: HashAlg,
+        mgf_alg: HashAlg,
+        digest: &[u8],
+        salt: &[u8],
+        policy: &Policy,
+    ) -> Result<Vec<u8>> {
+        self.check_under_policy(policy)?;
+        policy.check_sign_hash(alg.hash_id())?;
+        policy.check_sign_hash(mgf_alg.hash_id())?;
+        policy.check_pss_salt(salt.len(), alg.digest_len())?;
+        self.sign_pss(hasher, alg, mgf_alg, digest, salt)
+    }
+
+    /// [`RsaPrivateKey::decrypt_pkcs1_v15_fixed`] after the rules of `policy`: [`Alg::RsaPkcs1Encryption`] and the
+    /// signing rules for the key. The refusal is returned as an error before the ciphertext is looked at; the
+    /// fallback behaviour of the plain function is unchanged for everything the policy allows.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; the decryption itself never fails.
+    pub fn decrypt_pkcs1_v15_fixed_under_policy(
+        &self,
+        ct: &[u8],
+        fallback: &[u8],
+        policy: &Policy,
+    ) -> Result<Vec<u8>> {
+        policy.check_alg(Alg::RsaPkcs1Encryption)?;
+        self.check_under_policy(policy)?;
+        Ok(self.decrypt_pkcs1_v15_fixed(ct, fallback))
+    }
+
+    /// [`RsaPrivateKey::decrypt_pkcs1_v15`] after the rules of `policy`; as for the plain function, it is
+    /// oracle-shaped and not for a peer's ciphertext.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`RsaPrivateKey::decrypt_pkcs1_v15`].
+    pub fn decrypt_pkcs1_v15_under_policy(&self, ct: &[u8], policy: &Policy) -> Result<Vec<u8>> {
+        policy.check_alg(Alg::RsaPkcs1Encryption)?;
+        self.check_under_policy(policy)?;
+        self.decrypt_pkcs1_v15(ct)
     }
 }
 

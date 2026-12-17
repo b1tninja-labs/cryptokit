@@ -64,6 +64,7 @@ pub mod p256;
 pub mod p384;
 #[cfg(feature = "ecc")]
 pub mod p521;
+pub mod policy;
 pub mod random;
 #[cfg(feature = "rsa")]
 pub mod rsa;

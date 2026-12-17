@@ -635,32 +635,25 @@ fn key_validation() {
             "e={bad}"
         );
     }
-    // an exponent of 257 bits
+    // an exponent of 257 bits is a key like any other (RFC 3110 section 2 allows 4096); the old ceiling is a policy
     let long_e = Uint::one().shl(256).unwrap().add(&Uint::one()).unwrap();
-    assert!(matches!(
-        RsaPublicKey::new(n.clone(), long_e),
-        Err(Error::TooLong(_))
-    ));
+    assert!(RsaPublicKey::new(n.clone(), long_e).is_ok());
     // an even modulus
     assert!(matches!(
         RsaPublicKey::new(n.add(&Uint::one()).unwrap(), e(65537)),
         Err(Error::Invalid(_))
     ));
-    // tiny and short moduli
+    // short moduli are keys (RFC 5702 section 2.1 allows 512 bits); a floor is a policy, in `tests/policy.rs`
     let small = gen_key(0x5eed_0512, 512, 65537);
+    assert!(RsaPublicKey::from_be_bytes(&small.n, &small.e).is_ok());
+    assert!(RsaPublicKey::new(Uint::from_u64(15), e(3)).is_ok());
+    // but a modulus that is not above the exponent is not a key
     assert!(matches!(
-        RsaPublicKey::from_be_bytes(&small.n, &small.e),
-        Err(Error::Unsupported(_))
-    ));
-    assert!(matches!(
-        RsaPublicKey::new(Uint::from_u64(15), e(3)),
-        Err(Error::Unsupported(_))
+        RsaPublicKey::new(Uint::from_u64(3), e(3)),
+        Err(Error::Invalid(_))
     ));
     let almost = Uint::one().shl(1023).unwrap().sub(&Uint::one()).unwrap();
-    assert!(matches!(
-        RsaPublicKey::new(almost, e(65537)),
-        Err(Error::Unsupported(_))
-    ));
+    assert!(RsaPublicKey::new(almost, e(65537)).is_ok());
     // largest accepted, and beyond it
     let max = Uint::one().shl(16384).unwrap().sub(&Uint::one()).unwrap();
     assert!(RsaPublicKey::new(max, e(65537)).is_ok());
@@ -850,6 +843,7 @@ fn oid_of(alg: HashAlg) -> Vec<u8> {
         HashAlg::Sha256 => vec![0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01],
         HashAlg::Sha384 => vec![0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02],
         HashAlg::Sha512 => vec![0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03],
+        _ => unreachable!("a hash these tests do not use"),
     }
 }
 

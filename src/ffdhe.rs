@@ -184,6 +184,17 @@ impl Group {
         }
     }
 
+    /// Whether `policy` lets this group be used: [`crate::policy::Alg::Ffdh`] allowed and the prime at least
+    /// `ffdh_min_prime_bits`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`].
+    pub fn check_under_policy(self, policy: &crate::policy::Policy) -> Result<()> {
+        policy.check_alg(crate::policy::Alg::Ffdh)?;
+        policy.check_ffdh_prime(8 * self.prime_len())
+    }
+
     /// The length of the prime in octets, which is the length of every public value and of the shared secret.
     #[must_use]
     pub const fn prime_len(self) -> usize {
@@ -295,6 +306,21 @@ impl SecretKey {
         Ok(Self { group, x })
     }
 
+    /// [`SecretKey::from_random_octets`] after the rules of `policy`: [`crate::policy::Alg::Ffdh`] allowed and the
+    /// prime of `group` at least `ffdh_min_prime_bits`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`SecretKey::from_random_octets`].
+    pub fn from_random_octets_under_policy(
+        group: Group,
+        octets: &[u8],
+        policy: &crate::policy::Policy,
+    ) -> Result<Self> {
+        group.check_under_policy(policy)?;
+        Self::from_random_octets(group, octets)
+    }
+
     /// The group this key belongs to.
     #[must_use]
     pub const fn group(&self) -> Group {
@@ -387,6 +413,20 @@ impl PublicKey {
             group,
             y: bytes.to_vec(),
         })
+    }
+
+    /// [`PublicKey::from_bytes`] after the rules of `policy`; see [`SecretKey::from_random_octets_under_policy`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`PublicKey::from_bytes`].
+    pub fn from_bytes_under_policy(
+        group: Group,
+        bytes: &[u8],
+        policy: &crate::policy::Policy,
+    ) -> Result<Self> {
+        group.check_under_policy(policy)?;
+        Self::from_bytes(group, bytes)
     }
 
     /// The group this value is in.

@@ -20,6 +20,9 @@ pub enum Error {
     /// The FIPS mode refused: the module is in the error state, or the operation is not approved. Only the `fips-mode`
     /// feature, after `fips::enable`, returns it.
     Fips(&'static str),
+    /// A [`crate::policy::Policy`] chosen by the caller refuses the operation. The input is well formed and the crate can
+    /// do it; the caller's profile says it may not.
+    Policy(&'static str),
 }
 
 impl fmt::Display for Error {
@@ -30,6 +33,7 @@ impl fmt::Display for Error {
             Self::Unsupported(what) => write!(f, "unsupported: {what}"),
             Self::TooLong(what) => write!(f, "too long: {what}"),
             Self::Fips(why) => f.write_str(why),
+            Self::Policy(why) => write!(f, "refused by policy: {why}"),
         }
     }
 }

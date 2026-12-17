@@ -305,9 +305,12 @@ impl crate::rsa::RsaHasher for ModuleHasher {
             HashAlg::Sha1 => over::<crate::sha1::Sha1>(parts),
             #[cfg(not(feature = "sha1"))]
             HashAlg::Sha1 => alloc::vec::Vec::new(),
+            HashAlg::Sha224 => over::<crate::sha2::Sha224>(parts),
             HashAlg::Sha256 => over::<crate::sha2::Sha256>(parts),
             HashAlg::Sha384 => over::<crate::sha2::Sha384>(parts),
             HashAlg::Sha512 => over::<crate::sha2::Sha512>(parts),
+            // no SHA-512/t or MD5 in the approved set: an empty digest is refused by the length check
+            HashAlg::Md5 | HashAlg::Sha512_224 | HashAlg::Sha512_256 => alloc::vec::Vec::new(),
         }
     }
 

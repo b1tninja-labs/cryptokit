@@ -49,6 +49,22 @@ a specification.
 | OpenSSH `bcrypt_pbkdf.c` | `kdf.bcrypt_pbkdf` | Unverified: source code, not a specification (`sshkit/docs/extras.md`) |
 | Blowfish | `bcrypt_pbkdf` | Unverified: no source identified |
 
+## Policy and the widened limits (2026-12-16)
+
+Read for `src/policy.rs` and `docs/notes/policy.md`. "Read" means the text was returned by the `primarysource` tools.
+
+| Document | Read | Used for |
+|---|---|---|
+| RFC 5702 | §2.1 (RSA keys of 512 to 4096 bits, "for interoperability"), §6.1 (the 512-bit key, the DNSKEY, the RRSIG; reproduced by `tests/policy.rs`) | the RSA modulus floor is not a primitive's business |
+| RFC 3110 | §2 (exponent and modulus each limited to 4096 bits "for interoperability") | the RSA exponent ceiling is not a primitive's business |
+| RFC 4034 | the order of the signed data (RRSIG RDATA without the signature, then the canonical RRs); **not re-read this day**, the test's bytes are confirmed by the published signature verifying | the test of RFC 5702 §6.1 |
+| RFC 8017 | §9.2 and note 1 (the `DigestInfo` of MD5, SHA-224, SHA-512/224, SHA-512/256 added to `rsa::HashAlg`) | the hash names a PKCS #1 v1.5 signature can carry |
+| SP 800-38D | §5.2.1.2 (tag lengths 128, 120, 112, 104, 96 and, for certain applications, 64 and 32), §7.1 (`J0` for any IV length; `MSB_t`) | `gcm`: any IV, tags of 4, 8, 12 to 16 octets. Checked against the Wycheproof GCM and GMAC files (`tests/wycheproof_cipher.rs`) |
+| RFC 4106 | §12 (ICV of 8, 12 and 16 octets), via search hits only | a protocol that uses a short GCM tag |
+| RFC 4231 | §4.6 (test case 5, HMAC truncated to 128 bits) | `Hmac::verify_truncated` |
+| `draft-becker-cnsa2-tls-profile-07` | §3 and §4 | the algorithm set of `Policy::CNSA2`. **A work in progress, second-hand.** The NSA's CNSA 2.0 advisory and FAQ are not in the corpora (`nist`, `rfc`, `draft`, `info` were searched) and were not read |
+| RFC 8603, RFC 9212 | §1 of RFC 8603 only | CNSA 1.0 profiles; not used |
+
 ## Self-tests and the FIPS mode (2026-12-13)
 
 Read for `docs/notes/fips-selftests.md`. The Implementation Guidance was read as a text conversion of the PDF; line

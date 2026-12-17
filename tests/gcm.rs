@@ -134,20 +134,17 @@ fn gcm_spec_cases_seal_and_open() {
 }
 
 #[test]
-fn gcm_rejects_non_96_bit_ivs_and_bad_lengths() {
+fn gcm_rejects_an_empty_iv_and_bad_tag_lengths() {
     let g = Aes128Gcm::new(&[0u8; 16]).unwrap();
     let mut t = [0u8; 16];
-    // GCM test cases 5 and 6 use 64-bit and 480-bit IVs: out of this profile.
-    for n in [0usize, 8, 11, 13, 60] {
-        let iv = vec![0u8; n];
-        assert!(
-            g.seal_detached(&iv, &[], &mut [], &mut t).is_err(),
-            "iv {n}"
-        );
-        assert!(g.open_detached(&iv, &[], &mut [], &t).is_err(), "iv {n}");
-    }
+    // Every IV of one octet or more is a GCM IV (SP 800-38D section 5.2.1.1; test cases 5 and 6 use 64-bit and 480-bit
+    // IVs, the Wycheproof files `tests/wycheproof_cipher.rs` run the rest); only the empty one is not.
+    let iv = [];
+    assert!(g.seal_detached(&iv, &[], &mut [], &mut t).is_err());
+    assert!(g.open_detached(&iv, &[], &mut [], &t).is_err());
     let iv = [0u8; 12];
-    for n in [0usize, 4, 12, 15, 17] {
+    // A tag is 4, 8 or 12 to 16 octets (SP 800-38D section 5.2.1.2); nothing else.
+    for n in [0usize, 1, 2, 3, 5, 6, 7, 9, 10, 11, 17, 32] {
         let mut tag = vec![0u8; n];
         assert!(
             g.seal_detached(&iv, &[], &mut [], &mut tag).is_err(),

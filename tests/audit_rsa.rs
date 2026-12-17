@@ -669,13 +669,15 @@ fn key_validation_boundaries() {
     for bad in [0u64, 1, 2, 4, 65536] {
         assert!(ok(&Uint::from_u64(bad)).is_err(), "e = {bad}");
     }
-    // e = n - 2 (odd? n is odd so n - 2 is odd) is below n: accepted only if <= 256 bits: n is 1024
-    assert!(ok(&n.sub(&Uint::from_u64(2)).unwrap()).is_err());
-    // 256-bit odd exponent accepted, 257-bit refused
+    // e = n - 2 (n is odd, so n - 2 is odd) is below n: structurally a key since the exponent ceiling became a policy
+    assert!(ok(&n.sub(&Uint::from_u64(2)).unwrap()).is_ok());
+    // e = n is not below n
+    assert!(ok(&n).is_err());
+    // 256-bit and 257-bit odd exponents are both accepted
     let e256 = Uint::one().shl(255).unwrap().add(&Uint::one()).unwrap();
     let e257 = Uint::one().shl(256).unwrap().add(&Uint::one()).unwrap();
     assert!(ok(&e256).is_ok());
-    assert_eq!(ok(&e257), Err(Error::TooLong("rsa public exponent")));
+    assert!(ok(&e257).is_ok());
     // exponent equal to the modulus is refused even when it is small: use a tiny-exponent check
     // through the private key path: d must be odd and below n
     assert!(RsaPrivateKey::from_be_bytes(&k.n, &k.e, &k.n).is_err());
@@ -683,12 +685,9 @@ fn key_validation_boundaries() {
     assert!(RsaPrivateKey::from_be_bytes(&k.n, &k.e, &d_even.to_be_bytes()).is_err());
     let d_n_minus = n.sub(&Uint::from_u64(2)).unwrap();
     assert!(RsaPrivateKey::from_be_bytes(&k.n, &k.e, &d_n_minus.to_be_bytes()).is_ok());
-    // modulus: 1023 bits refused, exactly 1024 bits accepted, even refused
+    // modulus: 1023 bits and 1024 bits accepted, even refused
     let m1023 = Uint::one().shl(1022).unwrap().add(&Uint::one()).unwrap();
-    assert_eq!(
-        RsaPublicKey::new(m1023, Uint::from_u64(3)),
-        Err(Error::Unsupported("rsa modulus under 1024 bits"))
-    );
+    assert!(RsaPublicKey::new(m1023, Uint::from_u64(3)).is_ok());
     let m1024 = Uint::one().shl(1023).unwrap().add(&Uint::one()).unwrap();
     assert!(RsaPublicKey::new(m1024.clone(), Uint::from_u64(3)).is_ok());
     let even = m1024.add(&Uint::one()).unwrap();

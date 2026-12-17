@@ -41,8 +41,8 @@ not have; it is executed and the refusal asserted, whatever its verdict.
 
 | File | Computed valid / invalid | Refused valid / invalid | Why refused |
 |---|---|---|---|
-| `aes_gcm_test.json` (316) | 79 / 54 | 150 / 33 | AES-192 key; nonce not 96 bits |
-| `aes_gmac_test.json` (414) | 30 / 108 | 60 / 216 | AES-192 key; nonce not 96 bits |
+| `aes_gcm_test.json` (316) | 229 / 87 | 0 / 0 | none since 2026-12-16: every IV size and `AES-192` are computed (`Aes192Gcm` is new) |
+| `aes_gmac_test.json` (414) | 90 / 324 | 0 / 0 | none since 2026-12-16 |
 | `chacha20_poly1305_test.json` (325) | 256 / 60 | 0 / 9 | nonce not 96 bits |
 | `chacha20_counter_test.json` (42) | 11 / 3 | 25 / 3 | `XChaCha20` |
 | `aes_cbc_pkcs5_test.json` (216) | 72 / 144 | 0 / 0 | |

@@ -1,0 +1,720 @@
+//! Policy: what a caller refuses, kept apart from what the primitives can do.
+//!
+//! **The rule (owner, 2026-12-16): cryptokit is an implementation, not a preference.** A primitive accepts every
+//! algorithm, key size and parameter that a published protocol uses (DNSSEC's 512-bit RSA keys, an RSA public exponent
+//! of 4096 bits, a truncated MAC, SHA-1 in a certificate) and refuses only input that is malformed or that breaks a
+//! security property every protocol needs (a point off the curve, a non-canonical Ed25519 `S`, an even RSA modulus).
+//! What a *deployment* refuses (no RSA under 3072 bits, no SHA-1, only ML-KEM-1024) is a [`Policy`], a small `Copy`
+//! value the caller builds or picks and passes to the `*_under_policy` variants of the operations. There is no global
+//! policy and nothing here allocates.
+//!
+//! The ready-made profiles are constants:
+//!
+//! * [`Policy::PERMISSIVE`], the default of every function that takes no policy: structural validity only.
+//! * [`Policy::FIPS`], a static rendering of the **subset** of the rules of the `fips-mode` feature that are limits on
+//!   inputs (key sizes, hashes, algorithms). The run-time mode (self-tests, the error state, pair-wise tests, refusing
+//!   caller-chosen nonces) stays in `crate::fips` and is unchanged. Neither is a FIPS 140-3 validation.
+//! * [`Policy::CNSA2`], the algorithm set of the Commercial National Security Algorithm Suite 2.0 **as the IETF profile
+//!   draft states it**; see the documentation of the constant for what was read and what was not.
+//!
+//! A profile is a starting point: the fields are public, so `let mut p = Policy::PERMISSIVE; p.rsa_min_sign_bits = 3072;`
+//! builds a custom one (the struct is `non_exhaustive`, so a new field is not a breaking change).
+//!
+//! # What a policy does not do
+//!
+//! A policy refuses an operation; it never makes one safer. It cannot see a key's origin or how many times it was used,
+//! and it is checked where a `*_under_policy` function is called: a caller that calls the plain function has chosen
+//! [`Policy::PERMISSIVE`].
+
+use crate::error::{Error, Result};
+
+/// Defines a set of a small `Copy` enum as a bit mask, with `const` constructors so that profiles can be constants.
+macro_rules! bit_set {
+    ($(#[$meta:meta])* $set:ident of $item:ident) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub struct $set(u32);
+
+        impl $set {
+            /// The empty set.
+            pub const NONE: Self = Self(0);
+            /// Every member, present and future.
+            pub const ALL: Self = Self(u32::MAX);
+
+            /// The set of exactly `items`.
+            #[must_use]
+            pub const fn of(items: &[$item]) -> Self {
+                let mut bits = 0u32;
+                let mut i = 0;
+                while i < items.len() {
+                    bits |= 1 << (items[i] as u32);
+                    i += 1;
+                }
+                Self(bits)
+            }
+
+            /// Whether `item` is a member.
+            #[must_use]
+            pub const fn contains(self, item: $item) -> bool {
+                self.0 & (1 << (item as u32)) != 0
+            }
+
+            /// This set with `item` added.
+            #[must_use]
+            pub const fn with(self, item: $item) -> Self {
+                Self(self.0 | (1 << (item as u32)))
+            }
+
+            /// This set with `item` removed.
+            #[must_use]
+            pub const fn without(self, item: $item) -> Self {
+                Self(self.0 & !(1 << (item as u32)))
+            }
+        }
+    };
+}
+
+/// A kind of operation or algorithm family a policy can switch off as a whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Alg {
+    /// RSA signatures: RSASSA-PKCS1-v1_5 with a `DigestInfo` and RSASSA-PSS.
+    Rsa,
+    /// RSAES-PKCS1-v1_5 encryption and decryption (TLS 1.2 key exchange, deprecated by RFC 10015).
+    RsaPkcs1Encryption,
+    /// Block-type-1 RSA signatures without a `DigestInfo` (TLS 1.0 and 1.1).
+    RsaPkcs1Raw,
+    /// ECDSA.
+    Ecdsa,
+    /// ECDH over the NIST curves.
+    Ecdh,
+    /// Finite-field Diffie-Hellman.
+    Ffdh,
+    /// X25519.
+    X25519,
+    /// Ed25519.
+    Ed25519,
+    /// ML-KEM.
+    MlKem,
+    /// ML-DSA, pure.
+    MlDsa,
+    /// HashML-DSA, the pre-hash form.
+    HashMlDsa,
+    /// LMS and HSS.
+    Lms,
+    /// XMSS and XMSS^MT.
+    Xmss,
+    /// HMAC.
+    Hmac,
+    /// HKDF.
+    Hkdf,
+    /// AES in Galois/Counter Mode.
+    AesGcm,
+    /// AES in cipher block chaining mode.
+    AesCbc,
+    /// ChaCha20-Poly1305.
+    ChaCha20Poly1305,
+}
+
+bit_set! {
+    /// A set of [`Alg`].
+    AlgSet of Alg
+}
+
+/// A hash function by name, for the sets of a policy. Not every one is implemented by every module that takes a
+/// policy; the policy only says which are allowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum HashId {
+    /// MD5.
+    Md5,
+    /// SHA-1.
+    Sha1,
+    /// SHA-224.
+    Sha224,
+    /// SHA-256.
+    Sha256,
+    /// SHA-384.
+    Sha384,
+    /// SHA-512.
+    Sha512,
+    /// SHA-512/224.
+    Sha512_224,
+    /// SHA-512/256.
+    Sha512_256,
+    /// SHA3-224.
+    Sha3_224,
+    /// SHA3-256.
+    Sha3_256,
+    /// SHA3-384.
+    Sha3_384,
+    /// SHA3-512.
+    Sha3_512,
+    /// SHAKE128 at its fixed 256-bit output (HashML-DSA).
+    Shake128,
+    /// SHAKE256 at its fixed 512-bit output (HashML-DSA).
+    Shake256,
+}
+
+bit_set! {
+    /// A set of [`HashId`].
+    HashSet of HashId
+}
+
+impl HashId {
+    /// The hash with these output and block lengths in octets, among those implemented as [`crate::hash::Hash`] by
+    /// this crate. The pairs are distinct for every hash here (for example SHA-256 is 32/64, SHA-512/256 is 32/128 and
+    /// SHA3-256 is 32/136), but a [`crate::hash::Hash`] implemented outside the crate with the same pair is taken for
+    /// it; a pair that matches none is `None`.
+    #[must_use]
+    pub const fn from_lengths(output_len: usize, block_len: usize) -> Option<Self> {
+        Some(match (output_len, block_len) {
+            (16, 64) => Self::Md5,
+            (20, 64) => Self::Sha1,
+            (28, 64) => Self::Sha224,
+            (32, 64) => Self::Sha256,
+            (48, 128) => Self::Sha384,
+            (64, 128) => Self::Sha512,
+            (28, 128) => Self::Sha512_224,
+            (32, 128) => Self::Sha512_256,
+            (28, 144) => Self::Sha3_224,
+            (32, 136) => Self::Sha3_256,
+            (48, 104) => Self::Sha3_384,
+            (64, 72) => Self::Sha3_512,
+            _ => return None,
+        })
+    }
+}
+
+/// A NIST curve of the `crate::ecdsa` and ECDH modules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Curve {
+    /// NIST P-256 (secp256r1).
+    P256,
+    /// NIST P-384 (secp384r1).
+    P384,
+    /// NIST P-521 (secp521r1).
+    P521,
+}
+
+bit_set! {
+    /// A set of [`Curve`].
+    CurveSet of Curve
+}
+
+/// What a caller refuses. See the [module documentation](self).
+///
+/// A numeric floor of `0` and a numeric ceiling of `usize::MAX` mean "no limit from the policy"; the structural limits
+/// of the primitive (an odd modulus, `e < n`, the working size of `crate::bignum`) apply regardless.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Policy {
+    /// A name for logs and tests. Never parsed.
+    pub name: &'static str,
+    /// The algorithm families that may be used at all.
+    pub algs: AlgSet,
+    /// Hashes that may be used to **make** a signature (digest in RSASSA, `MGF1`, PSS).
+    pub sign_hashes: HashSet,
+    /// Hashes that may be used to **check** a signature. Wider than [`Self::sign_hashes`] in profiles that keep
+    /// legacy verification (FIPS 186-5 and SP 800-131A allow verifying SHA-1 signatures made before the transition).
+    pub verify_hashes: HashSet,
+    /// Hashes that may key an HMAC or an HKDF.
+    pub mac_hashes: HashSet,
+    /// The smallest RSA modulus, in bits, that may check a signature or encrypt.
+    pub rsa_min_verify_bits: usize,
+    /// The smallest RSA modulus, in bits, that may sign or decrypt.
+    pub rsa_min_sign_bits: usize,
+    /// The largest RSA public exponent, in bits.
+    pub rsa_max_exponent_bits: usize,
+    /// Signing and decrypting need an exponent of at least 65537 (so not 3). Verification is not affected.
+    pub rsa_sign_conventional_exponent: bool,
+    /// Signing needs a modulus of an even number of bits (FIPS 186-5 section 5.1).
+    pub rsa_sign_even_modulus_bits: bool,
+    /// An RSASSA-PSS salt may not be longer than the digest (FIPS 186-5 section 5.4).
+    pub rsa_pss_salt_at_most_digest: bool,
+    /// The smallest finite-field Diffie-Hellman group, in bits of the prime.
+    pub ffdh_min_prime_bits: usize,
+    /// The curves that may be used.
+    pub curves: CurveSet,
+    /// The shortest AES key, in bytes (16, 24 or 32).
+    pub aes_min_key_len: usize,
+    /// The shortest authentication tag of an AEAD, in bytes.
+    pub aead_min_tag_len: usize,
+    /// The shortest HMAC key, in bytes.
+    pub mac_min_key_len: usize,
+    /// The shortest truncated HMAC tag that may be accepted, in bytes.
+    pub mac_min_tag_len: usize,
+    /// The smallest ML-KEM parameter set by name: 512, 768 or 1024.
+    pub mlkem_min_param: u16,
+    /// The smallest ML-DSA parameter set by name: 44, 65 or 87.
+    pub mldsa_min_param: u16,
+}
+
+const SHA2_LONG: HashSet = HashSet::of(&[HashId::Sha384, HashId::Sha512]);
+
+const FIPS_SIGN_HASHES: HashSet = HashSet::of(&[
+    HashId::Sha224,
+    HashId::Sha256,
+    HashId::Sha384,
+    HashId::Sha512,
+    HashId::Sha512_224,
+    HashId::Sha512_256,
+    HashId::Sha3_224,
+    HashId::Sha3_256,
+    HashId::Sha3_384,
+    HashId::Sha3_512,
+    HashId::Shake128,
+    HashId::Shake256,
+]);
+
+impl Policy {
+    /// Structural validity only: every algorithm, every hash, every key size the primitive can compute, a truncated MAC
+    /// tag down to 4 octets (SRTP's 32-bit tag, RFC 3711, is the shortest in use) and an AEAD tag down to 4 octets
+    /// (SP 800-38D's shortest, and SRTP's AES-GCM). This is what every function without a policy argument does.
+    pub const PERMISSIVE: Self = Self {
+        name: "permissive",
+        algs: AlgSet::ALL,
+        sign_hashes: HashSet::ALL,
+        verify_hashes: HashSet::ALL,
+        mac_hashes: HashSet::ALL,
+        rsa_min_verify_bits: 0,
+        rsa_min_sign_bits: 0,
+        rsa_max_exponent_bits: usize::MAX,
+        rsa_sign_conventional_exponent: false,
+        rsa_sign_even_modulus_bits: false,
+        rsa_pss_salt_at_most_digest: false,
+        ffdh_min_prime_bits: 0,
+        curves: CurveSet::ALL,
+        aes_min_key_len: 16,
+        aead_min_tag_len: 4,
+        mac_min_key_len: 0,
+        mac_min_tag_len: 4,
+        mlkem_min_param: 0,
+        mldsa_min_param: 0,
+    };
+
+    /// The input limits that the `fips-mode` feature applies, as data. It mirrors, for the operations that take a
+    /// policy: no X25519 (SP 800-56A), no RSAES-PKCS1-v1_5 (IG D.G), no PKCS #1 v1.5 signature without a `DigestInfo`
+    /// (FIPS 186-5), no SHA-1 or MD5 to **sign** while SHA-1 may still **verify** (SP 800-131A, legacy use), RSA
+    /// signing from 2048 bits, an even number of bits, an exponent from 65537 to 256 bits, a PSS salt no longer than the
+    /// digest, an HMAC key of at least 112 bits (14 octets). It adds nothing the mode does not already say; the mode's
+    /// self-tests, error state and refusal of caller-chosen nonces are not part of it and stay in `crate::fips`.
+    ///
+    /// ChaCha20-Poly1305 and MD5 are not approved, so they are not in the sets; the AEAD tag floor is left at the
+    /// permissive 4 octets because the mode itself only offers 16-octet tags and nothing read here set another floor.
+    pub const FIPS: Self = Self {
+        name: "fips",
+        algs: AlgSet::ALL
+            .without(Alg::X25519)
+            .without(Alg::RsaPkcs1Encryption)
+            .without(Alg::RsaPkcs1Raw)
+            .without(Alg::ChaCha20Poly1305),
+        sign_hashes: FIPS_SIGN_HASHES,
+        verify_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
+        mac_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
+        rsa_min_verify_bits: 1024,
+        rsa_min_sign_bits: 2048,
+        rsa_max_exponent_bits: 256,
+        rsa_sign_conventional_exponent: true,
+        rsa_sign_even_modulus_bits: true,
+        rsa_pss_salt_at_most_digest: true,
+        ffdh_min_prime_bits: 2048,
+        curves: CurveSet::ALL,
+        aes_min_key_len: 16,
+        aead_min_tag_len: 4,
+        mac_min_key_len: 14,
+        mac_min_tag_len: 4,
+        mlkem_min_param: 0,
+        mldsa_min_param: 0,
+    };
+
+    /// The CNSA 2.0 algorithm set, **read second-hand and partial**.
+    ///
+    /// What was read: `draft-becker-cnsa2-tls-profile-07` (an IETF Internet-Draft, a work in progress, not the NSA
+    /// advisory) section 3 says "ML-DSA-87 and ML-KEM-1024 together with SHA-384, SHA-512, AES-256, LMS, and XMSS
+    /// comprise the CNSA Suite 2.0", and section 4 requires AES with 256-bit keys in GCM, ML-KEM-1024, ML-DSA-87 (pure,
+    /// "HashML-DSA is not permitted") and SHA-384 for HKDF. This profile is exactly that: no RSA, ECDSA, ECDH,
+    /// finite-field DH, X25519 or Ed25519; AES-256 only; ML-KEM-1024 and ML-DSA-87 only; no HashML-DSA; SHA-384 and
+    /// SHA-512 as the signature and MAC hashes; no ChaCha20-Poly1305 (not listed).
+    ///
+    /// What was **not** read: the NSA's own CNSA 2.0 advisory and FAQ, so any parameter they set that the draft does
+    /// not repeat is absent here and not guessed: the LMS/XMSS parameter sets (not restricted), the hashes inside LMS
+    /// and XMSS (they are internal and not governed by [`Self::sign_hashes`]), tag lengths, the date by which each
+    /// algorithm becomes mandatory, and whether SHA-256 is accepted anywhere (it is absent from the draft's list, so it
+    /// is refused as a signature or MAC hash, which may be stricter than the advisory). A deployment that needs the
+    /// advisory's exact text should treat this constant as a stub to be completed, not as a compliance statement.
+    pub const CNSA2: Self = Self {
+        name: "cnsa2",
+        algs: AlgSet::of(&[
+            Alg::MlKem,
+            Alg::MlDsa,
+            Alg::Lms,
+            Alg::Xmss,
+            Alg::Hmac,
+            Alg::Hkdf,
+            Alg::AesGcm,
+            Alg::AesCbc,
+        ]),
+        sign_hashes: SHA2_LONG,
+        verify_hashes: SHA2_LONG,
+        mac_hashes: SHA2_LONG,
+        rsa_min_verify_bits: usize::MAX,
+        rsa_min_sign_bits: usize::MAX,
+        rsa_max_exponent_bits: 0,
+        rsa_sign_conventional_exponent: false,
+        rsa_sign_even_modulus_bits: false,
+        rsa_pss_salt_at_most_digest: false,
+        ffdh_min_prime_bits: usize::MAX,
+        curves: CurveSet::NONE,
+        aes_min_key_len: 32,
+        aead_min_tag_len: 4,
+        mac_min_key_len: 0,
+        mac_min_tag_len: 4,
+        mlkem_min_param: 1024,
+        mldsa_min_param: 87,
+    };
+
+    /// Whether the algorithm family is allowed at all.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] when it is not.
+    pub const fn check_alg(&self, alg: Alg) -> Result<()> {
+        if self.algs.contains(alg) {
+            Ok(())
+        } else {
+            Err(Error::Policy("algorithm not allowed"))
+        }
+    }
+
+    /// Whether `hash` may make a signature.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] when it may not.
+    pub const fn check_sign_hash(&self, hash: HashId) -> Result<()> {
+        if self.sign_hashes.contains(hash) {
+            Ok(())
+        } else {
+            Err(Error::Policy("hash not allowed to sign"))
+        }
+    }
+
+    /// Whether `hash` may check a signature.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] when it may not.
+    pub const fn check_verify_hash(&self, hash: HashId) -> Result<()> {
+        if self.verify_hashes.contains(hash) {
+            Ok(())
+        } else {
+            Err(Error::Policy("hash not allowed to verify"))
+        }
+    }
+
+    /// [`Policy::check_mac_hash`] for the hash type `H`, identified by [`HashId::from_lengths`]. A hash that is not
+    /// recognised is refused unless the policy allows every hash.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] when it may not.
+    pub fn check_mac_hash_type<H: crate::hash::Hash>(&self) -> Result<()> {
+        match HashId::from_lengths(H::OUTPUT_LEN, H::BLOCK_LEN) {
+            Some(id) => self.check_mac_hash(id),
+            None if self.mac_hashes == HashSet::ALL => Ok(()),
+            None => Err(Error::Policy("hash not recognised by the policy")),
+        }
+    }
+
+    /// Whether `hash` may key an HMAC or HKDF.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] when it may not.
+    pub const fn check_mac_hash(&self, hash: HashId) -> Result<()> {
+        if self.mac_hashes.contains(hash) {
+            Ok(())
+        } else {
+            Err(Error::Policy("hash not allowed for HMAC or HKDF"))
+        }
+    }
+
+    /// Whether an RSA key of `modulus_bits` and `exponent_bits` may check a signature or encrypt.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a modulus under [`Self::rsa_min_verify_bits`] or an exponent over
+    /// [`Self::rsa_max_exponent_bits`].
+    pub const fn check_rsa_public(&self, modulus_bits: usize, exponent_bits: usize) -> Result<()> {
+        if modulus_bits < self.rsa_min_verify_bits {
+            return Err(Error::Policy("rsa modulus under the policy minimum"));
+        }
+        if exponent_bits > self.rsa_max_exponent_bits {
+            return Err(Error::Policy("rsa exponent over the policy maximum"));
+        }
+        Ok(())
+    }
+
+    /// Whether an RSA key may sign or decrypt: [`Self::check_rsa_public`] with the signing floor and the signing-only
+    /// rules. `exponent_conventional` is whether the exponent is at least 65537.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] naming the first rule broken.
+    pub const fn check_rsa_private(
+        &self,
+        modulus_bits: usize,
+        exponent_bits: usize,
+        exponent_conventional: bool,
+    ) -> Result<()> {
+        if modulus_bits < self.rsa_min_sign_bits {
+            return Err(Error::Policy(
+                "rsa modulus under the policy signing minimum",
+            ));
+        }
+        if exponent_bits > self.rsa_max_exponent_bits {
+            return Err(Error::Policy("rsa exponent over the policy maximum"));
+        }
+        if self.rsa_sign_even_modulus_bits && modulus_bits % 2 != 0 {
+            return Err(Error::Policy(
+                "rsa signing needs an even number of modulus bits",
+            ));
+        }
+        if self.rsa_sign_conventional_exponent && !exponent_conventional {
+            return Err(Error::Policy(
+                "rsa signing needs an exponent of at least 65537",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether a PSS salt of `salt_len` octets under a digest of `digest_len` octets is allowed.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a salt longer than the digest when [`Self::rsa_pss_salt_at_most_digest`] is set.
+    pub const fn check_pss_salt(&self, salt_len: usize, digest_len: usize) -> Result<()> {
+        if self.rsa_pss_salt_at_most_digest && salt_len > digest_len {
+            return Err(Error::Policy("pss salt longer than the digest"));
+        }
+        Ok(())
+    }
+
+    /// Whether `curve` may be used.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] when it may not.
+    pub const fn check_curve(&self, curve: Curve) -> Result<()> {
+        if self.curves.contains(curve) {
+            Ok(())
+        } else {
+            Err(Error::Policy("curve not allowed"))
+        }
+    }
+
+    /// Whether a finite-field group with a prime of `prime_bits` bits may be used.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a prime under [`Self::ffdh_min_prime_bits`].
+    pub const fn check_ffdh_prime(&self, prime_bits: usize) -> Result<()> {
+        if prime_bits < self.ffdh_min_prime_bits {
+            Err(Error::Policy("ffdh prime under the policy minimum"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether an AES key of `key_len` octets may be used.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a key under [`Self::aes_min_key_len`].
+    pub const fn check_aes_key(&self, key_len: usize) -> Result<()> {
+        if key_len < self.aes_min_key_len {
+            Err(Error::Policy("aes key under the policy minimum"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether an AEAD tag of `tag_len` octets may be used.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a tag under [`Self::aead_min_tag_len`].
+    pub const fn check_aead_tag(&self, tag_len: usize) -> Result<()> {
+        if tag_len < self.aead_min_tag_len {
+            Err(Error::Policy("aead tag under the policy minimum"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether an HMAC key of `key_len` octets may be used.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a key under [`Self::mac_min_key_len`].
+    pub const fn check_mac_key(&self, key_len: usize) -> Result<()> {
+        if key_len < self.mac_min_key_len {
+            Err(Error::Policy("hmac key under the policy minimum"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether a truncated HMAC tag of `tag_len` octets may be accepted.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a tag under [`Self::mac_min_tag_len`].
+    pub const fn check_mac_tag(&self, tag_len: usize) -> Result<()> {
+        if tag_len < self.mac_min_tag_len {
+            Err(Error::Policy("hmac tag under the policy minimum"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether the ML-KEM parameter set named `param` (512, 768 or 1024) may be used.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a set under [`Self::mlkem_min_param`], or when ML-KEM is not allowed.
+    pub const fn check_mlkem(&self, param: u16) -> Result<()> {
+        if !self.algs.contains(Alg::MlKem) {
+            return Err(Error::Policy("algorithm not allowed"));
+        }
+        if param < self.mlkem_min_param {
+            Err(Error::Policy(
+                "ml-kem parameter set under the policy minimum",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether the ML-DSA parameter set named `param` (44, 65 or 87) may be used.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a set under [`Self::mldsa_min_param`], or when ML-DSA is not allowed.
+    pub const fn check_mldsa(&self, param: u16) -> Result<()> {
+        if !self.algs.contains(Alg::MlDsa) {
+            return Err(Error::Policy("algorithm not allowed"));
+        }
+        if param < self.mldsa_min_param {
+            Err(Error::Policy(
+                "ml-dsa parameter set under the policy minimum",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Default for Policy {
+    /// [`Policy::PERMISSIVE`].
+    fn default() -> Self {
+        Self::PERMISSIVE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lengths_identify_each_hash_once() {
+        use HashId::*;
+        let all = [
+            Md5, Sha1, Sha224, Sha256, Sha384, Sha512, Sha512_224, Sha512_256, Sha3_224, Sha3_256,
+            Sha3_384, Sha3_512,
+        ];
+        let lens = [
+            (16, 64),
+            (20, 64),
+            (28, 64),
+            (32, 64),
+            (48, 128),
+            (64, 128),
+            (28, 128),
+            (32, 128),
+            (28, 144),
+            (32, 136),
+            (48, 104),
+            (64, 72),
+        ];
+        for (id, (o, b)) in all.iter().zip(lens) {
+            assert_eq!(HashId::from_lengths(o, b), Some(*id));
+        }
+        assert_eq!(HashId::from_lengths(32, 99), None);
+    }
+
+    #[test]
+    fn sets_add_remove_and_contain() {
+        let s = HashSet::of(&[HashId::Sha256]).with(HashId::Sha1);
+        assert!(s.contains(HashId::Sha1) && s.contains(HashId::Sha256));
+        assert!(!s.without(HashId::Sha1).contains(HashId::Sha1));
+        assert!(!HashSet::NONE.contains(HashId::Md5));
+        assert!(HashSet::ALL.contains(HashId::Sha3_512));
+    }
+
+    #[test]
+    fn permissive_refuses_nothing() {
+        let p = Policy::PERMISSIVE;
+        assert!(p.check_rsa_public(512, 4096).is_ok());
+        assert!(p.check_rsa_private(513, 2, false).is_ok());
+        assert!(p.check_sign_hash(HashId::Md5).is_ok());
+        assert!(p.check_mac_tag(4).is_ok());
+        assert!(p.check_alg(Alg::ChaCha20Poly1305).is_ok());
+        assert_eq!(Policy::default(), p);
+    }
+
+    #[test]
+    fn fips_keeps_legacy_verification_and_refuses_weak_signing() {
+        let p = Policy::FIPS;
+        assert!(p.check_rsa_public(1024, 17).is_ok());
+        assert!(p.check_rsa_public(1023, 17).is_err());
+        assert!(p.check_rsa_private(2048, 17, true).is_ok());
+        assert!(p.check_rsa_private(1024, 17, true).is_err());
+        assert!(p.check_rsa_private(2049, 17, true).is_err());
+        assert!(p.check_rsa_private(2048, 2, false).is_err());
+        assert!(p.check_verify_hash(HashId::Sha1).is_ok());
+        assert!(p.check_sign_hash(HashId::Sha1).is_err());
+        assert!(p.check_pss_salt(33, 32).is_err());
+        assert!(p.check_pss_salt(32, 32).is_ok());
+        assert!(p.check_alg(Alg::X25519).is_err());
+        assert!(p.check_mac_key(13).is_err());
+        assert!(p.check_mac_key(14).is_ok());
+    }
+
+    #[test]
+    fn cnsa2_keeps_only_what_the_draft_lists() {
+        let p = Policy::CNSA2;
+        for alg in [
+            Alg::Rsa,
+            Alg::Ecdsa,
+            Alg::Ecdh,
+            Alg::Ffdh,
+            Alg::X25519,
+            Alg::Ed25519,
+            Alg::HashMlDsa,
+        ] {
+            assert!(p.check_alg(alg).is_err(), "{alg:?}");
+        }
+        assert!(p.check_rsa_public(16384, 2).is_err());
+        assert!(p.check_curve(Curve::P384).is_err());
+        assert!(p.check_aes_key(16).is_err() && p.check_aes_key(24).is_err());
+        assert!(p.check_aes_key(32).is_ok());
+        assert!(p.check_mlkem(768).is_err() && p.check_mlkem(1024).is_ok());
+        assert!(p.check_mldsa(65).is_err() && p.check_mldsa(87).is_ok());
+        assert!(p.check_sign_hash(HashId::Sha256).is_err());
+        assert!(p.check_sign_hash(HashId::Sha384).is_ok());
+        assert!(p.check_mac_hash(HashId::Sha384).is_ok());
+    }
+}
