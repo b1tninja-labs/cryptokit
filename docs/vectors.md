@@ -38,7 +38,11 @@ fields or listed; it is not silently skipped.
 ## How they are kept
 
 As built (the counts and the `tlskit` column above are from before the move): the applicable JSON files verbatim under `tests/data/wycheproof/`, with the upstream commit, a SHA-256
-manifest and the licence file, read by a small `std` JSON reader in the tests (`tlskit` has one). Roughly 50 MB,
+manifest and the licence file, read by a small `std` JSON reader in the tests (`tlskit` has one).
+
+Line endings: the vendored files and the pins in `UPSTREAM.tsv` are in CRLF form (`git ls-files --eol` says `i/crlf`), while upstream publishes LF. The weekly drift check therefore hashes each upstream file after converting
+LF to CRLF; hashing the raw upstream bytes made its first run (2026-12-14) report all 359 files as changed when upstream
+had changed none of them. Whether to restore byte-for-byte LF files and LF pins is an open owner decision. Roughly 50 MB,
 outside the published package. `tlskit` converts most files to text with a script that is not in its repository; verbatim
 files need none. A test that finds no data fails; it never skips.
 

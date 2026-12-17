@@ -25,7 +25,10 @@ jobs:
           bad=0
           while IFS=$'\t' read -r name pin _; do
             case "$name" in *.json) ;; *) continue ;; esac
-            have=$(sha256sum "$up/$name" 2>/dev/null | cut -d' ' -f1)
+            # CRLF form of the upstream file (see the header); an absent file yields no hash
+            have=$(sed 's/\r$//; s/$/\r/' "$up/$name" 2>/dev/null | sha256sum | cut -d' ' -f1)
+            [ -f "$up/$name" ] || have=""
+
             if [ "$have" != "$pin" ]; then
               echo "::warning::$name changed or missing upstream (pinned $pin, now ${have:-absent})"
               bad=1
