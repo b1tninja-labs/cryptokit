@@ -123,3 +123,10 @@ document; the section citations travel with the moved code and are recorded in `
   refused although FIPS 203 and FIPS 204 allow keeping seeds, and the crate has no DRBG. Not decided.
 - **D12, a software integrity test.** Not built: it needs a module boundary and a built artifact
   (`docs/notes/fips-selftests.md`). Nothing here is FIPS 140-3 validated.
+- **D13, scope of the primitives (owner, 2026-12-16).** `cryptokit` is an implementation, not a preference: any
+  algorithm, parameter or encoding that a protocol supports (DNSSEC, TLS, SSH, IPsec/IKE, X.509/CMS/PKCS, Kerberos,
+  Windows/RDP, WebAuthn/FIDO and the rest) belongs here, and restrictions belong in policy layers, not in the
+  primitives. `docs/notes/protocol-coverage.md` (2026-12-16) inventories what is missing, with the specification text
+  each needs and a recommended order. No matrix rows were added for it yet: each needs an `#[ignore]` stub and a Miri
+  shard entry, and the policy and Ed448 work in progress touches the same files. Open for the owner: whether ASN.1 key
+  containers (PKCS #1/#8, SEC1) and the TLS PRF stay out (`PLAN.md`), and the sources the note lists as not served.

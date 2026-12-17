@@ -6,6 +6,10 @@ Line counts are whole files, comments and unit tests included. None of these cra
 **A record from before the move, not the present state.** The `tlskit` modules below have since moved here, and Ed25519
 has been built. The title and the sections are as read on that day.
 
+What the crate still lacks against the protocols' algorithm lists (2026-12-16, owner's rule that it implements
+everything a protocol supports) is in `docs/notes/protocol-coverage.md`; the "What sshkit needs that does not exist"
+section at the end of this file is superseded there.
+
 ## tlskit: modules that move
 
 "Uses" is what the module imports from its own crate. "Protocol callers" are the `tlskit` modules that stay. Test files
