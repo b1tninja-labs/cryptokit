@@ -172,7 +172,7 @@ vector!(
     }
 );
 vector!(
-    #[cfg(feature = "ed25519")]
+    #[cfg(any(feature = "ed25519", feature = "ed448"))]
     EddsaSign {
         seed,
         public,
@@ -267,7 +267,12 @@ vector!(
     }
 );
 vector!(
-    #[cfg(any(feature = "ed25519", feature = "lms", feature = "xmss"))]
+    #[cfg(any(
+        feature = "ed25519",
+        feature = "ed448",
+        feature = "lms",
+        feature = "xmss"
+    ))]
     Signed {
         public_key,
         message,
@@ -309,6 +314,12 @@ const ED25519_VERIFY: Signed<'static> = Signed {
     public_key: vectors::ED25519.public,
     message: vectors::ED25519.message,
     signature: vectors::ED25519.signature,
+};
+#[cfg(feature = "ed448")]
+const ED448_VERIFY: Signed<'static> = Signed {
+    public_key: vectors::ED448.public,
+    message: vectors::ED448.message,
+    signature: vectors::ED448.signature,
 };
 
 #[cfg(all(feature = "hkdf", feature = "sha1", not(feature = "sha2")))]
@@ -503,6 +514,24 @@ mod check {
             return false;
         };
         crate::ed25519::verify_unchecked(public, v.message, signature).is_ok()
+    }
+
+    #[cfg(feature = "ed448")]
+    pub(super) fn ed448_sign(v: &EddsaSign<'_>) -> bool {
+        let Ok(seed) = v.seed.try_into() else {
+            return false;
+        };
+        let key = crate::ed448::SecretKey::from_seed_unchecked(seed);
+        ct::eq(&key.public_key(), v.public)
+            && ct::eq(&key.sign_unchecked(&[], v.message), v.signature)
+    }
+
+    #[cfg(feature = "ed448")]
+    pub(super) fn ed448_verify(v: &Signed<'_>) -> bool {
+        let (Ok(public), Ok(signature)) = (v.public_key.try_into(), v.signature.try_into()) else {
+            return false;
+        };
+        crate::ed448::verify_unchecked(public, &[], v.message, signature).is_ok()
     }
 
     #[cfg(feature = "ecc")]
@@ -787,6 +816,12 @@ tests! {
     /// Ed25519 verification of a known signature.
     #[cfg(feature = "ed25519")]
     Ed25519Verify, ed25519_verify, "Ed25519 signature verification", ED25519_VERIFY;
+    /// Ed448 key derivation from a seed and signing under the empty context, known-answer test.
+    #[cfg(feature = "ed448")]
+    Ed448Sign, ed448_sign, "Ed448 signature generation", vectors::ED448;
+    /// Ed448 verification of a known signature.
+    #[cfg(feature = "ed448")]
+    Ed448Verify, ed448_verify, "Ed448 signature verification", ED448_VERIFY;
     /// ECDH P-256 shared secret known-answer test.
     #[cfg(feature = "ecc")]
     Ecdh, ecdh, "ECDH P-256", vectors::ECDH_P256;
@@ -998,6 +1033,10 @@ mod tests {
             Test::Ed25519Sign => corrupt!(test, vectors::ED25519, check::ed25519_sign),
             #[cfg(feature = "ed25519")]
             Test::Ed25519Verify => corrupt!(test, ED25519_VERIFY, check::ed25519_verify),
+            #[cfg(feature = "ed448")]
+            Test::Ed448Sign => corrupt!(test, vectors::ED448, check::ed448_sign),
+            #[cfg(feature = "ed448")]
+            Test::Ed448Verify => corrupt!(test, ED448_VERIFY, check::ed448_verify),
             #[cfg(feature = "ecc")]
             Test::Ecdh => corrupt!(test, vectors::ECDH_P256, check::ecdh),
             #[cfg(feature = "ffdh")]

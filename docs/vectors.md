@@ -22,6 +22,7 @@ thinning). Upstream HEAD may have moved since.
 | ChaCha20-Poly1305 | 1 | 325 | 1 | filtered |
 | X25519 | 4 | 2,104 | 1 | three are ASN.1, JWK and PEM wrappings |
 | Ed25519 | 2 | 244 | 0 | `ed25519_test` run (210 cases); the conversion to X25519 is not built |
+| Ed448 | 1 | 87 | 0 | `ed448_test` run (87 cases: 17 valid, 70 invalid, none acceptable) |
 | ECDH P-256, P-384, P-521 | 12 | 8,758 | 3 | the rest are wrapped keys |
 | ECDSA P-256, P-384, P-521 | 22 | 9,652 | 9 | |
 | RSA verify | 50 | 9,699 | 14 | |

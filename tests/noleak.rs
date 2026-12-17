@@ -568,6 +568,12 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         "the Ed25519 secret scalar and nonce prefix",
     ),
     (
+        "ed448.rs",
+        "SecretKey",
+        Class::Secret,
+        "the Ed448 secret scalar and nonce prefix",
+    ),
+    (
         "random.rs",
         "RandomError",
         Class::Public,
@@ -773,6 +779,26 @@ fn primitives(cov: &mut Coverage) {
     cov.hit("ed25519.rs", "SecretKey");
     let e = cryptokit::ed25519::verify(&sk.public_key(), b"m", &[0; 64]).unwrap_err();
     assert_error_clean("ed25519 bad signature", &e, &marks);
+
+    // Ed448: the seed, and the scalar and nonce prefix derived from it.
+    let seed: [u8; 57] = arr(10);
+    let mut expanded = [0u8; 114];
+    cryptokit::sha3::shake256(&seed, &mut expanded);
+    let mut scalar: [u8; 56] = expanded[..56].try_into().unwrap();
+    scalar[0] &= 0xfc;
+    scalar[55] |= 0x80;
+    let marks: Marks = vec![
+        ("ed448 seed", &seed),
+        ("ed448 scalar", &scalar),
+        ("ed448 prefix", &expanded[57..]),
+    ];
+    let sk = cryptokit::ed448::SecretKey::from_seed(seed);
+    assert_debug_clean("ed448::SecretKey", &sk, &marks);
+    cov.hit("ed448.rs", "SecretKey");
+    let e = cryptokit::ed448::verify(&sk.public_key(), b"m", &[0; 114]).unwrap_err();
+    assert_error_clean("ed448 bad signature", &e, &marks);
+    let e = sk.sign_with_context(&[0; 256], b"m").unwrap_err();
+    assert_error_clean("ed448 long context", &e, &marks);
 
     // P-256 and P-384.
     let p256_bytes = marked(7, 32);
@@ -1091,6 +1117,7 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("weier.rs", "SecretKey", Own),
     ("weier.rs", "SharedSecret", Own),
     ("ed25519.rs", "SecretKey", Via("ct.rs", "Secret")),
+    ("ed448.rs", "SecretKey", Via("ct.rs", "Secret")),
     ("x25519.rs", "SecretKey", Own),
     ("x25519.rs", "SharedSecret", Own),
 ];

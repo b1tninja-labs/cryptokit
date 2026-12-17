@@ -22,7 +22,7 @@ use cryptokit::random::{Random, RandomError};
 use cryptokit::rsa::{HashAlg, RsaPrivateKey, RsaPublicKey};
 use cryptokit::sha2::{Sha256, Sha384, sha256};
 use cryptokit::{chacha, ecdsa, ffdhe, gcm, hkdf, lms, md5, mldsa, mlkem, p256, p384, p521};
-use cryptokit::{ed25519, x25519, xmss};
+use cryptokit::{ed448, ed25519, x25519, xmss};
 
 struct Counter(u64);
 
@@ -66,6 +66,7 @@ struct Setup {
     chacha: chacha::ChaCha20Poly1305,
     x25519: x25519::SecretKey,
     ed25519: (ed25519::SecretKey, [u8; 64]),
+    ed448: (ed448::SecretKey, [u8; 114]),
     short_hmac: Hmac<Sha256>,
     outside_hmac: Hmac<OutsideHash>,
 }
@@ -133,6 +134,11 @@ fn build() -> Setup {
         x25519: x25519::SecretKey::from_random_octets(KEY),
         ed25519: {
             let key = ed25519::SecretKey::from_seed(KEY);
+            let signature = key.sign(MESSAGE);
+            (key, signature)
+        },
+        ed448: {
+            let key = ed448::SecretKey::from_seed([7; 57]);
             let signature = key.sign(MESSAGE);
             (key, signature)
         },
@@ -317,6 +323,23 @@ fn ed25519_in_the_mode() {
     assert_eq!(before.sign(MESSAGE), *signature);
     assert!(matches!(
         ed25519::verify(&key.public_key(), b"another message", signature),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(fips::status(), Ok(()));
+}
+
+#[test]
+fn ed448_in_the_mode() {
+    let (before, signature) = &enter().ed448;
+    ed448::verify(&before.public_key(), MESSAGE, signature).unwrap();
+    // loading the same seed passes the pair-wise consistency test; signing is deterministic
+    let key = ed448::SecretKey::from_seed([7; 57]);
+    assert_eq!(&key.sign(MESSAGE), signature);
+    assert_eq!(before.sign(MESSAGE), *signature);
+    let with_context = key.sign_with_context(b"context", MESSAGE).unwrap();
+    ed448::verify_with_context(&key.public_key(), b"context", MESSAGE, &with_context).unwrap();
+    assert!(matches!(
+        ed448::verify(&key.public_key(), b"another message", signature),
         Err(Error::Invalid(_))
     ));
     assert_eq!(fips::status(), Ok(()));

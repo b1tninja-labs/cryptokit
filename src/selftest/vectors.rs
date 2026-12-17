@@ -868,3 +868,19 @@ pub(super) const ED25519: EddsaSign<'static> = EddsaSign {
         "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"
     ),
 };
+
+#[cfg(feature = "ed448")]
+/// Ed448, RFC 8032 section 7.4, "1 octet": seed (the RFC's secret key), public key, the one-octet message and the
+/// signature, as in `tests/data/rfc8032_ed448.tsv`. A published test key: it protects nothing.
+pub(super) const ED448: EddsaSign<'static> = EddsaSign {
+    seed: hx!(
+        "c4eab05d357007c632f3dbb48489924d552b08fe0c353a0d4a1f00acda2c463afbea67c5e8d2877c5e3bc397a659949ef8021e954e0a12274e"
+    ),
+    public: hx!(
+        "43ba28f430cdff456ae531545f7ecd0ac834a55d9358c0372bfa0c6c6798c0866aea01eb00742802b8438ea4cb82169c235160627b4c3a9480"
+    ),
+    message: hx!("03"),
+    signature: hx!(
+        "26b8f91727bd62897af15e41eb43c377efb9c610d48f2335cb0bd0087810f4352541b143c4b981b7e18f62de8ccdf633fc1bf037ab7cd779805e0dbcc0aae1cbcee1afb2e027df36bc04dcecbf154336c19f0af7e0a6472905e799f1953d2a0ff3348ab21aa4adafd1d234441cf807c03a00"
+    ),
+};

@@ -30,6 +30,7 @@ takes everything but `fips-mode`, which changes behaviour once a program enters 
 | `x25519` | `x25519` | | `tlskit` |
 | `ecc` | `p256`, `p384`, `p521`, `ecdsa`, private `weier` | | `tlskit` |
 | `ed25519` | `ed25519` | `sha2` | new |
+| `ed448` | `ed448` | `sha3` | new (a DNSSEC validator needs it: RFC 8080 section 4) |
 | `mlkem` | `mlkem` | `sha3` | `tlskit` |
 | `mldsa` | `mldsa` | `sha2`, `sha3` | `tlskit` |
 | `lms`, `xmss` | same names | `sha2`, `sha3`; `xmss` needs `lms` | `tlskit` |

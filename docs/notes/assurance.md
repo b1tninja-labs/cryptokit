@@ -71,6 +71,20 @@ and four unit tests close them; no bug was found. The four that survive are wipe
 entry in `Point::mul`, the seed, and the scalar and prefix in `Drop` (`tests/noleak.rs` sees that there is a wiping
 `Drop`, not which fields it reaches).
 
+### Ed448 (2026-12-16)
+
+`src/ed448.rs` was **not** run through `cargo mutants`. Instead 20 hand mutants were made one at a time and the Ed448
+tests run (`tests/mutants_ed448.rs`, the unit tests, `tests/public_key.rs`, Wycheproof, the differential test and
+`tests/noleak.rs`): the range of `S` and its last octet, the spare bits and the `y < p` check, the square-root check,
+the sign of `x` and `x = 0` with a sign, the cofactor 4 (as 2, and as no cofactor), the small-order key refusal, both
+clamping steps, the context length in `dom4`, the nonce prefix half, the weight of the parts in `reduce_wide` (two
+mutants), an `R` that fails to decode, and a plain value in place of the `entry` guard. 18 were caught. One did not
+compile (a plain scalar field). One survives and cannot be caught by a functional test: the table lookup rewritten as
+a branch on the digit (`signing_performs_the_same_operations_for_every_secret` counts field operations, which that
+does not change). The first run of the `y < p` and spare-bit mutants showed "survived" only because a name filter had
+left `tests/mutants_ed448.rs` out; run again with it, both were caught. Not covered: the FIPS gates and the wipes of
+the table, the seed and the `Drop` fields, as for Ed25519.
+
 ## Miri
 
 `.github/workflows/assurance-miri.yml` runs in 16 jobs. Before Ed25519 and the last mutation tests were added it

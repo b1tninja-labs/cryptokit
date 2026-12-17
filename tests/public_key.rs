@@ -1,7 +1,12 @@
 //! The public-key rows of `ROADMAP.md`: one test per built row, and ignored stubs for the unbuilt ones (fill them in;
 //! never delete them).
 
-#[cfg(any(feature = "x25519", feature = "ed25519", feature = "ecc"))]
+#[cfg(any(
+    feature = "x25519",
+    feature = "ed25519",
+    feature = "ed448",
+    feature = "ecc"
+))]
 #[path = "common/json.rs"]
 mod json;
 #[cfg(all(feature = "rsa", feature = "sha1", feature = "sha2"))]
@@ -392,6 +397,119 @@ fn ed25519_rfc8463() {
         )
     );
     verify(&public, &digest, &signature).unwrap();
+}
+
+/// `pk.ed448` (RFC 8032 section 7.4): every Ed448 vector signs and verifies exactly, under its context where it has
+/// one, no flipped bit verifies, and the refusals of the module documentation hold. More in
+/// `tests/wycheproof_ed448.rs`, `tests/mutants_ed448.rs` and `tests/differential_ed448.rs`.
+#[cfg(feature = "ed448")]
+#[test]
+fn ed448() {
+    ed448_rfc8032();
+    ed448_refusals();
+}
+
+/// Seed, public key, context, message and signature.
+#[cfg(feature = "ed448")]
+type Ed448Vector = ([u8; 57], [u8; 57], Vec<u8>, Vec<u8>, [u8; 114]);
+
+/// The vectors of RFC 8032 section 7.4.
+#[cfg(feature = "ed448")]
+fn ed448_vectors() -> Vec<Ed448Vector> {
+    include_str!("data/rfc8032_ed448.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .skip(1)
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            (
+                json::unhex(c[1]).try_into().expect("57 octets"),
+                json::unhex(c[2]).try_into().expect("57 octets"),
+                json::unhex(c[3]),
+                json::unhex(c[4]),
+                json::unhex(c[5]).try_into().expect("114 octets"),
+            )
+        })
+        .collect()
+}
+
+#[cfg(feature = "ed448")]
+fn ed448_rfc8032() {
+    use cryptokit::ed448::{SecretKey, verify, verify_with_context};
+    let vectors = ed448_vectors();
+    assert_eq!(vectors.len(), 9);
+    assert_eq!(
+        vectors.iter().filter(|v| !v.2.is_empty()).count(),
+        1,
+        "one vector has a context"
+    );
+    for (seed, public, context, message, signature) in vectors {
+        let key = SecretKey::from_seed(seed);
+        assert_eq!(key.public_key(), public);
+        assert_eq!(format!("{key:?}"), "Ed448 SecretKey(..)");
+        assert_eq!(
+            key.sign_with_context(&context, &message).unwrap(),
+            signature
+        );
+        verify_with_context(&public, &context, &message, &signature).unwrap();
+        if context.is_empty() {
+            assert_eq!(key.sign(&message), signature);
+            verify(&public, &message, &signature).unwrap();
+        } else {
+            // the context is part of what is signed
+            assert!(verify(&public, &message, &signature).is_err());
+            assert_ne!(key.sign(&message), signature);
+        }
+    }
+}
+
+#[cfg(feature = "ed448")]
+fn ed448_refusals() {
+    use cryptokit::ed448::verify;
+    let (_, public, _, message, signature) = ed448_vectors().remove(3);
+    verify(&public, &message, &signature).unwrap();
+    for bit in 0..8 * 114 {
+        let mut bad = signature;
+        bad[bit / 8] ^= 1 << (bit % 8);
+        assert!(verify(&public, &message, &bad).is_err(), "signature {bit}");
+    }
+    for bit in 0..8 * 57 {
+        let mut bad = public;
+        bad[bit / 8] ^= 1 << (bit % 8);
+        assert!(verify(&bad, &message, &signature).is_err(), "key {bit}");
+    }
+    for bit in 0..8 * message.len() {
+        let mut bad = message.clone();
+        bad[bit / 8] ^= 1 << (bit % 8);
+        assert!(verify(&public, &bad, &signature).is_err(), "message {bit}");
+    }
+    // S + L names the same multiple of B and is refused as out of range.
+    let order = json::unhex(concat!(
+        "f34458ab92c27823558fc58d72c26c219036d6ae49db4ec4e923ca7cffffffff",
+        "ffffffffffffffffffffffffffffffffffffffffffffff3f00"
+    ));
+    let mut high = signature;
+    let mut carry = 0u16;
+    for (s, l) in high[57..].iter_mut().zip(order) {
+        let sum = u16::from(*s) + u16::from(l) + carry;
+        *s = sum.to_le_bytes()[0];
+        carry = sum >> 8;
+    }
+    assert_eq!(
+        verify(&public, &message, &high),
+        Err(cryptokit::Error::Invalid(
+            "Ed448 signature S is not below the group order"
+        ))
+    );
+    // Under the identity as a key, R = identity and S = 0 would sign every message.
+    let mut identity = [0; 57];
+    identity[0] = 1;
+    let mut forged = [0; 114];
+    forged[0] = 1;
+    assert_eq!(
+        verify(&identity, b"anything", &forged),
+        Err(cryptokit::Error::Invalid("Ed448 public key of small order"))
+    );
 }
 
 #[cfg(feature = "ed25519")]

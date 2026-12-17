@@ -36,7 +36,8 @@ each constant.
 | 10: RSA generation and verification (Note13: `e` and `d` correspond) | `rsa_sign`, `rsa_verify` | RSASSA-PKCS1-v1_5, 2048 bits, SHA-256 | Wycheproof `rsa_pkcs1_2048_sig_gen_test.json` (Apache-2.0, `tests/data/wycheproof`) |
 | 10: ECDSA generation and verification (Note17: one NIST prime curve) | `ecdsa_sign`, `ecdsa_verify` | P-256, given nonce | RFC 6979 appendix A.2.5 |
 | 10, Note9, Note10: deterministic ECDSA has its own | `ecdsa_sign_deterministic` | P-256 with HMAC-SHA-256 | RFC 6979 appendix A.2.5 |
-| 10 (EdDSA): generation and verification each (Note11, Note12: HashEdDSA and Ed448 are not built) | `ed25519_sign`, `ed25519_verify` | Ed25519: the key from its seed, then the signature; verification of the same signature | RFC 8032 section 7.1, TEST 3 |
+| 10 (EdDSA): generation and verification each (Note11, Note12: HashEdDSA is not built) | `ed25519_sign`, `ed25519_verify` | Ed25519: the key from its seed, then the signature; verification of the same signature | RFC 8032 section 7.1, TEST 3 |
+| 10 (EdDSA, Ed448): the same | `ed448_sign`, `ed448_verify` | Ed448 (SHAKE256) under the empty context: the key from its seed, then the signature; verification of the same signature | RFC 8032 section 7.4, "1 octet" |
 | 11, IG D.F: the shared secret, one ECC and one FFC | `ecdh`, `ffdh` | P-256; ffdhe2048 | ECDH: RFC 5903 section 8.1; FFDH: the RFC 7919 appendix A.1 prime with fixed exponents, computed with Python `pow` |
 | 14: ML-KEM key generation, encapsulation, decapsulation (Note21: both paths) | `mlkem_keygen`, `mlkem_encaps`, `mlkem_decaps` | ML-KEM-512; a valid and a modified ciphertext | NIST ACVP keyGen and encapDecap vectors |
 | 15: ML-DSA key generation, signing, verification (Note23: rejection paths) | `mldsa_keygen`, `mldsa_sign`, `mldsa_verify` | ML-DSA-44; the signing input takes all four rejection checks | NIST ACVP keyGen and sigVer; signing: row 0 of Table 1 of the ACVP ML-DSA specification |
@@ -62,8 +63,9 @@ in the mode of the first use of each algorithm.
 | RSA sign, verify | 3.9, 0.04 | ML-DSA-44 (three) | 0.07, 0.45, 0.09 |
 | ECDSA sign, deterministic, verify | 0.11, 0.13, 0.14 | HSS (keygen, sign, verify) | 56, 107, 2.5 |
 | Ed25519 sign, verify (measured separately) | 0.13, 0.13 | XMSS^MT (keygen, sign, verify) | 50, 195, 1.4 |
+| Ed448 key from a seed, sign, verify (a 100-octet message; 2026-12-16, same kind of machine) | 0.28, 0.36, 0.71 | | |
 
-All 31 together: about 400 ms, of which the four HSS and XMSS^MT generation and signing tests are nearly all.
+All 33 together: about 400 ms, of which the four HSS and XMSS^MT generation and signing tests are nearly all.
 
 ## The FIPS mode
 
@@ -110,6 +112,7 @@ the error state or, where marked "always", on every call in the mode:
 | `p256`, `p384`, `p521` and `ffdhe` `SecretKey::public_key` | error state |
 | `mldsa::PublicKey::tr` | error state |
 | `ed25519::SecretKey::from_seed`, `sign` | error state; `from_seed` also when its pair-wise consistency test fails |
+| `ed448::SecretKey::from_seed`, `sign`, `sign_with_context` | the same |
 | `md5::md5` and `Md5` `finalize` | always |
 | `chacha::chacha20_block`, `Poly1305::new`, `Poly1305::finalize`, `poly1305`, `poly1305_key_gen` | always |
 | `x25519::x25519`, `x25519::SecretKey::public_key` | always |
@@ -159,6 +162,7 @@ module hash other than SHA-256, for one), or if another thread latches the error
 | `p256`, `p384`, `p521` `SecretKey::from_random_octets` | ECDH both ways with a fixed key pair (the scalar 2), same secret (footnote 2 there) |
 | `ffdhe::SecretKey::from_random_octets` | the same with a fixed exponent |
 | `ed25519::SecretKey::from_seed` | sign and verify; a failure panics, the function has no error to return |
+| `ed448::SecretKey::from_seed` | the same, under the empty context |
 | LMS, XMSS | key generation is refused |
 | RSA | the crate generates no RSA key |
 
@@ -172,6 +176,17 @@ FIPS 186-5 section 7 approves EdDSA as RFC 8032 specifies it, on edwards25519 wi
 crate builds that: signing as in section 7.6, and verification as in section 7.7 with the cofactored equation, refusing
 in addition a public key of small order. HashEdDSA (section 7.8), Ed25519ctx and Ed448 are not built, so there is
 nothing of theirs to test or refuse.
+
+### Ed448
+
+FIPS 186-5 section 7 approves EdDSA on edwards448 with SHAKE256 (section 7.1: "SHAKE256 (as specified in FIPS 202)
+shall be used"), a context of at most 255 octets, empty by default (sections 7.6 and 7.7). The crate builds that, and
+`ed448::verify` has the policy of Ed25519 (module documentation). It carries the same two self-tests and the same
+pair-wise test in `from_seed` as Ed25519, with the SHAKE256 test beneath both; this is not refused in the mode. The
+Ed448 tests were written by analogy with the Ed25519 ones: the text of IG 10.3.A Resolution 10 was read for Ed25519
+only (`docs/sources.md`), so that Ed448 falls under it is **unverified**. HashEdDSA (Ed448ph) is not built. No Ed448
+key is made by this crate from its own randomness, so FIPS 186-5 appendix A.2.3 applies to the caller's source, as for
+Ed25519.
 
 ### What the mode cannot see
 

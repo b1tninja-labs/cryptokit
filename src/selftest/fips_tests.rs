@@ -28,8 +28,8 @@ use crate::random::{Random, RandomError};
 use crate::rsa::{HashAlg, RsaPrivateKey};
 use crate::sha2::Sha256;
 use crate::{
-    aes, cbc, ecdsa, ed25519, ffdhe, gcm, hkdf, hmac, lms, mldsa, mlkem, p256, sha1, sha2, sha3,
-    xmss,
+    aes, cbc, ecdsa, ed448, ed25519, ffdhe, gcm, hkdf, hmac, lms, mldsa, mlkem, p256, sha1, sha2,
+    sha3, xmss,
 };
 
 const CHILD: &str = "CRYPTOKIT_FIPS_CHILD";
@@ -73,6 +73,7 @@ fn each_service_runs_its_self_test_before_first_use() {
     alone("each_service_runs_its_self_test_before_first_use", || {
         // a key made with the mode off, so that signing with it is what needs the signing test
         let ed_before = ed25519::SecretKey::from_seed([1; 32]);
+        let ed448_before = ed448::SecretKey::from_seed([1; 57]);
         fips::enable();
         assert!(TESTS.iter().all(|&test| !fips::passed(test)));
         // each step: what it is the first to need, then the service
@@ -111,6 +112,15 @@ fn each_service_runs_its_self_test_before_first_use() {
         });
         first(&[Test::Ed25519Sign], &|| {
             let _ = ed_before.sign(ed.message);
+        });
+        let x448 = &vectors::ED448;
+        let public = x448.public.try_into().unwrap();
+        let signature = x448.signature.try_into().unwrap();
+        first(&[Test::Ed448Verify], &|| {
+            ed448::verify(public, x448.message, signature).unwrap();
+        });
+        first(&[Test::Ed448Sign], &|| {
+            let _ = ed448_before.sign(x448.message);
         });
         let key = aes::Aes::new(&[1; 16]).unwrap();
         first(&[Test::AesEncrypt], &|| key.encrypt_block(&mut [0; 16]));
@@ -187,6 +197,11 @@ fn every_generated_key_pair_is_tested_before_it_is_returned() {
                 let _ = ed25519::SecretKey::from_seed([1; 32]);
             });
             assert!(fips::passed(Test::Ed25519Sign) && fips::passed(Test::Ed25519Verify));
+            assert!(!fips::passed(Test::Ed448Sign) && !fips::passed(Test::Ed448Verify));
+            tested("Ed448", &|| {
+                let _ = ed448::SecretKey::from_seed([1; 57]);
+            });
+            assert!(fips::passed(Test::Ed448Sign) && fips::passed(Test::Ed448Verify));
             tested("P-256", &|| {
                 let _ = p256::SecretKey::from_random_octets(&[1; 32]).unwrap();
             });
@@ -264,6 +279,10 @@ fn a_failed_pair_wise_test_blocks_every_operation() {
         let ed_public = ed.public.try_into().unwrap();
         let ed_signature = ed.signature.try_into().unwrap();
         let ed_key = ed25519::SecretKey::from_seed([1; 32]);
+        let x448 = &vectors::ED448;
+        let x448_public = x448.public.try_into().unwrap();
+        let x448_signature = x448.signature.try_into().unwrap();
+        let x448_key = ed448::SecretKey::from_seed([1; 57]);
         let l = &vectors::HSS_VERIFY;
         let mut lms_started = lms::Verifier::hss(l.public_key, l.signature).unwrap();
         lms_started.update(l.message);
@@ -410,6 +429,18 @@ fn a_failed_pair_wise_test_blocks_every_operation() {
             ed25519::verify(ed_public, ed.message, ed_signature),
         );
 
+        panics("Ed448 key from a seed", || {
+            ed448::SecretKey::from_seed([1; 57])
+        });
+        panics("Ed448 sign", || x448_key.sign(b"m"));
+        panics("Ed448 sign with a context", || {
+            x448_key.sign_with_context(b"c", b"m")
+        });
+        refused(
+            "Ed448 verify",
+            ed448::verify(x448_public, x448.message, x448_signature),
+        );
+
         refused("LMS", lms::verify(l.public_key, l.message, l.signature));
         let parsed = lms::HssPublicKey::parse(l.public_key).unwrap();
         refused("HSS public key", parsed.verify(l.message, l.signature));
@@ -460,6 +491,11 @@ fn the_pair_wise_tests_fail_for_keys_that_do_not_match() {
 
     let a = ed25519::SecretKey::from_seed([8; 32]);
     let b = ed25519::SecretKey::from_seed([9; 32]);
+    assert!(a.signs_for(&a.public_key()));
+    assert!(!a.signs_for(&b.public_key()));
+
+    let a = ed448::SecretKey::from_seed([8; 57]);
+    let b = ed448::SecretKey::from_seed([9; 57]);
     assert!(a.signs_for(&a.public_key()));
     assert!(!a.signs_for(&b.public_key()));
 }

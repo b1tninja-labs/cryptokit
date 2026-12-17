@@ -3,6 +3,12 @@
 ## Unreleased
 
 - Ed25519 (RFC 8032 PureEdDSA), feature `ed25519`, on by default: signing from a seed and verification.
+- Ed448 (RFC 8032 section 5.2 PureEdDSA, SHAKE256 with `dom4`), feature `ed448` (needs `sha3`), on by default and in
+  `full`: signing from a 57-octet seed, with an optional context of up to 255 octets, and verification with the same
+  policy as Ed25519 (canonical encodings, `S < L`, cofactored equation, a key of small order refused). Ed448ph is not
+  built. It has signing and verification self-tests (RFC 8032 section 7.4), so the FIPS mode allows it (FIPS 186-5
+  section 7); `selftest::TESTS` has two more entries. Tested against the RFC vectors, Wycheproof `ed448_test`, and an
+  independent Python model (`tests/data/ed448_differential.tsv`).
 - Weekly mutation testing and Miri runs, and tests for the gaps the first mutation run found.
 - `selftest` feature (in `full`): known-answer tests of the approved algorithms, run on demand, with a latched error
   state.

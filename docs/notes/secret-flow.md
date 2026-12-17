@@ -424,6 +424,23 @@ test behind it verifies a signature of a fixed message under the new public key,
 | `Point::encode` | projective coordinates of `[s]B`, `[r]B` | `inv(z)` by a public exponent, then octets | no | the result is published; the inverse of `Z`, which is not, is a guard |
 | `Point::decode`, `has_small_order`, `verify` | none | square root, range checks, equation | yes, VT | public key, signature and message |
 
+### `ed448`
+
+Added 2026-12-16, written against `ed25519` as the model, not carried from anywhere. Of the 24 branch sites, 22 are in
+`Point::decode`, `Point::has_small_order`, `dom4_prefix`, `verify_with_context` and `verify_unchecked`, which see public
+values only (the `?` of the FIPS-mode gate and of the context check included). One is in `from_seed` and reads the
+FIPS-mode switch; the pair-wise consistency test behind it verifies a signature of a fixed message under the new public
+key, so its verdict is public. One is the `?` of `sign_with_context` on the length of the context, which is public.
+
+| Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
+|---|---|---|---|---|
+| `SecretKey::from_seed` | seed | SHAKE256 to 114 octets, prune, `[s]B`, encode | no | the digest and `[s]B` are guards, the scalar and prefix are held in guards; the parameter copy of the seed is cleared, the caller's is theirs |
+| `SecretKey::sign`, `sign_with_context` | prefix, `s`, `r` | hash to `r`, `[r]B`, `(r + k s) mod L` | no | `message` and `context` lengths are public; the nonce digest, `r` as limbs and octets, `s`, `k s` and the point are guards |
+| `Point::mul`, `lookup` | scalar | 112 windows of four doublings and one complete addition; all 16 entries read, chosen by `mask` | no | the same operations for every scalar (`signing_performs_the_same_operations_for_every_secret`). The running point and the selected entry are guards; the table holds multiples of `B` or of a public key; the temporaries of `add` and `double` are not reached |
+| `reduce_wide`, `mul_add` | nonce, `s` | `Field<7>` multiply and add modulo `L`; a 912-bit input is three 448-bit parts weighted by `to_mont` once and twice | no | masked final subtraction in `mont.rs`; the parts, their intermediate forms, the sums and `k s` are guards |
+| `Point::encode` | projective coordinates of `[s]B`, `[r]B` | `inv(z)` by a public exponent, then octets | no | the result is published; the inverse of `Z`, which is not, is a guard |
+| `Point::decode`, `has_small_order`, `verify_unchecked` | none | square root, range checks, equation | yes, VT | public key, signature, context and message |
+
 ### `weier`, `p256`, `p384`, `p521` (macro `nist_curve_api`)
 
 `p521` (branch `groups`) is the same macro over `Field<9>`; the only additions are `$top_mask` (the seven high bits of the first
@@ -558,6 +575,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/ct.rs` | secret | 13 | 0 |
 | `src/ecdsa.rs` | secret | 48 | 0 |
 | `src/ed25519.rs` | secret | 18 | 0 |
+| `src/ed448.rs` | secret | 24 | 0 |
 | `src/error.rs` | public | - | 0 |
 | `src/ffdhe.rs` | secret | 31 | 1 |
 | `src/fips.rs` | public | - | 0 |
@@ -576,7 +594,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/p521.rs` | secret | 0 | 0 |
 | `src/random.rs` | public | - | 0 |
 | `src/rsa.rs` | secret | 134 | 4 |
-| `src/selftest.rs` | public | - | 28 |
+| `src/selftest.rs` | public | - | 30 |
 | `src/sha1.rs` | secret | 1 | 0 |
 | `src/sha2.rs` | secret | 0 | 0 |
 | `src/sha3.rs` | secret | 17 | 0 |

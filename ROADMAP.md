@@ -54,6 +54,7 @@ document; the section citations travel with the moved code and are recorded in `
 | [ok] | `pk.ffdhe`: the TLS finite-field groups | RFC 7919 | `tests/public_key.rs::ffdhe` |
 | [open] | `pk.modp`: the MODP groups SSH uses, the peer value range-checked (M4) | RFC 3526; RFC 8268 | `tests/public_key.rs::modp` |
 | [ok] | `pk.ed25519`: Ed25519 (PureEdDSA) keys from a seed, signing and cofactored verification; a public key of small order refused | RFC 8032 5.1; RFC 8463 3 | `tests/public_key.rs::ed25519` |
+| [ok] | `pk.ed448`: Ed448 (PureEdDSA, empty or given context) keys from a seed, signing and cofactored verification; a public key of small order refused | RFC 8032 5.2 | `tests/public_key.rs::ed448` |
 
 ## Post-quantum (M3)
 

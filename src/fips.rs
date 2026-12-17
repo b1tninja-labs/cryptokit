@@ -187,6 +187,12 @@ pub(crate) mod needs {
     pub(crate) const ED25519_SIGN: &[Test] = &[Test::Sha512, Test::Ed25519Sign];
     #[cfg(feature = "ed25519")]
     pub(crate) const ED25519_VERIFY: &[Test] = &[Test::Sha512, Test::Ed25519Verify];
+    #[cfg(feature = "ed448")]
+    pub(crate) const ED448_KEY: &[Test] = &[Test::Shake256, Test::Ed448Sign, Test::Ed448Verify];
+    #[cfg(feature = "ed448")]
+    pub(crate) const ED448_SIGN: &[Test] = &[Test::Shake256, Test::Ed448Sign];
+    #[cfg(feature = "ed448")]
+    pub(crate) const ED448_VERIFY: &[Test] = &[Test::Shake256, Test::Ed448Verify];
     #[cfg(feature = "ecc")]
     pub(crate) const ECDH: &[Test] = &[Test::Ecdh];
     #[cfg(feature = "ffdh")]
