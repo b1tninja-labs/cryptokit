@@ -698,7 +698,7 @@ fn h_into(parts: &[&[u8]], out: &mut [u8]) {
     for p in parts {
         s.absorb(p);
     }
-    s.finalize_xof().squeeze(out);
+    s.finalize_into(out);
 }
 
 /// Algorithm 14, `CoeffFromThreeBytes`: `None` is `⊥`.
@@ -779,34 +779,36 @@ fn expand_a(rho: &[u8; 32], k: usize, l: usize) -> Result<Vector> {
 fn rej_bounded_poly(seed: &Secret<[u8; 66]>, eta: i32, out: &mut Poly) -> Result<()> {
     let mut h = Shake256::new();
     h.absorb(&seed[..]);
-    let mut xof = h.finalize_xof();
-    let mut buf = Secret::new([0u8; 136]);
-    let mut pos = buf.len();
-    let mut drawn = 0usize;
-    let mut j = 0usize;
-    while j < N {
-        if pos == buf.len() {
-            if drawn >= REJ_BOUNDED_MAX_OCTETS {
-                return Err(Error::Invalid("ML-DSA RejBoundedPoly bound"));
+    // the state holds the secret seed: it is finished and wiped where it was built, also on the error return
+    h.finalize_xof_with(|xof| {
+        let mut buf = Secret::new([0u8; 136]);
+        let mut pos = buf.len();
+        let mut drawn = 0usize;
+        let mut j = 0usize;
+        while j < N {
+            if pos == buf.len() {
+                if drawn >= REJ_BOUNDED_MAX_OCTETS {
+                    return Err(Error::Invalid("ML-DSA RejBoundedPoly bound"));
+                }
+                xof.squeeze(&mut buf[..]);
+                drawn += buf.len();
+                pos = 0;
             }
-            xof.squeeze(&mut buf[..]);
-            drawn += buf.len();
-            pos = 0;
-        }
-        let b = buf[pos];
-        pos += 1;
-        if let Some(c) = coeff_from_half_byte(b & 15, eta) {
-            out[j] = c;
-            j += 1;
-        }
-        if j < N {
-            if let Some(c) = coeff_from_half_byte(b >> 4, eta) {
+            let b = buf[pos];
+            pos += 1;
+            if let Some(c) = coeff_from_half_byte(b & 15, eta) {
                 out[j] = c;
                 j += 1;
             }
+            if j < N {
+                if let Some(c) = coeff_from_half_byte(b >> 4, eta) {
+                    out[j] = c;
+                    j += 1;
+                }
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Algorithm 33, `ExpandS`: `(s1, s2)` from the 64-octet secret seed `rho'`.

@@ -252,7 +252,7 @@ fn sha512(parts: &[&[u8]]) -> Secret<[u8; 64]> {
     }
     let mut out = Secret::new([0u8; 64]);
     // the gate of the FIPS mode is at the public functions here, which require the SHA-512 self-test too
-    out.copy_from_slice(h.finalize_unchecked().as_bytes());
+    out.copy_from_slice(h.finalize_reset_unchecked().as_bytes());
     out
 }
 

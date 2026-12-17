@@ -389,13 +389,19 @@ impl KeyedHash {
         self
     }
 
-    fn finish(self) -> Node {
+    /// Finish in place and wipe the hasher, which is spent afterwards: nothing is moved, so a state that absorbed a
+    /// seed does not stay behind in the place it was moved from.
+    fn finish(&mut self) -> Node {
         let mut out = [0u8; MAX_N];
-        match self.engine {
-            Engine::Sha256(h) => out[..self.n].copy_from_slice(&h.finalize().as_bytes()[..self.n]),
-            Engine::Sha512(h) => out[..self.n].copy_from_slice(&h.finalize().as_bytes()[..self.n]),
-            Engine::Shake128(h) => h.finalize_xof().squeeze(&mut out[..self.n]),
-            Engine::Shake256(h) => h.finalize_xof().squeeze(&mut out[..self.n]),
+        match &mut self.engine {
+            Engine::Sha256(h) => {
+                out[..self.n].copy_from_slice(&h.finalize_reset().as_bytes()[..self.n]);
+            }
+            Engine::Sha512(h) => {
+                out[..self.n].copy_from_slice(&h.finalize_reset().as_bytes()[..self.n]);
+            }
+            Engine::Shake128(h) => h.finalize_into(&mut out[..self.n]),
+            Engine::Shake256(h) => h.finalize_into(&mut out[..self.n]),
         }
         out
     }
@@ -759,7 +765,7 @@ impl<'a> Verifier<'a> {
     }
 
     /// [`finish`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
-    pub(crate) fn finish_unchecked(self) -> Result<()> {
+    pub(crate) fn finish_unchecked(mut self) -> Result<()> {
         let params = self.params;
         let n = params.n;
         let mut m = self.hasher.finish();
@@ -1228,6 +1234,42 @@ impl<S: StateStore> PrivateKey<S> {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    /// `finish` wipes the hasher where it is, key and message included: a second `finish` is the hash of nothing.
+    #[test]
+    fn finish_leaves_the_hasher_wiped() {
+        for family in [
+            Family::Sha256,
+            Family::Sha256Trunc192,
+            Family::Sha512,
+            Family::Shake128,
+            Family::Shake256N64,
+            Family::Shake256N32,
+            Family::Shake256N24,
+        ] {
+            let mut h = KeyedHash::new(family, TWEAK_PRF, &[0x77; 32]);
+            h.update(&[0x5a; 40]);
+            let first = h.finish();
+            let fresh = |mut e: KeyedHash| e.finish();
+            let blank = |family: Family| {
+                let mut e = KeyedHash::new(family, TWEAK_PRF, &[]);
+                // a fresh engine without even the tweak block: build it as `new` does and finish it untouched
+                e.engine = match family {
+                    Family::Sha256 | Family::Sha256Trunc192 => Engine::Sha256(Sha256::new()),
+                    Family::Sha512 => Engine::Sha512(Sha512::new()),
+                    Family::Shake128 => Engine::Shake128(Shake128::new()),
+                    _ => Engine::Shake256(Shake256::new()),
+                };
+                fresh(e)
+            };
+            assert_ne!(first, blank(family), "{family:?}: the absorbed data counts");
+            assert_eq!(
+                h.finish(),
+                blank(family),
+                "{family:?}: nothing absorbed is left"
+            );
+        }
+    }
 
     /// A durable counter for the tests.
     struct Counter {

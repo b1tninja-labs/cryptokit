@@ -384,6 +384,14 @@ impl Core256 {
     }
 }
 
+impl Core256 {
+    /// Wipe the state and put `iv` back; the block is fresh after [`Core256::finish`].
+    fn reset(&mut self, iv: [u32; 8]) {
+        ct::zeroize_u32(&mut self.state);
+        self.state = iv;
+    }
+}
+
 impl Drop for Core256 {
     fn drop(&mut self) {
         ct::zeroize_u32(&mut self.state);
@@ -425,6 +433,14 @@ impl Core512 {
     }
 }
 
+impl Core512 {
+    /// Wipe the state and put `iv` back; the block is fresh after [`Core512::finish`].
+    fn reset(&mut self, iv: [u64; 8]) {
+        ct::zeroize_u64(&mut self.state);
+        self.state = iv;
+    }
+}
+
 impl Drop for Core512 {
     fn drop(&mut self) {
         ct::zeroize_u64(&mut self.state);
@@ -441,6 +457,14 @@ macro_rules! sha2 {
             /// `finalize` without the gate of the FIPS mode, for that mode's own self-tests.
             pub(crate) fn finalize_unchecked(mut self) -> Digest {
                 self.0.finish($out)
+            }
+
+            /// [`Hash::finalize_reset`] without the gate of the FIPS mode: finish where the hasher is, then wipe the
+            /// state and put the initial value back.
+            pub(crate) fn finalize_reset_unchecked(&mut self) -> Digest {
+                let d = self.0.finish($out);
+                self.0.reset($iv);
+                d
             }
         }
 
@@ -464,6 +488,12 @@ macro_rules! sha2 {
                 #[cfg(feature = "fips-mode")]
                 crate::fips::assert($core::NEEDS);
                 self.finalize_unchecked()
+            }
+
+            fn finalize_reset(&mut self) -> Digest {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::assert($core::NEEDS);
+                self.finalize_reset_unchecked()
             }
         }
     };
@@ -574,5 +604,41 @@ mod tests {
     fn sha512_t_ivs_match_the_generation_function() {
         assert_eq!(iv_for(b"256"), IV512_256);
         assert_eq!(iv_for(b"224"), IV512_224);
+    }
+
+    /// `finalize_reset` returns what `finalize` returns, at lengths around the block and padding boundaries of both
+    /// cores, and leaves the hasher as `new` makes it: the initial value in the state, nothing in the block buffer.
+    #[test]
+    fn finalize_reset_wipes_the_hasher_in_place() {
+        macro_rules! check {
+            ($ty:ident, $iv:expr, $core256:expr) => {
+                for len in [
+                    0usize, 1, 55, 56, 63, 64, 65, 111, 112, 119, 127, 128, 129, 200, 300,
+                ] {
+                    let data: alloc::vec::Vec<u8> =
+                        (0..len).map(|i| i.to_le_bytes()[0] ^ 0x5a).collect();
+                    let mut h = $ty::new();
+                    h.update(&data);
+                    let mut copy = h.clone();
+                    let want = copy.finalize_reset();
+                    assert_eq!(want, $ty::digest(&data), "{} {len}", stringify!($ty));
+                    assert_eq!(h.finalize(), want);
+                    assert_eq!(copy.0.state, $iv, "{} {len}: state", stringify!($ty));
+                    assert!(copy.0.block.is_fresh(), "{} {len}: block", stringify!($ty));
+                    assert_eq!(
+                        copy.finalize_reset(),
+                        $ty::digest(b""),
+                        "{} {len}: reuse",
+                        stringify!($ty)
+                    );
+                }
+            };
+        }
+        check!(Sha224, IV224, true);
+        check!(Sha256, IV256, true);
+        check!(Sha384, IV384, false);
+        check!(Sha512, IV512, false);
+        check!(Sha512_224, IV512_224, false);
+        check!(Sha512_256, IV512_256, false);
     }
 }

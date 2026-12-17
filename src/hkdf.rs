@@ -29,7 +29,7 @@ pub fn extract<H: Hash>(salt: &[u8], ikm: &[u8]) -> Digest {
 pub(crate) fn extract_unchecked<H: Hash>(salt: &[u8], ikm: &[u8]) -> Digest {
     let mut hmac = Hmac::<H>::new_unchecked(salt);
     hmac.update(ikm);
-    hmac.finalize_unchecked()
+    hmac.finalize_wiping_unchecked()
 }
 
 /// HKDF-Expand (RFC 5869, section 2.3): fill `okm` with output keying material.
@@ -72,7 +72,7 @@ pub(crate) fn expand_unchecked<H: Hash>(
         }
         m.update(info);
         m.update(&[counter]);
-        let t = m.finalize_unchecked();
+        let t = m.finalize_wiping_unchecked();
         chunk.copy_from_slice(&t.as_bytes()[..chunk.len()]);
         prev = Some(t);
     }

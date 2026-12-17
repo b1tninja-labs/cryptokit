@@ -570,7 +570,7 @@ fn prf(eta: usize, s: &[u8; 32], b: u8) -> Secret<[u8; 192]> {
     let mut h = Shake256::new();
     h.absorb(s);
     h.absorb(&[b]);
-    h.finalize_xof().squeeze(&mut out[..64 * eta]);
+    h.finalize_into(&mut out[..64 * eta]);
     out
 }
 
@@ -591,7 +591,7 @@ fn hash_g(parts: &[&[u8]]) -> Secret<[u8; 64]> {
     for p in parts {
         h.update(p);
     }
-    Secret::new(h.finalize())
+    Secret::new(h.finalize_reset())
 }
 
 fn hash_h(data: &[u8]) -> [u8; 32] {
@@ -825,7 +825,7 @@ fn decaps_internal<const K: usize>(p: ParameterSet, dk: &[u8], c: &[u8]) -> Secr
         let mut h = Shake256::new();
         h.absorb(z);
         h.absorb(c);
-        h.finalize_xof().squeeze(&mut *k_bar);
+        h.finalize_into(&mut *k_bar);
     }
     // For a rejected ciphertext `c'` is the encryption of a secret-dependent message: wiped like the rest.
     let c_prime = Secret::new(k_pke_encrypt::<K>(p, ek_pke, &m_prime, &r_prime));

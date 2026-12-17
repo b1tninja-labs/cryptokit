@@ -128,14 +128,16 @@ impl LmHash {
         self
     }
 
-    fn finish(self) -> Node {
+    /// Finish in place and wipe the hasher, which is spent afterwards: nothing is moved, so a state that absorbed a
+    /// seed does not stay behind in the place it was moved from.
+    fn finish(&mut self) -> Node {
         let mut out = [0u8; MAX_N];
-        match self.engine {
+        match &mut self.engine {
             Engine::Sha(h) => {
-                let digest = h.finalize();
+                let digest = h.finalize_reset();
                 out[..self.n].copy_from_slice(&digest.as_bytes()[..self.n]);
             }
-            Engine::Shake(h) => h.finalize_xof().squeeze(&mut out[..self.n]),
+            Engine::Shake(h) => h.finalize_into(&mut out[..self.n]),
         }
         out
     }
@@ -826,7 +828,7 @@ impl<'a> Verifier<'a> {
     }
 
     /// [`finish`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
-    pub(crate) fn finish_unchecked(self) -> Result<()> {
+    pub(crate) fn finish_unchecked(mut self) -> Result<()> {
         let q_hash = self.hasher.finish();
         check_root(&self.key, &self.sig, &q_hash)
     }
@@ -1569,6 +1571,31 @@ impl<S: StateStore> HssPrivateKey<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `finish` wipes the hasher where it is: whichever engine, a second `finish` is the hash of nothing.
+    #[test]
+    fn finish_leaves_the_hasher_wiped() {
+        for f in [
+            HashFunction::Sha256,
+            HashFunction::Sha256Trunc192,
+            HashFunction::Shake256N32,
+            HashFunction::Shake256N24,
+        ] {
+            let mut h = LmHash::new(f);
+            h.update(&[0x5a; 61]);
+            let first = h.finish();
+            assert_ne!(
+                first,
+                LmHash::new(f).finish(),
+                "{f:?}: the absorbed data counts"
+            );
+            assert_eq!(
+                h.finish(),
+                LmHash::new(f).finish(),
+                "{f:?}: nothing absorbed is left"
+            );
+        }
+    }
 
     struct Zero;
 

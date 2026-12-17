@@ -155,8 +155,8 @@ Left as they are in those files:
 * the working variables of SHA-1 and SHA-2, the temporaries of the AES S-box and `MixColumns`, and Poly1305's per-block
   limbs: wiping them means forcing registers to memory inside the inner loop;
 * the four-octet words of the AES key expansion and the eight-octet lane of KECCAK's absorb;
-* a hasher or keyed `Hmac` moved into `finalize(self)`: the place it was moved from may keep its block buffer (in LMS
-  and XMSS key derivation one that held a seed) or its keyed state;
+* (closed 2026-12-16, see "In-place finalizers" below) a hasher or keyed `Hmac` moved into `finalize(self)`: the place it
+  was moved from may keep its block buffer (in LMS and XMSS key derivation one that held a seed) or its keyed state;
 * LMS and XMSS chain values and ML-KEM's and ML-DSA's guarded arrays returned by value, and a `Poly1305` moved by value.
 
 **What safe Rust cannot guarantee**, and what therefore may remain:
@@ -378,10 +378,10 @@ Table lookups: none. `Backend::BitslicedConstantTime` matches the code. Early re
 | Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
 |---|---|---|---|---|
 | `Digest::eq` | digest | `ct::eq` | no | |
-| `Block::update`, `finish` | data (a key block, a PRF seed) | buffer by `used` and `total` | branches and indices on data length | public; `buf` wiped in `finish` and on drop |
+| `Block::update`, `finish` | data (a key block, a PRF seed) | buffer by `used` and `total` | branches and indices on data length | public; `buf` wiped in `finish` and on drop; `finish` also resets `total`, so a finished block is a fresh one |
 | `sha1::compress`, `compress256`, `compress512` | message words, state | rotates, xor, add, `Ch` and `Maj` as boolean expressions; `if $t >= 16` is a macro-expanded constant; `K256`/`K512` indexed by round number | no secret index | `w` wiped; `a..h` not (hygiene). `sha1` and the 512-bit function were read this time (the old note could only assume them alike). |
 | `Hmac::new` | key | `key.len() > block_len` chooses hash-then-pad; xor pads; pad buffer wiped | branch on key length | public length |
-| `Hmac::finalize`, `verify`, `mac` | key | `ct::eq` for `verify` | no | `inner` and `outer` hash states wipe on drop |
+| `Hmac::finalize`, `finalize_wiping`, `verify`, `mac` | key | `ct::eq` for `verify` | no | `finalize_wiping` finishes both hash states where they are and leaves them fresh; `finalize`, `verify` and `mac` go through it; the states also wipe on drop |
 | `hkdf::extract`, `expand` | PRK, IKM | `prk.len() < OUTPUT_LEN` check; counter loop `1..=255` zipped with `okm.chunks_mut`; `prev: Option<Digest>` | branches on lengths and the (public) loop count | `Digest` wipes on drop. |
 
 ### `mont` (`Field<N>`)
@@ -709,3 +709,60 @@ implementation in use and on the verdict of a self-test. Two compare a value tha
 signing randomness other than 32 zero octets with `ct::eq`, and the pair-wise consistency tests of ECDH, FFDH and
 ML-KEM compare two shared secrets with `ct::eq`; the branch is on the verdict, which is public. Each gated function
 that a self-test needs was split into a gate and an `_unchecked` body; the bodies are unchanged.
+
+## In-place finalizers (2026-12-16)
+
+The item left open in "Wiping of temporaries": a hasher or keyed `Hmac` that absorbed a seed or a key and was then moved
+into `finalize(self)`. The callee's copy was wiped by `Drop`; the place the value was moved from was not, and
+`Hmac::finalize` destructured `self` into two more locals. Whether the compiler passes a by-value argument by address or
+copies it is its choice, differs between debug and release, and cannot be seen from safe Rust.
+
+What changed (public additions only; every by-value function keeps its signature and result):
+
+* `Hash::finalize_reset(&mut self) -> Digest`, a provided method with overrides in `Sha1`, `Sha224` to `Sha512_256`: it
+  finishes where the hasher lies, wipes the state and puts the initial value back (`Block::finish` now also resets its
+  length counter, so the block is fresh). The provided body (`mem::replace` then `finalize`) is what an outside
+  implementation and `Md5` get; it wipes the copy it finishes and not the place it was moved from. `Hash::digest`
+  uses it.
+* `Hmac::finalize_wiping(&mut self)`: both hash states are finished in place and left fresh and unkeyed. The value must
+  not be used for another tag (it would compute a plain hash); key a new one or clone a keyed one first. `finalize`,
+  `verify` and `mac` use it, so the destructuring moves are gone. The FIPS gate is in `finalize_wiping`; the
+  `short_key` flag is left as it was.
+* `Sha3_*::finalize_reset(&mut self)`; `Shake128/256::finalize_into(&mut self, out)` and
+  `finalize_xof_with(&mut self, f)`, which hands the closure the output side in place and wipes the state afterwards
+  (on the closure's return; a panic unwinds through `Drop`, which wipes too). `Shake*` now holds its `Xof`, so no copy
+  of the sponge is made to start squeezing; `finalize_xof(self)` moves that field instead of cloning the sponge, which
+  also removes a second live copy. The one-shots (`sha3_256`, `shake256`, `Hash::digest`) use the in-place forms.
+
+Call sites moved to them: LMS `LmHash::finish` and XMSS `KeyedHash::finish` (now `&mut self`; every key-derivation, PRF
+and chain hash of both, verification included, because the type is shared); `hkdf::extract` and `expand` (the PRK and each
+block's keyed clone); `Hmac::new` for a key longer than the block; the HMAC of `fips::HmacSha*` that RFC 6979 uses; the
+SHA-512 of Ed25519 (`finalize_reset_unchecked`); ML-DSA `h_into` and `rej_bounded_poly` (the secret seed `rho'` stays in
+the sponge until the closure returns, and it is wiped on the error return as well); ML-KEM `prf`, `hash_g` and the
+implicit-rejection `J`. Left by value on purpose: ML-DSA `rej_ntt_poly`, `sample_in_ball`, ML-KEM `sample_ntt` (public
+seeds), the message pre-hash of HashML-DSA (public message), and the self-tests (public vectors).
+
+What a by-value move still copies, and what no safe-Rust test can see:
+
+* A caller that moves a hasher into `finalize(self)`, `Hmac::finalize` or `finalize_xof(self)` still gets whatever copy
+  the compiler makes; only the callee's copy is wiped. The in-place forms are the way to avoid it, and outside callers
+  (`tlskit`, `sshkit`) have to switch to them.
+* `Hmac::clone()` for HKDF-Expand and the TLS PRF is a copy of the keyed state by design; each clone is wiped by the
+  in-place finish, the original by `Drop`.
+* The returned `Digest` or `[u8; N]` is a by-value return of a secret-derived value (a `Digest` wipes on drop; a bare
+  array is the caller's). `Hmac::mac` and `Hash::digest` return one.
+* Wiping is still `fill(0)` plus `black_box` and a fence, not a volatile store; registers and spilled stack slots (the
+  compression working variables, the lanes `xor_in` builds) are not reached. A wipe cannot be read back from safe Rust:
+  the tests below check what the caller can observe, that the object the caller holds is fresh afterwards, not that a
+  stale copy elsewhere is gone.
+* The scan for dead stack and freed heap that the note describes needs `unsafe` and was not repeated.
+
+Tests (all inside `src/`, because they read private state): `hash::tests::the_provided_finalize_reset_...`,
+`sha1::tests::finalize_reset_wipes_the_hasher_in_place`, `sha2::tests::finalize_reset_wipes_the_hasher_in_place` (every
+type, lengths around both padding boundaries, initial value back, block fresh, reuse gives the hash of nothing),
+`sha3::tests::the_in_place_finishers_wipe_the_state` and `finalize_xof_with_wipes_after_the_closure` (state and position
+zero), `hmac::tests::finalize_wiping_leaves_no_keyed_state` (both states finish to the empty hash, short, exact-block and
+over-block keys) and `lms::tests::finish_leaves_the_hasher_wiped`, `xmss::tests::finish_leaves_the_hasher_wiped` (every
+engine). Removing the initial-value reset in `sha2` and the wipe in `sha3` once each made the `sha2`, `sha3`, `hmac`, `lms` and
+`xmss` tests fail (the last three through the finishers they call); the `hash` and `sha1` tests were not mutated. The branch-site and `ct::eq` counts of
+`tests/secret_flow.rs` did not change.

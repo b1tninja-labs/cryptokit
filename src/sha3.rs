@@ -278,11 +278,21 @@ macro_rules! sha3_hash {
             /// Pad, permute and return the digest.
             #[must_use]
             pub fn finalize(mut self) -> [u8; $out] {
+                self.finalize_reset()
+            }
+
+            /// Pad, permute and return the digest, in place: the state is wiped where it is and the value is a
+            /// fresh one afterwards. [`finalize`](Self::finalize) takes `self` by value, which the compiler may copy;
+            /// this moves nothing, so a state that absorbed a key or a seed does not stay in the place it was moved
+            /// from.
+            #[must_use]
+            pub fn finalize_reset(&mut self) -> [u8; $out] {
                 #[cfg(feature = "fips-mode")]
                 crate::fips::assert(crate::fips::needs::SHA3);
                 self.sponge.finish(SUFFIX_SHA3);
                 let mut out = [0u8; $out];
                 self.sponge.squeeze(&mut out);
+                self.sponge.wipe();
                 out
             }
         }
@@ -304,7 +314,7 @@ macro_rules! sha3_hash {
         pub fn $oneshot(data: &[u8]) -> [u8; $out] {
             let mut h = $name::new();
             h.update(data);
-            h.finalize()
+            h.finalize_reset()
         }
     };
 }
@@ -372,7 +382,7 @@ macro_rules! shake {
         $(#[$doc])*
         #[derive(Clone)]
         pub struct $name {
-            sponge: Sponge,
+            xof: Xof,
         }
 
         impl $name {
@@ -382,12 +392,12 @@ macro_rules! shake {
             /// A fresh state.
             #[must_use]
             pub const fn new() -> Self {
-                Self { sponge: Sponge::new($rate) }
+                Self { xof: Xof { sponge: Sponge::new($rate) } }
             }
 
             /// Absorb `data`.
             pub fn absorb(&mut self, data: &[u8]) {
-                self.sponge.absorb(data);
+                self.xof.sponge.absorb(data);
             }
 
             /// Pad with the SHAKE suffix, permute, and return the output side.
@@ -400,8 +410,26 @@ macro_rules! shake {
 
             /// [`finalize_xof`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
             pub(crate) fn finalize_xof_unchecked(mut self) -> Xof {
-                self.sponge.finish(SUFFIX_SHAKE);
-                Xof { sponge: self.sponge.clone() }
+                self.xof.sponge.finish(SUFFIX_SHAKE);
+                self.xof
+            }
+
+            /// Pad, permute and give `f` the output side, in place; then wipe the state, which is a fresh one
+            /// afterwards. [`finalize_xof`](Self::finalize_xof) moves the state into the [`Xof`], which the compiler
+            /// may copy; this moves nothing, so a state that absorbed a key or a seed is wiped where it was built.
+            pub fn finalize_xof_with<R>(&mut self, f: impl FnOnce(&mut Xof) -> R) -> R {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::assert(crate::fips::needs::SHA3);
+                self.xof.sponge.finish(SUFFIX_SHAKE);
+                let r = f(&mut self.xof);
+                self.xof.sponge.wipe();
+                r
+            }
+
+            /// Pad, permute, fill `out` and wipe the state, in place (see
+            /// [`finalize_xof_with`](Self::finalize_xof_with)).
+            pub fn finalize_into(&mut self, out: &mut [u8]) {
+                self.finalize_xof_with(|xof| xof.squeeze_unchecked(out));
             }
         }
 
@@ -421,7 +449,7 @@ macro_rules! shake {
         pub fn $oneshot(data: &[u8], out: &mut [u8]) {
             let mut h = $name::new();
             h.absorb(data);
-            h.finalize_xof().squeeze(out);
+            h.finalize_into(out);
         }
     };
 }
@@ -483,5 +511,59 @@ mod tests {
         }
         // The register has period 255 (Algorithm 5 reduces t mod 255).
         assert_eq!(rc(255 + 5), rc(5));
+    }
+
+    /// The in-place finishers give what the by-value ones give and leave a fresh, zero state in the place the
+    /// absorbed data was, which the by-value ones cannot show from outside.
+    #[test]
+    fn the_in_place_finishers_wipe_the_state() {
+        for len in [0usize, 1, 71, 72, 135, 136, 137, 168, 300] {
+            let data: alloc::vec::Vec<u8> = (0..len).map(|i| i.to_le_bytes()[0] ^ 0x3c).collect();
+            let mut h = Sha3_256::new();
+            h.update(&data);
+            let mut copy = h.clone();
+            let want = copy.finalize_reset();
+            assert_eq!(want, h.finalize(), "{len}: SHA3-256");
+            assert!(
+                copy.sponge.state.iter().all(|&l| l == 0) && copy.sponge.pos == 0,
+                "{len}: SHA3-256 state"
+            );
+            assert_eq!(copy.finalize_reset(), sha3_256(b""), "{len}: reuse");
+
+            let mut s = Shake256::new();
+            s.absorb(&data);
+            let mut by_value = [0u8; 200];
+            s.clone().finalize_xof().squeeze(&mut by_value);
+            let mut got = [0u8; 200];
+            s.finalize_into(&mut got);
+            assert_eq!(got, by_value, "{len}: SHAKE256");
+            assert!(
+                s.xof.sponge.state.iter().all(|&l| l == 0) && s.xof.sponge.pos == 0,
+                "{len}: SHAKE256 state"
+            );
+            let mut empty = [0u8; 16];
+            s.finalize_into(&mut empty);
+            let mut want_empty = [0u8; 16];
+            shake256(b"", &mut want_empty);
+            assert_eq!(empty, want_empty, "{len}: reuse");
+        }
+    }
+
+    /// The closure form wipes on the way out, whatever the closure returns, and hands back its result.
+    #[test]
+    fn finalize_xof_with_wipes_after_the_closure() {
+        let mut h = Shake128::new();
+        h.absorb(b"seed");
+        let first = h.finalize_xof_with(|xof| {
+            let mut a = [0u8; 8];
+            xof.squeeze(&mut a);
+            let mut b = [0u8; 8];
+            xof.squeeze(&mut b);
+            (a, b)
+        });
+        let mut both = [0u8; 16];
+        shake128(b"seed", &mut both);
+        assert_eq!([first.0, first.1].concat(), both);
+        assert!(h.xof.sponge.state.iter().all(|&l| l == 0));
     }
 }

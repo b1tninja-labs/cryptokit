@@ -93,6 +93,20 @@ fn compress(state: &mut [u32; 5], blocks: &[u8]) {
 impl Sha1 {
     /// `finalize` without the gate of the FIPS mode, for that mode's own self-tests.
     pub(crate) fn finalize_unchecked(mut self) -> Digest {
+        self.finish_digest()
+    }
+
+    /// [`Hash::finalize_reset`] without the gate of the FIPS mode: finish where the hasher is, then wipe the state and
+    /// put the initial value back.
+    pub(crate) fn finalize_reset_unchecked(&mut self) -> Digest {
+        let d = self.finish_digest();
+        ct::zeroize_u32(&mut self.state);
+        self.state = IV;
+        d
+    }
+
+    /// Pad, compress and return the digest; the block buffer is wiped, the state keeps the digest words.
+    fn finish_digest(&mut self) -> Digest {
         let state = &mut self.state;
         self.block.finish(8, |b| compress(state, b));
         let mut out = [0u8; 20];
@@ -130,6 +144,12 @@ impl Hash for Sha1 {
         crate::fips::assert(crate::fips::needs::SHA1);
         self.finalize_unchecked()
     }
+
+    fn finalize_reset(&mut self) -> Digest {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::assert(crate::fips::needs::SHA1);
+        self.finalize_reset_unchecked()
+    }
 }
 
 impl Drop for Sha1 {
@@ -145,4 +165,28 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
     let mut out = [0u8; 20];
     out.copy_from_slice(d.as_bytes());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `finalize_reset` returns what `finalize` returns, at lengths around the block and padding boundaries, and leaves
+    /// the hasher as `new` makes it: the state is the initial value and the block buffer holds nothing.
+    #[test]
+    fn finalize_reset_wipes_the_hasher_in_place() {
+        for len in [0usize, 1, 55, 56, 63, 64, 65, 119, 120, 128, 200] {
+            let data: alloc::vec::Vec<u8> = (0..len).map(|i| i.to_le_bytes()[0] ^ 0xa5).collect();
+            let mut h = Sha1::new();
+            h.update(&data);
+            let mut copy = h.clone();
+            let want = copy.finalize_reset();
+            assert_eq!(want, Sha1::digest(&data), "{len} octets");
+            assert_eq!(copy.state, IV, "{len} octets: state");
+            assert!(copy.block.is_fresh(), "{len} octets: block");
+            assert_eq!(h.finalize(), want);
+            // spent and reused: a fresh hash
+            assert_eq!(copy.finalize_reset(), Sha1::digest(b""));
+        }
+    }
 }

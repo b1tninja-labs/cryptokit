@@ -101,12 +101,23 @@ pub trait Hash: Clone {
     #[must_use]
     fn finalize(self) -> Digest;
 
+    /// Finish in place, return the digest and leave `self` a fresh state, as [`Hash::new`] makes it.
+    ///
+    /// Unlike [`Hash::finalize`] this does not move the hasher, so a hasher that absorbed a key or a seed ends up wiped
+    /// where the caller keeps it, whatever copies the compiler makes of a by-value argument. This crate's hashes
+    /// override it; the provided body moves the old state out and finishes that, which wipes the copy it finishes but
+    /// not the place it was moved from.
+    #[must_use]
+    fn finalize_reset(&mut self) -> Digest {
+        core::mem::replace(self, Self::new()).finalize()
+    }
+
     /// Hash `data` in one call.
     #[must_use]
     fn digest(data: &[u8]) -> Digest {
         let mut h = Self::new();
         h.update(data);
-        h.finalize()
+        h.finalize_reset()
     }
 }
 
@@ -167,11 +178,37 @@ impl<const N: usize> Block<N> {
         compress(&self.buf);
         ct::zeroize(&mut self.buf);
         self.used = 0;
+        // a finished block is a fresh one
+        self.total = 0;
     }
 }
 
 impl<const N: usize> Drop for Block<N> {
     fn drop(&mut self) {
         ct::zeroize(&mut self.buf);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    impl<const N: usize> Block<N> {
+        /// Whether this is what [`Block::new`] makes: nothing buffered, nothing counted, every octet zero.
+        pub(crate) fn is_fresh(&self) -> bool {
+            self.used == 0 && self.total == 0 && self.buf.iter().all(|&b| b == 0)
+        }
+    }
+
+    /// The provided `finalize_reset` (a hash outside this module's overrides) gives the digest and a fresh state.
+    #[cfg(feature = "md5")]
+    #[test]
+    fn the_provided_finalize_reset_gives_the_digest_and_a_fresh_state() {
+        use crate::md5::Md5;
+        let mut h = Md5::new();
+        h.update(b"abc");
+        let want = Md5::digest(b"abc");
+        assert_eq!(h.finalize_reset(), want);
+        assert_eq!(h.finalize_reset(), Md5::digest(b""));
     }
 }

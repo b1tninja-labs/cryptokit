@@ -247,7 +247,7 @@ macro_rules! module_hmac {
                 for part in parts {
                     hmac.update(part);
                 }
-                hmac.finalize().as_bytes().to_vec()
+                hmac.finalize_wiping().as_bytes().to_vec()
             }
 
             fn module_hash(&self) -> Option<ModuleHash> {
