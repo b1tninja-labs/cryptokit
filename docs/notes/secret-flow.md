@@ -680,6 +680,28 @@ polynomials `y`, `e`, `e1`, `e2`, `r`, the decrypted message `m'`, `K'` and `K-b
 * **Comparison functions:** `ct::eq`, `Digest::eq`, `Hmac::verify`, the GCM and ChaCha tag checks (CT); `rsa` verify (CT compare of public values); `Uint` `Ord`/`Eq` (VT);
   `PublicKey`'s derived `PartialEq` (VT, public); `ecdsa::verify`'s `x_matches_r` (array `==`, public).
 
+## GOST: `streebog` and `gost3410` (2026-12-19)
+
+Read against the questions below; the fingerprint rows are in the inventory.
+
+* **`streebog.rs`.** The S-box is applied by a masked scan over all 256 entries per byte (no secret-indexed table, so no
+  cache-line dependence), and the linear map `L` by 64 masked XORs of the matrix rows; the branches left are on the public
+  message length (buffering, padding) and on the output size. Streebog hashes secrets (HMAC key blocks, the KDF inputs),
+  so this matters; it costs speed (`docs/notes/gost.md` has the figure). The state, the block copy and the keyed pads are
+  wiped on drop and on `reset`.
+* **`gost3410.rs`, secret paths.** The private scalar, the nonce `k` and the VKO scalar `(m/q) UKM d mod q` meet only
+  `weier::Curve::mul` (fixed windows, CT) and `Field` Montgomery arithmetic (CT); `s = (r d + k e) mod q` is Montgomery
+  multiply and add. The branches on a secret are the range checks (`d` and `k` in `[1, q-1]`: a rejected draw reveals only
+  that it was rejected), the `r = 0` or `s = 0` refusal the standard orders (probability about `2^-250`), and the
+  zero-point result of the agreement (an attacker-chosen public key, the refusal is the specified outcome).
+* **`gost3410.rs`, public paths.** Verification uses the variable-time `mul_add_vartime` on public values. For the two
+  sets of cofactor 4 the public-key subgroup check is `in_subgroup_affine`, an affine double-and-add that **branches on the
+  point and the order, both public**: the complete projective formulas of `weier` are not complete on a group with a
+  point of order 2, and the check through them wrongly accepted such a point (found by
+  `tests/gost3410.rs::small_subgroup_public_keys_are_refused`, fixed in the same change). The engine is not changed.
+* **Secrets that leave the module** (`SecretKey`, `SharedSecret`) have a redacting `Debug` and a wiping `Drop`
+  (`tests/noleak.rs`); the intermediate limbs are in `Secret` or `SecretLimbs` guards.
+
 ## File inventory
 
 The fingerprint that ties this review to the source. `tests/secret_flow.rs::secret_dependent_branches_reviewed` recomputes
@@ -725,6 +747,8 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/ffdhe.rs` | secret | 34 | 1 |
 | `src/fips.rs` | public | - | 0 |
 | `src/gcm.rs` | secret | 35 | 1 |
+| `src/gost3410.rs` | secret | 109 | 1 |
+| `src/gost3410_params.rs` | public | - | 0 |
 | `src/hash.rs` | secret | 6 | 1 |
 | `src/hkdf.rs` | secret | 13 | 0 |
 | `src/hmac.rs` | secret | 10 | 2 |
@@ -755,6 +779,8 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/sha2.rs` | secret | 10 | 0 |
 | `src/sha3.rs` | secret | 17 | 0 |
 | `src/sshkdf.rs` | secret | 4 | 0 |
+| `src/streebog.rs` | secret | 10 | 0 |
+| `src/streebog_tables.rs` | public | - | 0 |
 | `src/tlsprf.rs` | secret | 6 | 0 |
 | `src/weier.rs` | secret | 75 | 1 |
 | `src/x25519.rs` | secret | 4 | 0 |

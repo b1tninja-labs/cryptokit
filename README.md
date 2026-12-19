@@ -56,6 +56,12 @@ Brainpool curves of RFC 5639 (feature `brainpool`), with SEC1 compressed points 
 X448 (feature `x448`). secp256k1 and the other SEC 2 curves are not built (their parameters are in no served
 specification). `docs/notes/ec-curves.md`.
 
+GOST (features `streebog` and `gost3410`): Streebog (GOST R 34.11-2012, RFC 6986) with HMAC, and GOST R 34.10-2012 and
+-2001 signatures (RFC 7091) over eight parameter sets, with the little-endian wire forms of RFC 9558, VKO, `KDF_TREE` and
+`KEG` (RFC 7836, RFC 9189) and the IKEv2 shared value (RFC 9385). Signing takes the caller's nonce; there is no
+deterministic mode. The hash is slow on purpose (no secret-indexed table). Kuznyechik, Magma, GOST R 34.11-94, the ASN.1
+forms and SM2, SM3 and SM4 are not built. `docs/notes/gost.md`.
+
 ## Develop
 
     cargo fmt --check

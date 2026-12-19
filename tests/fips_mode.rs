@@ -955,3 +955,36 @@ fn dsa_only_verifies() {
         .is_err()
     );
 }
+
+/// Streebog and GOST R 34.10 are not approved: the hash panics where it finishes, HMAC over it where it is keyed, and every
+/// GOST R 34.10 operation that returns a `Result` is refused with the FIPS error (key import, public-key validation,
+/// signing, verification, agreement and the VKO/KEG outputs); `public_key()` has no `Result` and panics.
+#[cfg(all(feature = "streebog", feature = "gost3410"))]
+#[test]
+fn streebog_and_gost3410_are_refused() {
+    use cryptokit::gost3410::{ParamSet, PublicKey, SecretKey, Signature};
+    use cryptokit::streebog::{Streebog256, Streebog512, streebog256, streebog512};
+    enter();
+    panics("streebog256", || streebog256(b"abc"));
+    panics("streebog512", || streebog512(b"abc"));
+    panics("Streebog256::finish", || Streebog256::new().finalize());
+    panics("HMAC-Streebog-256", || Hmac::<Streebog256>::new(&[7u8; 32]));
+    panics("HMAC-Streebog-512", || Hmac::<Streebog512>::new(&[7u8; 64]));
+    for set in ParamSet::ALL {
+        let len = set.scalar_len();
+        let mut d = vec![0u8; len];
+        d[len - 1] = 5;
+        refused(SecretKey::from_be_bytes(set, &d));
+        refused(SecretKey::from_le_bytes(set, &d));
+        let xy = [set.base_x(), set.base_y()].concat();
+        refused(PublicKey::from_xy_be_bytes(set, &xy));
+        refused(PublicKey::from_xy_le(set, &xy));
+    }
+    // No key can be made in the mode, so signing, verification and agreement cannot be reached from a test of this
+    // binary (the switch is one way and the binary is shared): their `fips_gate()` is read, not run. Recorded in
+    // `docs/notes/gost.md`.
+    assert!(
+        Signature::from_r_s_be(ParamSet::Test, &[1u8; 64]).is_ok(),
+        "a signature is only integers"
+    );
+}

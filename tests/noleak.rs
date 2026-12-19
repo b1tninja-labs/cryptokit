@@ -633,6 +633,31 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         Class::NoDebug,
         "Sha224 to Sha512_256: hash states",
     ),
+    (
+        "gost3410.rs",
+        "SecretKey",
+        Class::Secret,
+        "a GOST R 34.10 private scalar on any parameter set",
+    ),
+    (
+        "gost3410.rs",
+        "SharedSecret",
+        Class::Secret,
+        "a VKO or KEG output, a KDF output, the shared coordinate of the IKEv2 profile",
+    ),
+    ("gost3410.rs", "PublicKey", Class::Public, "a curve point"),
+    (
+        "gost3410.rs",
+        "Signature",
+        Class::Public,
+        "the integers r and s",
+    ),
+    (
+        "streebog.rs",
+        "Streebog",
+        Class::NoDebug,
+        "a hash state: absorbs the HMAC key pads and the secrets of the GOST KDFs",
+    ),
     ("weier.rs", "PublicKey", Class::Public, "a curve point"),
     (
         "weier.rs",
@@ -1203,6 +1228,7 @@ fn primitives(cov: &mut Coverage) {
         "Hmac gained a Debug: add it to this test"
     );
     assert!(!has_debug!(cryptokit::md4::Md4));
+    assert!(!has_debug!(cryptokit::streebog::Streebog256));
     assert!(!has_debug!(cryptokit::md2::Md2));
     assert!(!has_debug!(cryptokit::prf::HmacPrf<Sha256>));
     assert!(!has_debug!(cryptokit::sha1::Sha1));
@@ -1336,6 +1362,7 @@ fn no_secret_in_debug_or_error() {
     primitives(&mut cov);
     stateful_signature_keys(&mut cov);
     mldsa_keys(&mut cov);
+    gost_keys(&mut cov);
 
     // Every entry that holds a secret was built and looked at.
     let mut unexercised = Vec::new();
@@ -1401,6 +1428,9 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("mlkem.rs", "SharedSecret", Via("ct.rs", "Secret")),
     ("mldsa.rs", "MlDsaKey", Via("ct.rs", "Secret")),
     ("weier.rs", "SecretKey", Own),
+    ("gost3410.rs", "SecretKey", Own),
+    ("gost3410.rs", "SharedSecret", Own),
+    ("streebog.rs", "Streebog", Own),
     ("weier.rs", "SharedSecret", Own),
     ("ed25519.rs", "SecretKey", Via("ct.rs", "Secret")),
     ("ed448.rs", "SecretKey", Via("ct.rs", "Secret")),
@@ -1498,6 +1528,38 @@ fn the_drop_check_rejects_a_drop_that_does_not_wipe() {
         !has_wiping_drop("hmac.rs", "Hmac"),
         "Hmac has no Drop of its own"
     );
+}
+
+/// GOST R 34.10 private scalars and the agreement and derivation outputs.
+fn gost_keys(cov: &mut Coverage) {
+    use cryptokit::gost3410::{self, ParamSet};
+    for set in [ParamSet::Gc256A, ParamSet::Gc512A] {
+        let len = set.scalar_len();
+        let mut d = marked(60, len);
+        d[0] = 0; // below every q of the sets
+        let sk = gost3410::SecretKey::from_be_bytes(set, &d).unwrap();
+        let peer = gost3410::SecretKey::from_be_bytes(set, &{
+            let mut e = marked(61, len);
+            e[0] = 0;
+            e
+        })
+        .unwrap()
+        .public_key();
+        let z = gost3410::shared_x_le(&sk, &peer).unwrap();
+        let kek = gost3410::vko_256(&sk, &peer, &[1]).unwrap();
+        let z_bytes = z.as_bytes().to_vec();
+        let kek_bytes = kek.as_bytes().to_vec();
+        let marks: Marks = vec![
+            ("gost scalar", &d),
+            ("gost shared x", &z_bytes),
+            ("gost kek", &kek_bytes),
+        ];
+        assert_debug_clean("gost3410::SecretKey", &sk, &marks);
+        assert_debug_clean("gost3410::SharedSecret", &z, &marks);
+        assert_debug_clean("gost3410::SharedSecret (VKO)", &kek, &marks);
+        cov.hit("gost3410.rs", "SecretKey");
+        cov.hit("gost3410.rs", "SharedSecret");
+    }
 }
 
 fn mldsa_keys(cov: &mut Coverage) {

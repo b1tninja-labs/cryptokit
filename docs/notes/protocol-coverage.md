@@ -61,15 +61,15 @@ the policy-layer input. A deprecated or MUST NOT entry is still implemented unde
 | progress | 16 ED448 | DNSSEC, TLS, SSH (RFC 8709), X.509 (RFC 8410), WebAuthn/COSE | RFC 8032 | ok | | Other agent. Whether Ed448ph and the contexts are included was not checked. |
 | built | 18 MLDSA44 | DNSSEC (draft) | `draft-westerbaan-dnssec-mldsa-03` per registry | NONE for the DNS encoding | | The primitive is `mldsa`; only the DNS format is a draft that is not served. |
 | missing | 19 MTL-ML-DSA-44 | DNSSEC (draft) | `draft-kaizer-dnsop-ml-dsa-mtl-dnssec-05` per registry | NONE | unknown | Not served; cannot be sized. |
-| missing | 12 ECC-GOST (GOST R 34.10-2001) | DNSSEC (RFC 9906 deprecates it), TLS, X.509 | RFC 5832, RFC 4357 parameter sets, RFC 5831 (`rfc`) | ok | medium | In the GOST cluster below. |
-| missing | 23 ECC-GOST12 (GOST R 34.10-2012) | DNSSEC, TLS 1.2/1.3, IKEv2 | RFC 9558 (key and signature wire format: little-endian, curve paramSetA of RFC 7836), RFC 7091, RFC 7836 | ok | medium | GOST cluster. |
+| built (2026-12-19) | 12 ECC-GOST (GOST R 34.10-2001) | DNSSEC (RFC 9906 deprecates it), TLS, X.509 | RFC 5832, RFC 4357 parameter sets, RFC 5831 (`rfc`) | ok | medium | `gost3410` (the CryptoPro sets and the signature over them). **Not** with its digest GOST R 34.11-94 (RFC 5831), which is not built: a DNSSEC 12 signature cannot be checked end to end yet. |
+| built (2026-12-19) | 23 ECC-GOST12 (GOST R 34.10-2012) | DNSSEC, TLS 1.2/1.3, IKEv2 | RFC 9558 (key and signature wire format: little-endian, curve paramSetA of RFC 7836), RFC 7091, RFC 7836 | ok | medium | `gost3410` with `streebog`; the RFC 9558 example (key, DNSKEY, RRSIG, DS) is reproduced. |
 | missing | 17 SM2SM3 | DNSSEC (RFC 9563), TLS 1.3 (RFC 8998) | RFC 9563 cites GM/T 0003.2-2012 and ISO/IEC 14888-3 for SM2 and GM/T for SM3; RFC 8998 cites GB/T 32918, 32905, 32907 | NONE | medium | The RFCs describe only the DNS and TLS usage (RFC 8998 section 3.2.1 gives the default user ID). The algorithms are not served. |
 | built (2026-12-18) | 2 DH (RFC 2539, transaction security only) | TKEY | `iana_read dns-sec-alg-numbers` | partial | small | `dh` (generic FFDH). The RFC 2539 KEY layout itself is not built. |
 | out | 0 DELETE, 252 INDIRECT, 253/254 private, 255 reserved | DNSSEC | registry | | | Not algorithms. |
 
 DS digest types (`ds-rr-types`): 1 SHA-1 and 2 SHA-256 and 4 SHA-384 are **built**; 3 GOST R 34.11-94 (RFC 5831,
 deprecated by RFC 9906) is **missing**, `ok`, small-medium; 5 GOST R 34.11-2012 "Streebog" (RFC 6986, used by RFC 9558) is
-**missing**, `ok`, medium; 6 SM3 (RFC 9563) is **missing**, `NONE`. NSEC3 hashing is SHA-1 and **built**. TSIG uses
+**built** (2026-12-19, feature `streebog`); 6 SM3 (RFC 9563) is **missing**, `NONE`. NSEC3 hashing is SHA-1 and **built**. TSIG uses
 HMAC over MD5 and the SHA family, **built** through `hmac`.
 
 ## Hashes and XOFs
@@ -85,7 +85,7 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | missing | Whirlpool | no protocol found: an `rfc_search` for "Whirlpool" returned no RFC that uses it | none | NONE | | Treat as out unless the owner names a protocol. Not served either. |
 | missing | Tiger | IKEv2 `PRF_HMAC_TIGER` (deprecated, RFC 9395, "UNSPECIFIED" reference) | IKEv2 registry | NONE | small | |
 | missing | SM3 | DNSSEC DS 6, TLS 1.3 SM suites (RFC 8998), SM2 signatures | GB/T 32905-2016 per RFC 8998 | NONE | small | |
-| missing | Streebog (GOST R 34.11-2012, 256 and 512) | DNSSEC DS 5, TLS GOST (RFC 9189, RFC 9367), IKEv2 `PRF_HMAC_STREEBOG_512` (RFC 9385), X.509 | RFC 6986 | ok | medium | Table-driven in the RFC; a constant-time version is extra work when keyed through HMAC. |
+| built (2026-12-19) | Streebog (GOST R 34.11-2012, 256 and 512) | DNSSEC DS 5, TLS GOST (RFC 9189, RFC 9367), IKEv2 `PRF_HMAC_STREEBOG_512` (RFC 9385), X.509 | RFC 6986 | ok | medium | `streebog`: all RFC 6986 vectors; the S-box and `L` are applied without a secret-indexed table, so it is slow (about 1.5 MB/s, `docs/notes/gost.md`). |
 | missing | GOST R 34.11-94 (and the 28147-89 cipher it needs) | DNSSEC DS 3, old TLS/X.509 GOST | RFC 5831, RFC 5830, parameters in RFC 4357 | ok | medium | Deprecated. |
 | missing | BLAKE2b, BLAKE2s (keyed too) | Argon2 (RFC 9106), Noise-style protocols (unchecked) | RFC 7693 | ok | small | Prerequisite of Argon2. |
 | missing | BLAKE3 | no protocol found in the RFCs (one non-normative mention in RFC 9415) | none | NONE | | Out unless a protocol is named. |
@@ -103,7 +103,7 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | missing | GMAC (GCM with empty plaintext; reachable but not named or tested) | IKE `AUTH_AES_*_GMAC`, `ENCR_NULL_AUTH_AES_GMAC`, ESP/AH (RFC 4543) | SP 800-38D, RFC 4543 | ok | small | Reachable through `gcm` with empty data; no named API and no test. Not verified that nothing refuses empty input. |
 | missing | AES-XCBC-MAC-96, AES-XCBC-PRF-128 | IKE (`AUTH_AES_XCBC_96`, `PRF_AES128_XCBC`) | RFC 3566, RFC 4434 | ok | small | `aes`. |
 | missing | UMAC-32/64/96/128 | SSH (`umac-*` names not verified: no SSH registry served) | RFC 4418 | ok | medium | RFC 4418 section 1 says no intellectual property claims are made by the authors (read); not a clearance. |
-| missing | GOST MACs: CTR-OMAC (TLS), `HMAC_GOSTR3411` | TLS GOST (RFC 9189), IKE (RFC 9385) | RFC 9189, RFC 7836, RFC 9385 | ok | small | After Streebog and Kuznyechik. |
+| progress (2026-12-19) | GOST MACs: CTR-OMAC (TLS), `HMAC_GOSTR3411` | TLS GOST (RFC 9189), IKE (RFC 9385) | RFC 9189, RFC 7836, RFC 9385 | ok | small | `HMAC_GOSTR3411_2012_256/512` is `Hmac<Streebog256/512>`, with the RFC 7836 appendix B vectors, the TLS PRF and IKEv2 `prf+` over it. **CTR-OMAC, KExp15, KExp28147 and CNT-IMIT are not built** (they need Kuznyechik, Magma and 28147-89). |
 | missing | DES-MAC, KPDK-MD5 | IKE `AUTH_DES_MAC`, `AUTH_KPDK_MD5` (deprecated, reference "UNSPECIFIED") | IKEv2 registry | NONE | | Only DES-MAC is derivable once DES exists; no text. |
 
 ## Ciphers and AEAD
@@ -153,7 +153,7 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | missing, skipped 2026-12-18 (SEC 2 not served) | secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 | TLS groups 15 to 18, 20 (all marked discouraged) | SEC 2, not served | NONE | small each | General `a`. |
 | built 2026-12-18 for P224r1, P256r1, P320r1, P384r1, P512r1; the 160, 192 and `t1` curves are not | Brainpool P/R 256, 384, 512 (and 224, 160, 192, 320) | TLS 1.2 groups 26 to 28 (RFC 7027 per registry), TLS 1.3 groups 31 to 33 and signature schemes 0x081A to 0x081C (RFC 8734), IKE IDs 27 to 30 (RFC 6954), X.509, CMS | RFC 5639 (parameters, 6 verified errata), RFC 8734, RFC 6954 | ok | medium | General-`a` complete formulas in `weier`. The registries read list 256, 384, 512 for TLS and 224 to 512 for IKE; RFC 5639 has the rest. |
 | missing | Binary curves `sect163k1` to `sect571r1`, K-/B-233 to 571 | TLS groups 1 to 14 (discouraged or "N"), SSH nistk/nistb names (not verified) | SP 800-186 section C.2.4.1 and others (`nist`) | ok | large | New GF(2^m) arithmetic, constant-time carry-less multiply. Lowest priority. |
-| missing | GOST curves (`GC256A` to `GC512C`, `id-tc26-*`), VKO key agreement | TLS (RFC 9189 groups 34 to 40), IKE IDs 33, 34 (RFC 9385), DNSSEC 23 | RFC 7836, RFC 9189, RFC 9385 | ok | medium | GOST cluster. |
+| built (2026-12-19) | GOST curves (`GC256A` to `GC512C`, `id-tc26-*`), VKO key agreement | TLS (RFC 9189 groups 34 to 40), IKE IDs 33, 34 (RFC 9385), DNSSEC 23 | RFC 7836, RFC 9189, RFC 9385 | ok | medium | `gost3410::ParamSet` (eight sets: the test set, 256A, the CryptoPro A to C, 512A to 512C), VKO 256 and 512, KDF, KDF_TREE, KEG, the IKEv2 shared `x`. `id-tc26-gost-3410-2012-256-paramSetB to D` are the CryptoPro sets under another name (RFC 9189 table 2). |
 | missing | curveSM2, SM2 key exchange and encryption | TLS group 41 (RFC 8998), `curveSM2MLKEM768` (draft) | GM/T, not served | NONE | medium | |
 | missing | `bign-curve*` | TLS drafts (STB) | `draft-kalosha-stb-tls13`, not served | NONE | unknown | |
 | built | FFDHE groups (RFC 7919) | TLS | RFC 7919 | ok | | `ffdhe`. |
@@ -198,7 +198,7 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | built | Ed25519 (pure) | TLS, SSH, DNSSEC, X.509, WebAuthn EdDSA | RFC 8032 | ok | | `ed25519`. |
 | missing | Ed25519ctx, Ed25519ph | RFC 8032 section 5.1 variants | RFC 8032 | ok | small | `ed25519` says they are not here. |
 | progress | Ed448 (and Ed448ph) | TLS 0x0808, SSH (RFC 8709), DNSSEC 16 | RFC 8032 | ok | | Other agent. |
-| missing | GOST R 34.10-2001 and -2012 signatures | TLS, DNSSEC 12 and 23, X.509 | RFC 5832, RFC 7091, RFC 4357, RFC 7836 | ok | medium | GOST cluster. |
+| built (2026-12-19) | GOST R 34.10-2001 and -2012 signatures | TLS, DNSSEC 12 and 23, X.509 | RFC 5832, RFC 7091, RFC 4357, RFC 7836 | ok | medium | `gost3410`. The ASN.1 key and signature structures (RFC 4491, RFC 5832) are not built. |
 | missing | SM2 signature and encryption | TLS, DNSSEC 17, WebAuthn/FIDO registry (not opened) | GM/T, not served | NONE | medium | |
 | built | ML-DSA-44/65/87 and HashML-DSA | TLS 0x0904 to 0x0906, X.509 (RFC 9881), DNSSEC 18 | FIPS 204 | ok | | `mldsa`. |
 | missing | SLH-DSA (12 parameter sets: SHA-2 and SHAKE, 128/192/256, s and f) | TLS 0x0911 to 0x091C (draft), X.509, CMS | FIPS 205 (`nist`, 45 sections) | ok | large | Reuse `sha2`, `sha3`; hypertree and WOTS+ patterns from `xmss`. FIPS-approved, so the FIPS mode will want it. |

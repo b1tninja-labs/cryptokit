@@ -85,6 +85,23 @@ document; the section citations travel with the moved code and are recorded in `
 | [ok] | `pk.ecdsa_rfc6979`: the 50 vectors of RFC 6979 A.2.3 to A.2.7: the nonce, the derivation, the verification | RFC 6979 | `tests/ec_curves.rs::the_vector_file_has_the_fifty_vectors_of_the_appendix` |
 | [ok] | `pk.ecdsa_dnssec`: the DNSSEC forms: a DNSKEY's bare `X` then `Y` and an RRSIG's raw `r` then `s`, RFC 6605's two examples verify | RFC 6605 4, 6; RFC 4034 3.1.8.1 | `tests/ec_curves.rs::the_dnssec_examples_of_rfc_6605_verify_from_raw_xy_and_raw_rs` |
 | [ok] | `pk.ec_fips`: in the FIPS mode P-224 is approved with its own self-test, P-192 only verifies, the Brainpool curves and X448 are refused | FIPS 186-5 table 1; SP 800-131A rev. 2 table 2; SP 800-56A rev. 3 table 24 | `tests/fips_curves.rs::p224_is_approved_and_signs_with_the_module_hmac` |
+| [ok] | `hash.streebog`: GOST R 34.11-2012 "Streebog", 256 and 512 bits, through the `Hash` trait, the S-box applied without a secret-indexed table (feature `streebog`) | RFC 6986 6 to 10 | `tests/streebog.rs::rfc_6986_section_10_examples` |
+| [ok] | `mac.hmac_streebog`: `HMAC_GOSTR3411_2012_256` and `_512`, the TLS PRF and IKEv2 `prf+` over them | RFC 7836 4.1 and appendix B; RFC 9385 | `tests/streebog.rs::rfc_7836_appendix_b_hmac` |
+| [ok] | `pk.gost3410.params`: the eight parameter sets (RFC 7836 256A, 512A to 512C and the CryptoPro sets and test set of RFC 4357), extracted from the served text by script; `p` and `q` prime, base point on the curve, `q G = O`, the Hasse interval, the cofactor, the Edwards maps | RFC 7836 appendix A; RFC 4357 11.4; RFC 7091 7.1 | `tests/gost3410.rs::every_parameter_set_is_a_curve_of_prime_order_subgroup` |
+| [ok] | `pk.gost3410.edwards`: the two sets RFC 7836 gives as twisted Edwards curves map to the Weierstrass constants the crate uses | RFC 7836 2.4, appendix A | `tests/gost3410.rs::edwards_forms_map_to_the_weierstrass_constants` |
+| [ok] | `pk.gost3410.sign`: GOST R 34.10-2012 and -2001 signing (a caller's nonce) and verification, every set; the RFC 7091 section 7 example | RFC 7091 6, 7 | `tests/gost3410.rs::rfc_7091_section_7_example` |
+| [ok] | `pk.gost3410.differential`: 48 signatures from an independent Python implementation, every set, with the key and signature wire forms | RFC 7091 6 | `tests/gost3410.rs::differential_table_from_the_python_oracle` |
+| [ok] | `pk.gost3410.dnssec`: the RFC 9558 example: key tag, DNSKEY `x` then `y` little-endian, RRSIG `s` then `r`, the signature and the DS digest reproduced | RFC 9558 2.2, 3.1, 4.1; RFC 4034 B | `tests/gost3410.rs::rfc_9558_dnssec_example` |
+| [ok] | `pk.gost3410.vko`: `VKO_GOSTR3410_2012_256` and `_512`, the shared `x` of IKEv2 | RFC 7836 4.3 and errata 6197 to 6201; RFC 9385 | `tests/gost3410.rs::rfc_7836_appendix_b_vko` |
+| [ok] | `pk.gost3410.kdf`: `KDF_GOSTR3411_2012_256` and `KDF_TREE_GOSTR3411_2012_256` | RFC 7836 4.4, 4.5, appendix B | `tests/gost3410.rs::rfc_7836_appendix_b_kdf` |
+| [ok] | `pk.gost3410.keg`: `KEG` of the TLS 1.2 profile on a 256-bit and a 512-bit cofactor-4 set | RFC 9189 8.3.1, appendix A.1.3 | `tests/gost3410.rs::rfc_9189_appendix_a_keg` |
+| [ok] | `pk.gost3410.subgroup`: a public key outside the subgroup of order `q` (the points of order 2, 4 of the cofactor-4 sets) is refused | RFC 7836 4.3 erratum 6201 | `tests/gost3410.rs::small_subgroup_public_keys_are_refused` |
+| [ok] | `pk.gost3410.refusals`: a zero or oversized nonce, scalar, `r` or `s`, a short or long digest, an off-curve key, coordinates above `p` | RFC 7091 6 | `tests/gost3410.rs::bad_inputs_are_refused` |
+| [ok] | `pk.gost3410.fips`: Streebog and GOST R 34.10 are refused in the FIPS mode and by `Policy::FIPS` | docs/notes/gost.md | `tests/fips_mode.rs::streebog_and_gost3410_are_refused` |
+| [open] | `hash.gost94`: GOST R 34.11-94 and the 28147-89 cipher, DNSSEC 12 and DS 3 (deprecated) | RFC 5831; RFC 5830; RFC 4357 11.2 | `tests/gost3410.rs::gost_r_34_11_94_and_28147_89` |
+| [open] | `pk.gost3410.asn1`: the ASN.1 key and signature structures | RFC 4491; RFC 5832 | `tests/gost3410.rs::gost_asn1_forms` |
+| [open] | `pk.gost.key_export`: KExp15, KExp28147, CPDiversify, CTR-OMAC, CNT-IMIT (need Kuznyechik, Magma, 28147-89) | RFC 9189 | `tests/gost3410.rs::gost_key_export_and_ctr_omac` |
+| [open] | `pk.sm2`: SM2, SM3, SM4 (no source served) | GM/T, not served | `tests/gost3410.rs::sm2_sm3_sm4` |
 | [open] | `pk.secp256k1`: secp256k1 (base point and order are in no served specification) | SEC 2 (not served); SP 800-186 H.2 | `tests/ec_curves.rs::secp256k1` |
 | [open] | `pk.secp_small_curves`: secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 (the same reason) | SEC 2 (not served) | `tests/ec_curves.rs::secp_small_koblitz_curves` |
 

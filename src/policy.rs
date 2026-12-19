@@ -33,18 +33,18 @@ macro_rules! bit_set {
     ($(#[$meta:meta])* $set:ident of $item:ident) => {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub struct $set(u32);
+        pub struct $set(u64);
 
         impl $set {
             /// The empty set.
             pub const NONE: Self = Self(0);
             /// Every member, present and future.
-            pub const ALL: Self = Self(u32::MAX);
+            pub const ALL: Self = Self(u64::MAX);
 
             /// The set of exactly `items`.
             #[must_use]
             pub const fn of(items: &[$item]) -> Self {
-                let mut bits = 0u32;
+                let mut bits = 0u64;
                 let mut i = 0;
                 while i < items.len() {
                     bits |= 1 << (items[i] as u32);
@@ -139,6 +139,8 @@ pub enum Alg {
     Des,
     /// Triple DES (the TDEA of SP 800-67 Rev. 2), withdrawn.
     TripleDes,
+    /// GOST R 34.10-2012 and GOST R 34.10-2001 signatures, and the VKO key agreement over them.
+    Gost3410,
 }
 
 bit_set! {
@@ -199,6 +201,10 @@ pub enum HashId {
     Blake2s224,
     /// `BLAKE2s` with a 256-bit output.
     Blake2s256,
+    /// GOST R 34.11-2012 with a 256-bit output (RFC 6986).
+    Streebog256,
+    /// GOST R 34.11-2012 with a 512-bit output (RFC 6986).
+    Streebog512,
 }
 
 /// How a [`crate::hash::Hash`] is named to a policy. A hash of this crate whose output and block lengths equal another's
@@ -270,6 +276,22 @@ pub enum Curve {
     BrainpoolP384r1,
     /// brainpoolP512r1 (RFC 5639).
     BrainpoolP512r1,
+    /// The GOST R 34.10-2001 test parameter set (RFC 4357 section 11.4, RFC 7091 section 7.1).
+    GostTest,
+    /// `id-tc26-gost-3410-2012-256-paramSetA` (RFC 7836), GC256A of RFC 9189.
+    Gost256A,
+    /// `id-GostR3410-2001-CryptoPro-A-ParamSet` (RFC 4357), GC256B of RFC 9189.
+    Gost256B,
+    /// `id-GostR3410-2001-CryptoPro-B-ParamSet` (RFC 4357), GC256C of RFC 9189.
+    Gost256C,
+    /// `id-GostR3410-2001-CryptoPro-C-ParamSet` (RFC 4357), GC256D of RFC 9189.
+    Gost256D,
+    /// `id-tc26-gost-3410-12-512-paramSetA` (RFC 7836), GC512A of RFC 9189.
+    Gost512A,
+    /// `id-tc26-gost-3410-12-512-paramSetB` (RFC 7836), GC512B of RFC 9189.
+    Gost512B,
+    /// `id-tc26-gost-3410-2012-512-paramSetC` (RFC 7836), GC512C of RFC 9189.
+    Gost512C,
 }
 
 /// The curves the FIPS mode and [`Policy::FIPS`] approve for ECDSA signature generation: P-224, P-256, P-384 and P-521
@@ -420,7 +442,8 @@ impl Policy {
             .without(Alg::RsaPkcs1Raw)
             .without(Alg::ChaCha20Poly1305)
             .without(Alg::Des)
-            .without(Alg::TripleDes),
+            .without(Alg::TripleDes)
+            .without(Alg::Gost3410),
         sign_hashes: FIPS_SIGN_HASHES,
         verify_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
         mac_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),

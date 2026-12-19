@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **GOST** (feature `streebog`, feature `gost3410`, both in `default` and `full`; owner rule of 2026-12-16). `streebog`: GOST
+  R 34.11-2012, 256 and 512 bits, `Hash` (so `Hmac<Streebog256>` is `HMAC_GOSTR3411_2012_256`, and PBKDF2, the TLS PRF and IKEv2
+  `prf+` work over it); every vector of RFC 6986 section 10 and the HMAC, TLS PRF and `prf+` vectors of RFC 7836 appendix B.
+  The S-box and the linear map are applied without a secret-indexed table, so the hash is slow (about 1.5 MB/s). `gost3410`:
+  GOST R 34.10-2012 and -2001 over `weier` (unchanged) with eight parameter sets extracted from the served RFC text by
+  `tools/gen_gost_constants.py`; signing with a caller's nonce, verification, the little-endian public key and three
+  signature byte orders (`s` then `r` big-endian: RFC 4490, RFC 5933 and the RFC 9558 example, reproduced; `r` then `s`
+  big-endian: RFC 7091; `r` then `s` little-endian: RFC 9367, **no published vector used**); VKO 256 and 512, `KDF_GOSTR3411_2012_256`, `KDF_TREE`, `KEG`
+  and the IKEv2 shared `x`. Evidence: RFC 7091 section 7, the RFC 9558 DNSSEC example (key tag, DNSKEY, RRSIG, DS), RFC 7836
+  appendix B (VKO 256 and 512, KDF, KDF_TREE), RFC 9189 appendix A (two KEG examples, one on a cofactor-4 set), 48 signatures,
+  15 agreements and 5 zero-`s` cases from a Python implementation, and a mutation table (`docs/notes/gost.md`).
+  Not built: GOST R 34.11-94 and GOST 28147-89 (texts served, no time), Kuznyechik, Magma, MGM and the key exports that need
+  them, the ASN.1 forms, SM2, SM3, SM4 (no source served; checked again 2026-12-19).
+  - `policy`: `Alg::Gost3410`, `HashId::{Streebog256, Streebog512}`, `Curve::{GostTest, Gost256A..D, Gost512A..C}`; the
+    `bit_set!` sets are now 64 bits wide (`u64`). `Policy::FIPS` leaves GOST out; `fips-mode` refuses all of it.
+  - Found by the tests: the complete formulas of `weier` are not complete on a group with a point of order 2, so the
+    subgroup check of a public key through them accepted an order-2 point on the two cofactor-4 sets; those sets now check
+    `q Q = O` with affine arithmetic that handles the exceptional cases (`weier.rs` is unchanged).
 - **Hashes and derivations protocols use** (owner rule of 2026-12-16, each its own feature, on by default except the legacy
   two): `md4` and `md2` (legacy, in `full` only; RFC 1320 and RFC 1319 with its erratum 555); `blake2` (RFC 7693,
   `Blake2b<NN>` and `Blake2s<NN>` for any output length, keyed, implementing `Hash`); `pbkdf2` (PBKDF2 over any `Hash`

@@ -66,6 +66,11 @@ pub mod ffdhe;
 pub mod fips;
 #[cfg(feature = "gcm")]
 pub mod gcm;
+#[cfg(feature = "gost3410")]
+pub mod gost3410;
+#[cfg(feature = "gost3410")]
+#[rustfmt::skip]
+mod gost3410_params;
 pub mod hash;
 #[cfg(feature = "hkdf")]
 pub mod hkdf;
@@ -128,6 +133,11 @@ pub mod sha2;
 pub mod sha3;
 #[cfg(feature = "sshkdf")]
 pub mod sshkdf;
+#[cfg(feature = "streebog")]
+pub mod streebog;
+#[cfg(feature = "streebog")]
+#[rustfmt::skip]
+mod streebog_tables;
 #[cfg(feature = "tlsprf")]
 pub mod tlsprf;
 #[cfg(feature = "ecc")]

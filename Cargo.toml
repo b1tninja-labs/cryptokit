@@ -18,8 +18,8 @@ include = ["/src/**/*", "/README.md", "/LICENSE", "/Cargo.toml"]
 # `--all-features`: without the legacy features their tests are not built.
 [features]
 # SHA-1 and MD5 are legacy and never on by default (AGENTS.md invariant 9).
-default = ["sha2", "sha3", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "ctr", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss"]
-full = ["sha1", "sha2", "sha3", "md5", "md4", "md2", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "des", "ctr", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "bignum", "rsa", "ffdh", "dsa", "x25519", "ed25519", "ed448", "ecc", "ecc-p192", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "selftest"]
+default = ["sha2", "sha3", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "ctr", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "streebog", "gost3410"]
+full = ["sha1", "sha2", "sha3", "md5", "md4", "md2", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "des", "ctr", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "bignum", "rsa", "ffdh", "dsa", "x25519", "ed25519", "ed448", "ecc", "ecc-p192", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "streebog", "gost3410", "selftest"]
 sha1 = []
 sha2 = []
 sha3 = []
@@ -72,6 +72,11 @@ mlkem = ["sha3"]
 mldsa = ["sha2", "sha3"]
 lms = ["sha2", "sha3"]
 xmss = ["lms", "sha2", "sha3"]
+# GOST R 34.11-2012 "Streebog" (RFC 6986), and GOST R 34.10-2012 / -2001 signatures and VKO key agreement (RFC 7091, RFC 7836,
+# RFC 9558, RFC 4357) on the Weierstrass engine. Neither is approved by FIPS; a protocol uses them, so they are in `default`.
+streebog = []
+# gost3410 takes the Weierstrass engine of `ecc` (`src/weier.rs`) and HMAC for the KDFs.
+gost3410 = ["ecc", "streebog", "hmac"]
 # Known-answer self-tests of the enabled algorithms and a latched error state. Not on by default.
 selftest = []
 # Opt-in gating on those self-tests, entered at run time with `cryptokit::fips::enable`. It is NOT a FIPS 140-3

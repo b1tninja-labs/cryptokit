@@ -135,3 +135,22 @@ Everything but the oracle set is a published value, read through `primarysource`
 The Wycheproof files `aes_ccm_test`, `aes_cmac_test`, `aes_kwp_test` and `aes_wrap_test` were moved from `excluded` to
 `run` in `tests/data/wycheproof/manifest/cipher.tsv`; they are the upstream bytes (their SHA-256 is the pin of
 `UPSTREAM.tsv`). Wycheproof has no DES, Triple DES or CTS file at that commit.
+
+## GOST (2026-12-19)
+
+| Vector | Where | Count | Source |
+|---|---|---|---|
+| Streebog-256 and -512 | `tests/streebog.rs::rfc_6986_section_10_examples` | 4 digests (the two messages of 63 and 72 octets, each at 256 and 512 bits) | RFC 6986 section 10. Printed high-order octet first; the test reverses them |
+| `HMAC_GOSTR3411_2012_256` and `_512` | `tests/streebog.rs::hmac_cases::rfc_7836_appendix_b_hmac` | 2 | RFC 7836 appendix B (examples 1 and 2) |
+| TLS PRF and IKEv2 `prf+` over `HMAC_GOSTR3411` | `tests/streebog.rs::hmac_cases` | 4 (the TLS PRF, examples 3 and 4; `prf+`, examples 5 and 6) | RFC 7836 appendix B |
+| GOST R 34.10-2012 signature | `tests/gost3410.rs::rfc_7091_section_7_example` | 1 (`d`, `Q`, `e`, `k`, `r`, `s`, public key) | RFC 7091 section 7 |
+| RFC 9558 DNSSEC example | `tests/gost3410.rs::rfc_9558_dnssec_example` | 1 key tag, 1 DNSKEY, 1 RRSIG (with the example's `k`), 1 DS digest | RFC 9558 sections 2.2, 3.1, 4.1; the signed data is built by hand from the RRSIG fields and the MX RR (RFC 4034) |
+| VKO 256 and 512 on `GC512A`, both directions | `tests/gost3410.rs::rfc_7836_appendix_b_vko` | 4 | RFC 7836 appendix B (examples 7 and 8) |
+| `KDF_GOSTR3411_2012_256`, `KDF_TREE` | `tests/gost3410.rs::rfc_7836_appendix_b_kdf` | 3 (one `KDF_GOSTR3411_2012_256`, two blocks of `KDF_TREE`) | RFC 7836 appendix B (examples 9 and 10) |
+| KEG | `tests/gost3410.rs::rfc_9189_appendix_a_keg` | 2 examples, each client and server side, and one `K_EXP` | RFC 9189 appendix A.1.3.1 (`GC256B`, KEG_256) and A.1.3.2 (`GC512C`, cofactor 4) |
+| Signatures, every set | `tests/data/gost3410_oracle.txt` (`tools/gost_oracle.py`) | 48 (6 per set, 8 sets) | **Oracle, not published**: Python integers, the constants parsed from the served RFC text |
+| Shared point and zero-`s` digests | `tests/data/gost3410_extra_oracle.txt` | 15 and 5 | the same oracle |
+| Points outside the subgroup of order `q` | `tests/data/gost3410_small_subgroup.txt` | 12 (6 per cofactor-4 set: full-group and torsion points) | the same oracle |
+
+Wycheproof has no GOST file. The IKE vectors of RFC 9385 appendix A, the TLS 1.3 vectors of RFC 9367 and the DNSSEC example of
+RFC 5933 are not used (the last needs GOST R 34.11-94).

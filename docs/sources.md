@@ -203,3 +203,33 @@ means a value computed by Python `cryptography` 46.0.7 over OpenSSL 3.5.6, used 
 values in `tests/data/oracle_des_modes.tsv` are oracle values, not published ones; CMAC over Triple DES has no
 published vector in the served corpus (SP 800-38B appendix D is a link). SP 800-38C section 6.2 step 1 returns INVALID when
 `Clen <= Tlen`; RFC 3610 section 2.1 allows an empty message and so does this crate (`ccm` module documentation).
+
+## GOST: Streebog and GOST R 34.10 (2026-12-19)
+
+Read through `rfc_read`, `rfc_errata` and, for the long tables and the vectors, the served corpus text itself
+(`D:\reference\rfc\mirror\rfc`), which `tools/gen_gost_constants.py` and `tools/gost_oracle.py` parse. The constants of
+`src/streebog_tables.rs` and `src/gost3410_params.rs` are **generated from that text**, not typed; the generator also
+verifies every curve with Python integers (`p` and `q` prime, base point on the curve, `q G = O`, `q` divides the group order,
+the Hasse bound, the Edwards-to-Weierstrass maps, and that `XchA` is `CryptoPro-A` and `XchB` is `CryptoPro-C`).
+
+| Document | Read | Used for |
+|---|---|---|
+| RFC 6986 (GOST R 34.11-2012; no errata) | §5 to §10 whole: `Pi`, `Tau`, the matrix `A`, the constants `C[1..12]`, the IV, `E`, `g_N`, the padding and the finish, and the two examples with their 256 and 512 bit digests | `streebog`. The RFC prints values high-order octet first, the digest is the printed value reversed |
+| RFC 7091 (GOST R 34.10-2012; no errata) | §6.1, §6.2 (signing and verification), §7 (the example: `d`, `Q`, `e`, `k`, `r`, `s` and the test curve) | `gost3410` signing, verification, the vector of `tests/gost3410.rs::rfc_7091_section_7_example` |
+| RFC 7836 (GOST VKO, KDF, parameter sets) | §3 (little-endian point coordinates), §4.1 (HMAC), §4.3 (VKO 256 and 512), §4.4 (`KDF_TREE`), §4.5 (`KDF_GOSTR3411_2012_256`), appendix A (the parameter sets: 512A, 512B, 512C and 256A with their Edwards forms), appendix B (examples 1 to 10: the HMAC, TLS PRF and `prf+` vectors, VKO on `GC512A`, the KDFs; example 11, the key export `KEK_e`, is not built). **Errata 6197 to 6201 are verified and are applied**: `K = (m/q * (UKM * d mod q)) * Q` with `m/q` an integer multiplier outside the reduction (6198, 6199), the zero point is never hashed (6197), the peer's point is checked on the curve (6200, 6201) | `streebog` HMAC, `gost3410` VKO, KDF, parameter sets |
+| RFC 4357 (CryptoPro parameters; errata 1467, 1473, 5927, 5928 are editorial or about the ASN.1 of the 94 and 2001 key parameters, none changes a number) | §11.4 (GOST R 34.10-2001 parameter sets: test, A, B, C, XchA, XchB, as `a`, `b`, `p`, `q`, `x`, `y`) | the CryptoPro sets. §11.2 (the 28147-89 S-boxes) and the rest were **not read** |
+| RFC 9558 (GOST in DNSSEC; no errata) | §2 (the key: `x` then `y` little-endian), §2.2 (the DNSKEY example and the PKCS #8 private key), §3.1 (the RRSIG example), §4.1 (the DS example) | `tests/gost3410.rs::rfc_9558_dnssec_example`: the example's key tag, DNSKEY, RRSIG (with the example's `k`) and DS digest are reproduced. The private key is **little-endian** in that PKCS #8 and the RRSIG is `s` then `r` big-endian: both established by the vector, not stated by the RFC text I read |
+| RFC 5933 (GOST in DNSSEC, 12; text read for the encodings only) | §2 (public key `x` then `y` little-endian), §3 (RRSIG: `s` then `r` big-endian), §2.2, §3.1, §4.1 (the examples, not reproduced) | the wire forms. The example of RFC 5933 needs GOST R 34.11-94 and is **not** reproduced |
+| RFC 4490 | the paragraphs that give `s` then `r` big-endian | the same wire form. The CMS parts were not read |
+| RFC 9189 (GOST TLS 1.2; no errata) | §8.3.1 (KEG, steps 1 to 5), table 2 and table 9 for the group names, appendix A.1.3.1 and A.1.3.2 (two handshakes: server key, ephemeral key, `H`, the export keys) | `gost3410::keg`, `tests/gost3410.rs::rfc_9189_appendix_a_keg` (two examples: a 256-bit cofactor-1 set and the 512-bit cofactor-4 `GC512C`), the set aliases |
+| RFC 9385 (GOST IKEv2; no errata) | §6 (the shared secret: the `x` of `((m/q) d) Q`, little-endian; the key exchange data `x` then `y` little-endian), §7 (the signature value is `s` then `r`, big-endian), appendix A.2 (the private keys printed "little endian") | `gost3410::shared_x_le`. **The IKE test vectors of the appendix were not used** |
+| RFC 9367 (GOST TLS 1.3) | §5.3 (the signature value is `r` and `s` in the little-endian format) and §6.1.1.3 (the key share `X` then `Y`, little-endian) | `Signature::from_r_s_le`. **No vector of RFC 9367 was used**; the form is implemented from the text |
+| RFC 5832 (GOST R 34.10-2012 in PKIX, text served) | **not read for this change** | the ASN.1 forms are not built |
+| RFC 4034 appendix B | the key tag computation | the key tag check of the DNSSEC test |
+| RFC 5831, RFC 5830 (GOST R 34.11-94, GOST 28147-89) | **not read**: served, not built | |
+
+**Not built, though the text is served:** GOST R 34.11-94 and GOST 28147-89 (DNSSEC 12 and DS type 3, both deprecated).
+**Not built, because another agent owns it:** Kuznyechik, Magma, MGM and everything keyed on them (KExp15, KExp28147,
+CPDiversify, CTR-OMAC, CNT-IMIT). **Not built, because no text is served** (`gm_search` and `gm_info`, 2026-12-19: only
+unrelated automotive documents are in that corpus): SM2, SM3, SM4. The independent oracle (`tools/gost_oracle.py`) uses
+Python integers and `hashlib` only for its pseudorandom inputs; it is oracle data, not a source of any constant.
