@@ -36,6 +36,8 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt;
 
+mod crt;
+
 /// The largest number accepted from outside, in bits.
 pub const MAX_BITS: usize = 16384;
 
@@ -558,10 +560,23 @@ impl Uint {
 
     /// The ladder of [`Uint::secret_pow_bits`] over an exponent already in a guard of `k` limbs, `nbits` of them used.
     fn secret_pow_core(&self, mont: &Mont, e: &[u64], nbits: usize) -> Secret<Vec<u64>> {
-        let k = mont.k;
-        let mut scratch = Secret::new(vec![0u64; 3 * k + 2]);
+        let mut scratch = Secret::new(vec![0u64; 3 * mont.k + 2]);
         let base = Secret::new(mont.to_mont(self, &mut scratch));
-        let table = Secret::new(mont.window_table(&base, &mut scratch));
+        let acc = Self::ladder(mont, &base, e, nbits, &mut scratch);
+        Secret::new(mont.finish_fixed(&acc, &mut scratch))
+    }
+
+    /// The fixed-window ladder over a base already in the Montgomery domain: the result is still in the Montgomery
+    /// domain, in a guard. `e` is `k` limbs, `nbits` of them used.
+    fn ladder(
+        mont: &Mont,
+        base: &[u64],
+        e: &[u64],
+        nbits: usize,
+        scratch: &mut [u64],
+    ) -> Secret<Vec<u64>> {
+        let k = mont.k;
+        let table = Secret::new(mont.window_table(base, scratch));
         let digit = |w: usize| (e[(w * WINDOW) / LIMB_BITS] >> ((w * WINDOW) % LIMB_BITS)) & 0xf;
         let top = nbits.div_ceil(WINDOW) - 1;
         let mut sel = Secret::new(vec![0u64; k]);
@@ -570,14 +585,14 @@ impl Uint {
         ct_select(&table, digit(top), &mut acc);
         for w in (0..top).rev() {
             for _ in 0..WINDOW {
-                mont.sqr(&acc, &mut tmp, &mut scratch);
+                mont.sqr(&acc, &mut tmp, scratch);
                 core::mem::swap(&mut acc, &mut tmp);
             }
             ct_select(&table, digit(w), &mut sel);
-            mont.mul(&acc, &sel, &mut tmp, &mut scratch);
+            mont.mul(&acc, &sel, &mut tmp, scratch);
             core::mem::swap(&mut acc, &mut tmp);
         }
-        Secret::new(mont.finish_fixed(&acc, &mut scratch))
+        acc
     }
 
     /// `self ^ exp mod m` for a **secret** exponent of at most `exp_bits` bits (a public width) and a result that is
@@ -1009,6 +1024,8 @@ impl Mont {
         let nbits = m.bits();
         let mut x = vec![0u64; k + 1];
         x[(nbits - 1) / LIMB_BITS] = 1 << ((nbits - 1) % LIMB_BITS);
+        // The modulus may be secret (an RSA prime for the CRT): the doubling and the conditional subtraction are
+        // masked, so the sequence of subtractions, which is the binary expansion of `R / n`, is not visible in time.
         let double_mod = |x: &mut Vec<u64>| {
             let mut carry = 0u64;
             for l in x.iter_mut() {
@@ -1016,9 +1033,20 @@ impl Mont {
                 *l = (*l << 1) | carry;
                 carry = next;
             }
-            if ge_wide(x, &n) {
-                sub_in_place(x, &n);
+            let mut diff = vec![0u64; k + 1];
+            let mut borrow = 0u64;
+            for (j, d) in diff.iter_mut().enumerate() {
+                let (d1, b1) = x[j].overflowing_sub(n.get(j).copied().unwrap_or(0));
+                let (d2, b2) = d1.overflowing_sub(borrow);
+                *d = d2;
+                borrow = u64::from(b1 | b2);
             }
+            // keep the difference unless it borrowed
+            let mask = core::hint::black_box(borrow.wrapping_sub(1));
+            for (l, d) in x.iter_mut().zip(diff.iter()) {
+                *l = (*d & mask) | (*l & !mask);
+            }
+            ct::zeroize_u64(&mut diff);
         };
         for _ in 0..k * LIMB_BITS - (nbits - 1) {
             double_mod(&mut x);

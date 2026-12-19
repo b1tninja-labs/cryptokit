@@ -122,9 +122,6 @@ pbes2_hmacsha512_aes_192_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbk
 pbes2_hmacsha512_aes_256_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
 primality_test.json	excluded	no primality test in the public API
 ristretto255_scalar_invert_test.json	excluded	the algorithm is not implemented
-rsa_three_primes_oaep_2048_sha1_mgf1sha1_test.json	excluded	RSAES-OAEP is not implemented
-rsa_three_primes_oaep_3072_sha224_mgf1sha224_test.json	excluded	RSAES-OAEP is not implemented
-rsa_three_primes_oaep_4096_sha256_mgf1sha256_test.json	excluded	RSAES-OAEP is not implemented
 seed_ccm_test.json	excluded	the algorithm is not implemented
 seed_gcm_test.json	excluded	the algorithm is not implemented
 seed_wrap_test.json	excluded	the algorithm is not implemented

@@ -27,7 +27,8 @@ thinning). Upstream HEAD may have moved since.
 | ECDH P-256, P-384, P-521 | 12 | 8,758 | 3 | the rest are wrapped keys |
 | ECDSA P-256, P-384, P-521 | 22 | 9,652 | 9 | |
 | RSA verify | 50 | 9,699 | 14 | |
-| RSA decryption | 30 | 1,457 | 2 | includes OAEP, which no row asks for |
+| RSA decryption | 30 | 1,457 | 2 | the OAEP files are run since 2026-12-19: see the next row |
+| RSAES-OAEP (21 files and the misc file), three-prime OAEP (3), RSA-PSS with SHA-512/t and SHAKE (7), RSA signatures with SHA-224, SHA-512/t and SHA-3 (12) | 44 | 3,766 | 0 | `tests/wycheproof_rsa.rs`, every case: OAEP acceptable `SmallIntegerCiphertext` cases are asserted to decrypt, every invalid case gives the one error; every private key with `prime1` is also run as a CRT key and must agree with the `(n, e, d)` key |
 | ML-KEM | 12 | 1,725 | 12 | |
 | ML-DSA | 9 | 1,138 | 9 | |
 | SLH-DSA | 0 | 0 | 0 | **the pinned upstream has no SLH-DSA file** (`UPSTREAM.tsv` lists every file of `testvectors_v1` at the pin); see "SLH-DSA" below |
@@ -218,3 +219,14 @@ Wycheproof has no scrypt, Argon2, PKCS #12, SP 800-56C, Kerberos, NTLM or RDP fi
 | Kerberos | `tests/kerberos.rs` | RFC 3961 A.1 (11 n-folds), A.3 (9 DR and DK), A.4 (5 des3); RFC 3962 B (7 string-to-key, 2 key sizes); RFC 8009 A (string-to-key, 6 derived keys, 8 encryptions of the 4 per type, 2 checksums, 2 PRF); des3 and AES-SHA1 simplified profile (12 oracle rows, 3 checksums); RFC 4757 `"foo"`, 2 encryptions, 1 checksum (oracle) | the RFCs; oracle: an independent Python implementation that first reproduces A.1 and A.3 |
 | NTLM | `tests/ntlm.rs` | every MS-NLMP 4.2 value for v1, v1 with extended session security, v2 and the GSS_WrapEx signatures | MS-NLMP |
 | RDP Standard Security | `tests/rdpsec.rs` | 40, 56 and 128-bit keys, the plain and salted MAC, two key updates, the FIPS keys and MAC | MS-RDPBCGR (key expansion example); oracle: `hashlib` for the rest |
+
+## RSA, OAEP and the EdDSA variants (2026-12-19)
+
+| Primitive | Where | Count | Source |
+|---|---|---|---|
+| Ed25519ctx | `tests/eddsa_variants.rs` | 4 | RFC 8032 section 7.2 (foo, bar, foo2, foo3) |
+| Ed25519ph | `tests/eddsa_variants.rs` | 1 | RFC 8032 section 7.3 ("abc"), also through the digest form |
+| Ed448ph | `tests/eddsa_variants.rs` | 2 | RFC 8032 section 7.5 ("abc", empty context and "foo"), also through the digest form |
+| RSA OAEP, PKCS #1 v1.5, PSS with 11 hashes | `tests/data/rsa_ext_oracle.tsv`, `tests/rsa_ext.rs` | 42 OAEP, 31 PKCS #1, 93 PSS rows over three keys (2048 bits, 1536 bits with `e = 3`, 1024 bits) | **Oracle, not published**: python `cryptography` 46.0.7 over OpenSSL 3.5.6, made by `tests/data/rsa_ext_oracle.py`. OpenSSL refused 51 combinations (OAEP with a SHA-3 or SHA-512/t label hash, a few PKCS #1 and PSS with SHA-3 hashes the key could not hold); those are covered by the independent encoder in the test and by Wycheproof |
+| CRT against the plain path | `tests/rsa_ext.rs::the_crt_path_equals_the_plain_path_on_edge_inputs`, `bignum::crt::tests` | 5 keys, p below and above q, inputs 0, 1, 2, `n - 1`, multiples of each prime and their neighbours | the plain `d` exponentiation, which is the control |
+

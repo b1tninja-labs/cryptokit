@@ -2,7 +2,8 @@
 //! the private-key operations.
 //!
 //! Schemes (RFC 8017): RSASSA-PKCS1-v1_5 (section 8.2), RSASSA-PSS (section 8.1, EMSA-PSS in
-//! section 9.1, MGF1 in appendix B.2.1) and RSAES-PKCS1-v1_5 (section 7.2). The caller extracts the
+//! section 9.1, MGF1 in appendix B.2.1), RSAES-OAEP (section 7.1) and RSAES-PKCS1-v1_5 (section 7.2); key
+//! generation is in [`RsaPrivateKey::generate`]. The caller extracts the
 //! modulus and exponent from the certificate; this crate parses no X.509.
 //!
 //! # Design
@@ -33,9 +34,10 @@
 //!
 //! # Private keys and timing
 //!
-//! [`RsaPrivateKey`] holds `(n, e, d)` and exponentiates with [`Uint::mod_exp_secret`]. No CRT,
-//! so a fault cannot reveal a factor; the result is re-checked with the public exponent before it
-//! is released. No blinding. See [`crate::bignum`] for the honest limits of the constant-time
+//! [`RsaPrivateKey`] holds `(n, e, d)`, or the Chinese-remainder components (`p`, `q`, `dP`, `dQ`, `qInv`),
+//! or both. With the components the private operation takes the CRT path (`Uint::rsa_crt_block`); with `(n, e, d)`
+//! alone it exponentiates with [`Uint::mod_exp_secret`]. Either way the result is re-checked with the public
+//! exponent before it is released, so a fault gives an error and not a signature that reveals a factor. No blinding. See [`crate::bignum`] for the honest limits of the constant-time
 //! claim; padding checks in [`RsaPrivateKey::decrypt_pkcs1_v15_fixed`] are mask based, the generic
 //! [`RsaPrivateKey::decrypt_pkcs1_v15`] is not and is an oracle if misused.
 //!
@@ -68,11 +70,17 @@ pub const MAX_EXPONENT_BITS: usize = 256;
 
 const BAD_SIGNATURE: Error = Error::Invalid("rsa signature invalid");
 
-/// A hash function named in a `DigestInfo` or used inside RSASSA-PSS. The nine of RFC 8017 appendix B.1 are here except
-/// MD2.
+/// A hash function named in a `DigestInfo` or used inside RSASSA-PSS and RSAES-OAEP. The nine of RFC 8017 appendix B.1
+/// are here, with SHA3-224 to SHA3-512 (RFC 9688 sections 2 and 3.1) and SHAKE128 and SHAKE256 (RFC 8692 section 4.1.1;
+/// RSASSA-PSS only: no `DigestInfo` is defined for them).
+///
+/// The variants name hash functions for the caller's [`RsaHasher`]: the RSA code itself hashes nothing, so a variant is
+/// available whether or not the crate's own hash feature is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HashAlg {
+    /// MD2 (legacy: `md2WithRSAEncryption` certificates, RFC 8017 section 9.2 note 1).
+    Md2,
     /// MD5 (legacy: `md5WithRSAEncryption` certificates, RFC 8017 section 9.2 note 1).
     Md5,
     /// SHA-1 (legacy; certificates only).
@@ -89,6 +97,19 @@ pub enum HashAlg {
     Sha512_224,
     /// SHA-512/256. As [`HashAlg::Sha512_224`].
     Sha512_256,
+    /// SHA3-224 (RFC 9688 section 2).
+    Sha3_224,
+    /// SHA3-256.
+    Sha3_256,
+    /// SHA3-384.
+    Sha3_384,
+    /// SHA3-512.
+    Sha3_512,
+    /// SHAKE128 at the 32-octet output RSASSA-PSS fixes for it (RFC 8692 section 4.1.1), and natively as the mask
+    /// generation function ([`RsaHasher::xof`]). RSASSA-PSS only.
+    Shake128,
+    /// SHAKE256 at 64 octets. As [`HashAlg::Shake128`].
+    Shake256,
 }
 
 impl HashAlg {
@@ -97,6 +118,13 @@ impl HashAlg {
     pub const fn hash_id(self) -> crate::policy::HashId {
         use crate::policy::HashId;
         match self {
+            Self::Md2 => HashId::Md2,
+            Self::Sha3_224 => HashId::Sha3_224,
+            Self::Sha3_256 => HashId::Sha3_256,
+            Self::Sha3_384 => HashId::Sha3_384,
+            Self::Sha3_512 => HashId::Sha3_512,
+            Self::Shake128 => HashId::Shake128,
+            Self::Shake256 => HashId::Shake256,
             Self::Md5 => HashId::Md5,
             Self::Sha1 => HashId::Sha1,
             Self::Sha224 => HashId::Sha224,
@@ -112,19 +140,53 @@ impl HashAlg {
     #[must_use]
     pub const fn digest_len(self) -> usize {
         match self {
-            Self::Md5 => 16,
+            Self::Md2 | Self::Md5 => 16,
             Self::Sha1 => 20,
-            Self::Sha224 | Self::Sha512_224 => 28,
-            Self::Sha256 | Self::Sha512_256 => 32,
-            Self::Sha384 => 48,
-            Self::Sha512 => 64,
+            Self::Sha224 | Self::Sha512_224 | Self::Sha3_224 => 28,
+            Self::Sha256 | Self::Sha512_256 | Self::Sha3_256 | Self::Shake128 => 32,
+            Self::Sha384 | Self::Sha3_384 => 48,
+            Self::Sha512 | Self::Sha3_512 | Self::Shake256 => 64,
         }
+    }
+
+    /// Whether this hash is a SHAKE, whose mask generation function in RSASSA-PSS is the XOF itself and not MGF1
+    /// (RFC 8692 section 4.1.1).
+    #[must_use]
+    pub const fn is_shake(self) -> bool {
+        matches!(self, Self::Shake128 | Self::Shake256)
+    }
+
+    /// Whether a `DigestInfo` is defined for this hash (RSASSA-PKCS1-v1_5): every variant except the two SHAKEs.
+    #[must_use]
+    pub const fn has_digest_info(self) -> bool {
+        !self.is_shake()
     }
 
     /// The DER `DigestInfo` up to, but excluding, the digest (RFC 8017 section 9.2, note 1).
     #[must_use]
     pub const fn digest_info_prefix(self) -> &'static [u8] {
         match self {
+            Self::Md2 => &[
+                0x30, 0x20, 0x30, 0x0c, 0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x02,
+                0x05, 0x00, 0x04, 0x10,
+            ],
+            Self::Sha3_224 => &[
+                0x30, 0x2d, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x07, 0x05, 0x00, 0x04, 0x1c,
+            ],
+            Self::Sha3_256 => &[
+                0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x08, 0x05, 0x00, 0x04, 0x20,
+            ],
+            Self::Sha3_384 => &[
+                0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x09, 0x05, 0x00, 0x04, 0x30,
+            ],
+            Self::Sha3_512 => &[
+                0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x0a, 0x05, 0x00, 0x04, 0x40,
+            ],
+            Self::Shake128 | Self::Shake256 => &[],
             Self::Md5 => &[
                 0x30, 0x20, 0x30, 0x0c, 0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x05,
                 0x05, 0x00, 0x04, 0x10,
@@ -166,6 +228,27 @@ impl HashAlg {
     #[must_use]
     pub const fn digest_info_prefix_without_null(self) -> &'static [u8] {
         match self {
+            Self::Md2 => &[
+                0x30, 0x1e, 0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x02,
+                0x04, 0x10,
+            ],
+            Self::Sha3_224 => &[
+                0x30, 0x2b, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x07, 0x04, 0x1c,
+            ],
+            Self::Sha3_256 => &[
+                0x30, 0x2f, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x08, 0x04, 0x20,
+            ],
+            Self::Sha3_384 => &[
+                0x30, 0x3f, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x09, 0x04, 0x30,
+            ],
+            Self::Sha3_512 => &[
+                0x30, 0x4f, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x0a, 0x04, 0x40,
+            ],
+            Self::Shake128 | Self::Shake256 => &[],
             Self::Md5 => &[
                 0x30, 0x1e, 0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x05,
                 0x04, 0x10,
@@ -231,6 +314,15 @@ pub trait RsaHasher {
     /// The digest of the concatenation of `parts` under `alg`. It must return exactly
     /// [`HashAlg::digest_len`] octets; the RSA code refuses anything else.
     fn digest(&self, alg: HashAlg, parts: &[&[u8]]) -> Vec<u8>;
+
+    /// `out_len` octets of the extendable-output function of `alg` ([`HashAlg::Shake128`] or [`HashAlg::Shake256`])
+    /// over the concatenation of `parts`: the mask generation function of RSASSA-PSS with SHAKE (RFC 8692 section
+    /// 4.1.1). The default is `None`, which the RSA code treats as an error: an implementation that offers SHAKE
+    /// overrides it.
+    fn xof(&self, alg: HashAlg, parts: &[&[u8]], out_len: usize) -> Option<Vec<u8>> {
+        let _ = (alg, parts, out_len);
+        None
+    }
 }
 
 /// An RSA public key.
@@ -735,6 +827,9 @@ fn emsa_pkcs1_v15(prefix: &[u8], alg: HashAlg, digest: &[u8], em_len: usize) -> 
     if digest.len() != alg.digest_len() {
         return Err(Error::Invalid("digest length does not match the hash"));
     }
+    if !alg.has_digest_info() {
+        return Err(Error::Unsupported("no DigestInfo is defined for SHAKE"));
+    }
     let t_len = prefix.len() + digest.len();
     if em_len < t_len + 11 {
         return Err(Error::Unsupported("rsa modulus too short for the encoding"));
@@ -771,12 +866,26 @@ fn hash_checked<H: RsaHasher>(hasher: &H, alg: HashAlg, parts: &[&[u8]]) -> Resu
     }
 }
 
-/// MGF1 (RFC 8017 appendix B.2.1).
+/// The mask generation function for `alg`: MGF1 over `alg` (RFC 8017 appendix B.2.1), or for a SHAKE the XOF itself
+/// (RFC 8692 section 4.1.1).
 fn mgf1<H: RsaHasher>(hasher: &H, alg: HashAlg, seed: &[u8], len: usize) -> Result<Vec<u8>> {
+    if alg.is_shake() {
+        let out = hasher
+            .xof(alg, &[seed], len)
+            .ok_or(Error::Unsupported("the hasher offers no SHAKE output"))?;
+        return if out.len() == len {
+            Ok(out)
+        } else {
+            Err(Error::Invalid("hasher returned the wrong mask length"))
+        };
+    }
     let mut out = Vec::with_capacity(len + alg.digest_len());
     let mut counter = 0u32;
     while out.len() < len {
-        out.extend_from_slice(&hash_checked(hasher, alg, &[seed, &counter.to_be_bytes()])?);
+        // The seed of a decryption is secret, and so is every block of its mask: wipe each after it is copied.
+        let mut block = hash_checked(hasher, alg, &[seed, &counter.to_be_bytes()])?;
+        out.extend_from_slice(&block);
+        ct::zeroize(&mut block);
         counter = counter.checked_add(1).ok_or(Error::TooLong("mgf1 mask"))?;
     }
     out.truncate(len);
@@ -789,11 +898,31 @@ const fn lo8(x: u32) -> u8 {
     x as u8
 }
 
-/// An RSA private key `(n, e, d)`. `Debug` prints nothing secret.
+mod crt_key;
+mod encrypt;
+mod keygen;
+pub use keygen::RsaKeyGenError;
+
+/// The Chinese-remainder form of a private key (RFC 8017 section 3.2, second representation): the two primes, `dP = d
+/// mod (p - 1)`, `dQ = d mod (q - 1)` and `qInv = q ^ -1 mod p`.
+#[derive(Clone)]
+struct CrtParts {
+    p: Uint,
+    q: Uint,
+    dp: Uint,
+    dq: Uint,
+    qinv: Uint,
+}
+
+/// An RSA private key: `(n, e, d)`, or the Chinese-remainder components (`p`, `q`, `dP`, `dQ`, `qInv`), or both. With
+/// the components every private operation exponentiates modulo the two primes (about four times faster than modulo `n`)
+/// and is **re-checked with the public exponent before it is released**, so a fault in one half cannot leak a factor
+/// of `n`. `Debug` prints nothing secret.
 #[derive(Clone)]
 pub struct RsaPrivateKey {
     public: RsaPublicKey,
-    d: Uint,
+    d: Option<Uint>,
+    crt: Option<CrtParts>,
 }
 
 impl fmt::Debug for RsaPrivateKey {
@@ -820,7 +949,11 @@ impl RsaPrivateKey {
         if !d.is_odd() || d >= public.n {
             return Err(Error::Invalid("rsa private exponent"));
         }
-        Ok(Self { public, d })
+        Ok(Self {
+            public,
+            d: Some(d),
+            crt: None,
+        })
     }
 
     /// The matching public key.
@@ -838,7 +971,13 @@ impl RsaPrivateKey {
     pub fn check_pair(&self) -> Result<bool> {
         #[cfg(feature = "fips-mode")]
         crate::fips::require(crate::fips::needs::RSA_SIGN)?;
+        // a fixed probe below `n`; half of `n` for a modulus of 57 bits or fewer
         let probe = Uint::from_u64(0x0123_4567_89ab_cdef);
+        let probe = if probe < self.public.n {
+            probe
+        } else {
+            self.public.n.shr(1)
+        };
         match self.private_op(&probe) {
             Ok(back) => Ok(self.public.public_op(&back)? == probe),
             Err(_) => Ok(false),
@@ -851,7 +990,19 @@ impl RsaPrivateKey {
     /// decryption it is the padded plaintext, so it is never handed to a variable-time [`Uint`] operation:
     /// the ladder, the re-check and the encoding stay on fixed-width limbs (`Uint::rsa_private_block`).
     fn private_block(&self, c: &Uint) -> Result<Secret<Vec<u8>>> {
-        c.rsa_private_block(&self.d, &self.public.e, &self.public.n)
+        match (&self.crt, &self.d) {
+            (Some(k), _) => c.rsa_crt_block(
+                &k.p,
+                &k.q,
+                &k.dp,
+                &k.dq,
+                &k.qinv,
+                &self.public.e,
+                &self.public.n,
+            ),
+            (None, Some(d)) => c.rsa_private_block(d, &self.public.e, &self.public.n),
+            (None, None) => Err(Error::Invalid("rsa private key has no exponent")),
+        }
     }
 
     /// [`RsaPrivateKey::private_block`] as a [`Uint`], for callers whose result is public (a signature, the
@@ -869,8 +1020,8 @@ impl RsaPrivateKey {
     pub fn sign_pkcs1_v15(&self, alg: HashAlg, digest: &[u8]) -> Result<Vec<u8>> {
         #[cfg(feature = "fips-mode")]
         crate::fips::restrict(
-            alg != HashAlg::Sha1,
-            "FIPS mode: SHA-1 is not used to generate signatures",
+            !matches!(alg, HashAlg::Sha1 | HashAlg::Md2 | HashAlg::Md5),
+            "FIPS mode: SHA-1, MD5 and MD2 are not used to generate signatures",
         )?;
         #[cfg(feature = "fips-mode")]
         crate::fips::restrict(

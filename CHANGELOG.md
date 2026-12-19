@@ -69,6 +69,27 @@
 - `ct`: `Wipe for Vec<u32>` moved from `scrypt` to `ct`; `blake2::Blake2b<64>::new_with_runtime_output_len` (crate-private)
   for the Argon2 hash H'.
 
+- **RSA breadth** (2026-12-19; `docs/notes/rsa-ext.md` has the decisions, the evidence and what was not verified).
+  - RSAES-OAEP (`RsaPublicKey::encrypt_oaep`, `RsaPrivateKey::decrypt_oaep`, `_under_policy` forms) for any hash and any MGF1
+    hash, labels, with one error for every failure and no early exit (Manger), and raw RSA (`encrypt_raw`, `decrypt_raw`).
+  - Chinese-remainder private keys: `from_crt_be_bytes`, `from_components_be_bytes`, `from_be_bytes_with_factors` (SP 800-56B
+    Rev. 2 C.1). Private operations on such a key use the CRT path in constant-time Montgomery code and check the result with
+    the public exponent before releasing it. `Mont::new` no longer branches on its modulus (a secret prime).
+  - `RsaPrivateKey::generate` and `generate_under_policy`: FIPS 186-5 A.1.3 probable primes with Miller-Rabin from the
+    caller's `Random`, any size from 16 bits, any odd exponent; a pair-wise test runs in the FIPS mode, which also needs 2048
+    bits and `2^16 < e < 2^256`. `RsaKeyGenError`.
+  - `rsa::HashAlg` gains `Md2`, `Sha3_224`, `Sha3_256`, `Sha3_384`, `Sha3_512`, `Shake128`, `Shake256`: PKCS #1 v1.5 and PSS with
+    them (SHAKE for PSS only, RFC 8692; `RsaHasher::xof`, default `None`). `HashAlg` is `non_exhaustive`, so a caller's
+    own `RsaHasher` must answer the new names.
+  - Ed25519ctx, Ed25519ph (`ed25519::{SecretKey::sign_ctx, sign_ph, verify_ctx, verify_ph}`) and Ed448ph (`ed448::{SecretKey::sign_ph,
+    verify_ph}`), with the digest forms and `_under_policy` functions.
+  - `policy`: `Alg::{RsaOaep, RsaNoPadding, Ed25519Ctx, Ed25519Ph, Ed448, Ed448Ph}`; `Policy::FIPS` leaves out `RsaNoPadding`
+    and `Ed25519Ctx`. The set behind `AlgSet` is a `u64` now (it was a `u32`; the field is private).
+  - `fips-mode`: OAEP, raw RSA and the ph forms are refused (no self-test of their own); key generation is allowed from 2048
+    bits with a pair-wise test.
+  - Wycheproof: 44 more `rsa_*` files vendored and run (`rsa_oaep_*`, `rsa_three_primes_oaep_*`, PSS with SHA-512/t and SHAKE,
+    signatures with SHA-224, SHA-512/t and SHA-3). RIPEMD-160 is not built (no served text).
+
 - **Hashes and derivations protocols use** (owner rule of 2026-12-16, each its own feature, on by default except the legacy
   two): `md4` and `md2` (legacy, in `full` only; RFC 1320 and RFC 1319 with its erratum 555); `blake2` (RFC 7693,
   `Blake2b<NN>` and `Blake2s<NN>` for any output length, keyed, implementing `Hash`); `pbkdf2` (PBKDF2 over any `Hash`

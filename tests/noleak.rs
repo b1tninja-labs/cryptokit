@@ -1467,6 +1467,50 @@ fn primitives(cov: &mut Coverage) {
     let rsa = cryptokit::rsa::RsaPrivateKey::from_be_bytes(&key.n, &key.e, &key.d).unwrap();
     assert_debug_clean("RsaPrivateKey", &rsa, &[("d", &key.d)]);
     cov.hit("rsa.rs", "RsaPrivateKey");
+    // the Chinese-remainder form (2026-12-19): neither `Debug` nor the one decryption error shows a component or the
+    // plaintext; the key is p = 2^61 - 1, q = 2^89 - 1, e = 65537
+    let hex = |s: &str| -> Vec<u8> {
+        let s = if s.len() % 2 == 1 {
+            format!("0{s}")
+        } else {
+            s.to_string()
+        };
+        (0..s.len() / 2)
+            .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    let parts = [
+        hex("3ffffffffffffffdffffffe000000000000001"),
+        hex("10001"),
+        hex("87ff780087ff77f80807f770088ff770089"),
+        hex("1fffffffffffffff"),
+        hex("1ffffffffffffffffffffff"),
+        hex("1777888877778887"),
+        hex("17f80807f7f80807f7f807f"),
+        hex("94a529494a52949"),
+    ];
+    let crt = cryptokit::rsa::RsaPrivateKey::from_components_be_bytes(
+        &parts[0], &parts[1], &parts[2], &parts[3], &parts[4], &parts[5], &parts[6], &parts[7],
+    )
+    .unwrap();
+    assert_debug_clean(
+        "RsaPrivateKey (CRT)",
+        &crt,
+        &[
+            ("d", &parts[2]),
+            ("p", &parts[3]),
+            ("q", &parts[4]),
+            ("dp", &parts[5]),
+            ("dq", &parts[6]),
+            ("qinv", &parts[7]),
+        ],
+    );
+    let bad = crt.decrypt_raw(&parts[0]).unwrap_err();
+    assert_error_clean(
+        "rsa crt raw decrypt of n",
+        &bad,
+        &[("p", &parts[3]), ("q", &parts[4])],
+    );
     let big = marked(11, 32);
     let uint = cryptokit::bignum::Uint::from_be_bytes(&big).unwrap();
     assert_debug_clean("Uint", &uint, &[("uint", &big)]);

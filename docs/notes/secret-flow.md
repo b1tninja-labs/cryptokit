@@ -775,8 +775,8 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/dh.rs` | secret | 102 | 3 |
 | `src/dsa.rs` | secret | 199 | 0 |
 | `src/ecdsa.rs` | secret | 52 | 0 |
-| `src/ed25519.rs` | secret | 20 | 0 |
-| `src/ed448.rs` | secret | 24 | 0 |
+| `src/ed25519.rs` | secret | 33 | 0 |
+| `src/ed448.rs` | secret | 31 | 0 |
 | `src/error.rs` | public | - | 0 |
 | `src/ffdhe.rs` | secret | 34 | 1 |
 | `src/fips.rs` | public | - | 0 |
@@ -818,7 +818,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/rc2.rs` | secret | 13 | 0 |
 | `src/rc5.rs` | secret | 9 | 0 |
 | `src/rdpsec.rs` | secret | 16 | 0 |
-| `src/rsa.rs` | secret | 159 | 4 |
+| `src/rsa.rs` | secret | 167 | 4 |
 | `src/sbox.rs` | secret | 0 | 0 |
 | `src/scrypt.rs` | secret | 32 | 0 |
 | `src/seed.rs` | secret | 6 | 0 |
@@ -918,6 +918,28 @@ deterministic operation count (`Hmac::verify` hashes the same amount whatever th
   canonical blocks built from the public digest; both comparisons always run (`|`, not `||`) and neither input is secret. `digest_info_prefix_without_null` is a table of constants.
 * `rsa.rs` (+9 sites, +1 `ct::eq`): `verify_pkcs1_v15_raw` and `emsa_pkcs1_v15_raw` work on public values (a signature and what it must say); `sign_pkcs1_v15_raw` goes through the
   same `private_block` as the existing signers.
+* `ed25519.rs` (+13 sites), `ed448.rs` (+7 sites), 2026-12-19, Ed25519ctx, Ed25519ph and Ed448ph: the new sites are the `?` of `dom2_prefix`/`dom4_prefix_flag` (the length of the context, public), the
+  `?` of the FIPS-mode refusal (`fips::restrict`, a constant) and of `check_alg` in the `_under_policy` forms (public policy), and the `?` of the `Result` of the new public functions. The secret
+  path is unchanged in shape: `sign_dom` and `sign_flagged` are the old `sign_unchecked` with `dom` and `context` as two more public hash inputs; `prehash` hashes the message, which is public.
+* `rsa.rs` (+8 sites), 2026-12-19: `check_pair` takes half of `n` as the probe when `n` is below the fixed probe (public: it reads the modulus); the new hash variants add arms to `hash_id`, `digest_len` and the DigestInfo tables (constants, public), `is_shake`, `has_digest_info`, the `Unsupported` return of `emsa_pkcs1_v15`
+  for SHAKE, and the XOF dispatch of `mgf1` (on the public hash algorithm). `mgf1` now wipes each digest block it copies from; the seed it hashes is the OAEP seed (secret) but no branch reads it.
+  The CRT key, OAEP, keygen and `Uint::rsa_crt_block` are in `src/rsa/*.rs` and `src/bignum/crt.rs`, which this inventory (top-level `src/*.rs` only) does not fingerprint; they are reviewed in
+  `docs/notes/rsa-ext.md`.
+
+## RSA with Chinese-remainder keys, OAEP and key generation (2026-12-19)
+
+Written against `src/bignum/crt.rs`, `src/rsa/{crt_key,encrypt,keygen}.rs` and the edits to `bignum::Mont::new` and `secret_pow_core`.
+The top-level `src/*.rs` inventory above does not fingerprint files in subdirectories, so these four are reviewed here and
+nowhere else; a change to them needs this section re-read.
+
+| Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
+|---|---|---|---|---|
+| `Uint::rsa_crt_block` | `p`, `q`, `dP`, `dQ`, `qInv`, the plaintext | reduce `c` modulo each secret prime by a Montgomery Horner pass over limb chunks (no division), two fixed-window ladders (`Mont::ladder`, the one `secret_pow` uses), Garner `h = qInv (m1 - m2) mod p` with a masked `Mont::sub`, `m = m2 + h q` on `kp + kq` limbs, the re-check `m^e` over the public bits of `e`, `ct::eq` of two fixed-width encodings | `if` on the widths of the primes (public) and on the final verdict (a fault) | the same operations for every input (`bignum::crt::tests::the_crt_block_performs_the_same_operations_for_every_input`, including the failing check); guard count `the_crt_block_wipes_every_intermediate` (50); `p`, `q`, `dP`, `dQ`, `qInv` live in `Uint`s, which wipe on drop. The width of a prime is visible (not secret by the RSA formats). A faulty half is an error and releases nothing (`a_fault_in_either_half_is_an_error_and_releases_nothing`) |
+| `Mont::new` (edit) | the modulus when it is a secret prime | the doubling loop that makes `R^2 mod n` now subtracts under a mask instead of `ge_wide` and `sub_in_place` | no | before the edit it branched on the value of the modulus; the vector `diff` is wiped with `ct::zeroize_u64` and is not a `Secret`, which keeps the guard counts of the existing tests (ladder 10, private block 10 + 7) |
+| `RsaPrivateKey::decrypt_oaep` | the private key, the block, the seed, the plaintext | `private_block`, `mgf1` twice, `ct::eq` of `lHash`, one pass over the data block with `ct::is_zero_u8` and `ct::select_u64`, the three verdicts joined with `&` | one `if` on the joined verdict (the one error), before it only on public lengths | `tests/rsa_ext.rs::every_malformed_oaep_block_gives_the_same_error` builds every kind of wrong block; Wycheproof `rsa_oaep_*` all give the same error. The length of the message is released with the message. Each MGF1 digest block is wiped after it is copied |
+| `RsaPublicKey::encrypt_oaep` | seed, message | `DB`, masks and `EM` in guards | on public lengths | the seed is the caller's (it must be fresh random octets) |
+| `RsaPrivateKey::generate` | the primes, `d`, `dP`, `dQ`, `qInv` | candidates in guards, trial division, `gcd(p - 1, e)`, Miller-Rabin with `mod_exp_secret`, then `d = e^-1 mod lcm`, `dP`, `dQ` by `mod_inverse` and `rem` | **variable time** on `p`, `q` and `d` (trial division, `gcd`, `mod_inverse`, `rem`, the retry loops) | a limit named in the module documentation: key generation is a one-time act on a machine the caller controls, as the existing `dsa` and `dh` private-exponent searches are. `qInv` is computed with the fixed-width ladder. The guards that hold the candidate wipe |
+| `RsaPrivateKey::from_be_bytes_with_factors`, `with_factors_recovered`, `from_parts` | `d`, the primes | SP 800-56B C.1 on `Uint`s, then the structural checks | **variable time** | a one-time import step, as every constructor here is |
 
 ## Added with the self-tests (`selftest`)
 

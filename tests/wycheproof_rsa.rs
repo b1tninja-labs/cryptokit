@@ -1,49 +1,41 @@
-//! Project Wycheproof RSA: RSASSA-PKCS1-v1_5 signing and verification, RSASSA-PSS verification and RSAES-PKCS1-v1_5
-//! decryption. A group whose hash `rsa::HashAlg` does not have is still executed and must be refused under every hash
-//! the crate has; the number of such cases is asserted. Decisions: `docs/notes/public_key.md`.
-#![cfg(all(feature = "rsa", feature = "sha1", feature = "sha2"))]
+//! Project Wycheproof RSA: RSASSA-PKCS1-v1_5 signing and verification, RSASSA-PSS verification (MGF1 and the SHAKE
+//! form of RFC 8692), RSAES-PKCS1-v1_5 decryption and RSAES-OAEP decryption (two-prime and three-prime keys). Every
+//! hash of the files is a `rsa::HashAlg` now; the three-prime keys are used through `(n, e, d)`. Decisions:
+//! `docs/notes/public_key.md`.
+#![cfg(all(
+    feature = "rsa",
+    feature = "sha1",
+    feature = "sha2",
+    feature = "sha3",
+    feature = "md2",
+    feature = "md5"
+))]
 
+#[path = "common/rsa_hashes.rs"]
+mod hashes;
 #[path = "common/public_key_wycheproof.rs"]
 mod wp;
 
-use cryptokit::rsa::{HashAlg, RsaHasher, RsaPrivateKey, RsaPublicKey, RsaVerifyPolicy};
-use cryptokit::sha1::sha1;
-use cryptokit::sha2::{sha256, sha384, sha512};
+use cryptokit::rsa::{HashAlg, RsaPrivateKey, RsaPublicKey, RsaVerifyPolicy};
+use hashes::{AllHasher as Hasher, digest};
 use wp::{Case, Verdict, check, judge, unhex};
 
-const ALL: [HashAlg; 4] = [
-    HashAlg::Sha1,
-    HashAlg::Sha256,
-    HashAlg::Sha384,
-    HashAlg::Sha512,
-];
-
-fn alg(name: &str) -> Option<HashAlg> {
+fn alg(name: &str) -> HashAlg {
     match name {
-        "SHA-1" => Some(HashAlg::Sha1),
-        "SHA-256" => Some(HashAlg::Sha256),
-        "SHA-384" => Some(HashAlg::Sha384),
-        "SHA-512" => Some(HashAlg::Sha512),
-        "SHA-224" | "SHA-512/224" | "SHA-512/256" => None,
+        "SHA-1" => HashAlg::Sha1,
+        "SHA-224" => HashAlg::Sha224,
+        "SHA-256" => HashAlg::Sha256,
+        "SHA-384" => HashAlg::Sha384,
+        "SHA-512" => HashAlg::Sha512,
+        "SHA-512/224" => HashAlg::Sha512_224,
+        "SHA-512/256" => HashAlg::Sha512_256,
+        "SHA3-224" => HashAlg::Sha3_224,
+        "SHA3-256" => HashAlg::Sha3_256,
+        "SHA3-384" => HashAlg::Sha3_384,
+        "SHA3-512" => HashAlg::Sha3_512,
+        "SHAKE128" => HashAlg::Shake128,
+        "SHAKE256" => HashAlg::Shake256,
         other => panic!("unexpected hash {other}"),
-    }
-}
-
-fn digest(alg: HashAlg, msg: &[u8]) -> Vec<u8> {
-    match alg {
-        HashAlg::Sha1 => sha1(msg).to_vec(),
-        HashAlg::Sha256 => sha256(msg).to_vec(),
-        HashAlg::Sha384 => sha384(msg).to_vec(),
-        HashAlg::Sha512 => sha512(msg).to_vec(),
-        _ => unreachable!("a hash these tests do not use"),
-    }
-}
-
-struct Hasher;
-
-impl RsaHasher for Hasher {
-    fn digest(&self, alg: HashAlg, parts: &[&[u8]]) -> Vec<u8> {
-        digest(alg, &parts.concat())
     }
 }
 
@@ -68,6 +60,31 @@ fn private_key(c: &Case<'_>) -> Result<RsaPrivateKey, String> {
     .map_err(|e| format!("key refused: {e:?}"))
 }
 
+/// The same key through its Chinese-remainder components, for the two-prime keys of the files (a three-prime key has
+/// `otherPrimeInfos`, which a two-prime key type cannot hold).
+fn crt_key(c: &Case<'_>) -> Result<Option<RsaPrivateKey>, String> {
+    let k = c.group.field("privateKey");
+    if k.get("prime1").is_none()
+        || k.get("otherPrimeInfos")
+            .is_some_and(|o| !o.arr().is_empty())
+    {
+        return Ok(None);
+    }
+    let f = |name: &str| number(c, "privateKey", name);
+    RsaPrivateKey::from_components_be_bytes(
+        &f("modulus"),
+        &f("publicExponent"),
+        &f("privateExponent"),
+        &f("prime1"),
+        &f("prime2"),
+        &f("exponent1"),
+        &f("exponent2"),
+        &f("coefficient"),
+    )
+    .map(Some)
+    .map_err(|e| format!("crt key refused: {e:?}"))
+}
+
 /// Under the default policy the `MissingNull` case (the only `acceptable` one) is refused; under the opt-in it
 /// verifies. Both run over every case.
 fn pkcs1_verify(file: &str) {
@@ -77,7 +94,7 @@ fn pkcs1_verify(file: &str) {
     ] {
         wp::run(file, |c| {
             let key = public_key(c)?;
-            let alg = alg(c.group_str("sha")).ok_or("no HashAlg")?;
+            let alg = alg(c.group_str("sha"));
             let d = digest(alg, &c.hex("msg"));
             let sig = c.hex("sig");
             let ok = key
@@ -97,71 +114,54 @@ fn pkcs1_verify(file: &str) {
     }
 }
 
-/// Signs what the file signed. `unsupported` is the number of cases whose hash the crate does not have.
-fn pkcs1_sign(file: &str, unsupported: usize) {
-    let mut seen = 0;
+/// Signs what the file signed, with the `(n, e, d)` key and with the same key through its components.
+fn pkcs1_sign(file: &str) {
     wp::run(file, |c| {
         let key = private_key(c)?;
+        let crt = crt_key(c)?;
         let (msg, want) = (c.hex("msg"), c.hex("sig"));
-        let Some(alg) = alg(c.group_str("sha")) else {
-            seen += 1;
-            for h in ALL {
-                let d = digest(h, &msg);
-                check(
-                    key.public_key().verify_pkcs1_v15(h, &d, &want).is_err(),
-                    "a signature with a hash the crate lacks verified",
-                )?;
-                let got = key.sign_pkcs1_v15(h, &d).map_err(|e| format!("{e:?}"))?;
-                check(got != want, "a hash the crate lacks was reproduced")?;
-            }
-            return Ok(());
-        };
+        let alg = alg(c.group_str("sha"));
         let d = digest(alg, &msg);
         let got = key
             .sign_pkcs1_v15(alg, &d)
             .map_err(|e| format!("sign: {e:?}"))?;
         // `acceptable` (small modulus, SHA-1, small exponent): the crate signs them, so the value must match.
         judge(c, got == want, Some(true))?;
+        if let Some(crt) = crt {
+            check(
+                crt.sign_pkcs1_v15(alg, &d).map_err(|e| format!("{e:?}"))? == got,
+                "the component form signs differently",
+            )?;
+        }
         check(
             key.public_key().verify_pkcs1_v15(alg, &d, &want).is_ok(),
             "the file's signature does not verify",
         )
     });
-    assert_eq!(
-        seen, unsupported,
-        "{file}: cases with a hash the crate lacks"
-    );
 }
 
-fn pss(file: &str, unsupported: usize) {
-    let mut seen = 0;
+fn pss(file: &str) {
     wp::run(file, |c| {
         let key = public_key(c)?;
-        check(c.group_str("mgf") == "MGF1", "not MGF1")?;
         let salt_len = usize::try_from(c.group.field("sLen").int()).map_err(|e| e.to_string())?;
         let (msg, sig) = (c.hex("msg"), c.hex("sig"));
-        let (Some(h), Some(mgf)) = (alg(c.group_str("sha")), alg(c.group_str("mgfSha"))) else {
-            seen += 1;
-            for h in ALL {
-                let d = digest(h, &msg);
-                for mgf in ALL {
-                    check(
-                        key.verify_pss(&Hasher, h, mgf, salt_len, &d, &sig).is_err(),
-                        "a signature with a hash the crate lacks verified",
-                    )?;
-                }
-            }
-            return Ok(());
+        let h = alg(c.group_str("sha"));
+        // MGF1 over `mgfSha`, or for a SHAKE the XOF itself under the hash's own name (RFC 8692 section 4.1.1)
+        let mgf = if h.is_shake() {
+            check(
+                c.group_str("mgf") == c.group_str("sha"),
+                "SHAKE with another MGF",
+            )?;
+            h
+        } else {
+            check(c.group_str("mgf") == "MGF1", "not MGF1")?;
+            alg(c.group_str("mgfSha"))
         };
         let ok = key
             .verify_pss(&Hasher, h, mgf, salt_len, &digest(h, &msg), &sig)
             .is_ok();
         judge(c, ok, None)
     });
-    assert_eq!(
-        seen, unsupported,
-        "{file}: cases with a hash the crate lacks"
-    );
 }
 
 fn decrypt(file: &str) {
@@ -170,6 +170,12 @@ fn decrypt(file: &str) {
         let (msg, ct) = (c.hex("msg"), c.hex("ct"));
         let got = key.decrypt_pkcs1_v15(&ct);
         judge(c, got.is_ok(), None)?;
+        if let Some(crt) = crt_key(c)? {
+            check(
+                crt.decrypt_pkcs1_v15(&ct) == got,
+                "the component form decrypts differently",
+            )?;
+        }
         if let Ok(m) = got {
             check(m == msg, "wrong plaintext")?;
             let fallback = vec![0xa5; msg.len()];
@@ -187,28 +193,58 @@ fn decrypt(file: &str) {
     });
 }
 
-/// One run function per kind, chosen by the file name. `n` is the number of cases with a hash the crate lacks.
+/// RSAES-OAEP decryption: valid ciphertexts give the file's message, invalid ones the one error, through the `(n, e, d)`
+/// key and the components alike; and what decrypts re-encrypts to the same message under a fresh seed.
+fn oaep(file: &str) {
+    wp::run(file, |c| {
+        let key = private_key(c)?;
+        let (h, mgf) = (alg(c.group_str("sha")), alg(c.group_str("mgfSha")));
+        let (msg, ct, label) = (c.hex("msg"), c.hex("ct"), c.hex("label"));
+        let got = key.decrypt_oaep(&Hasher, h, mgf, &label, &ct);
+        // `acceptable`: a ciphertext that is a small integer (many leading zero octets) is still a ciphertext of `k`
+        // octets below `n`, which RFC 8017 section 7.1.2 takes
+        judge(c, got.is_ok(), Some(true))?;
+        if let Some(crt) = crt_key(c)? {
+            check(
+                crt.decrypt_oaep(&Hasher, h, mgf, &label, &ct) == got,
+                "the component form decrypts differently",
+            )?;
+        }
+        match got {
+            Ok(m) => {
+                check(m == msg, "wrong plaintext")?;
+                let seed = vec![0x5c; h.digest_len()];
+                let again = key
+                    .public_key()
+                    .encrypt_oaep(&Hasher, h, mgf, &label, &m, &seed)
+                    .map_err(|e| format!("encrypt: {e:?}"))?;
+                check(
+                    key.decrypt_oaep(&Hasher, h, mgf, &label, &again) == Ok(msg),
+                    "re-encryption does not decrypt",
+                )
+            }
+            Err(e) => check(
+                e == cryptokit::error::Error::Invalid("rsa decryption error"),
+                "not the one decryption error",
+            ),
+        }
+    });
+}
+
+/// One run function per kind, chosen by the file name.
 fn run(file: &str) {
-    let n = match file {
-        "rsa_pkcs1_1024_sig_gen_test"
-        | "rsa_pkcs1_1536_sig_gen_test"
-        | "rsa_pkcs1_2048_sig_gen_test" => 8,
-        "rsa_pss_misc_test" | "rsa_pss_misc_params_test" => UNSUPPORTED_PSS_MISC,
-        _ => 0,
-    };
     if file.ends_with("_sig_gen_test") {
-        pkcs1_sign(file, n);
+        pkcs1_sign(file);
     } else if file.starts_with("rsa_signature_") {
         pkcs1_verify(file);
     } else if file.starts_with("rsa_pss_") {
-        pss(file, n);
+        pss(file);
+    } else if file.contains("oaep") {
+        oaep(file);
     } else {
         decrypt(file);
     }
 }
-
-/// The cases of each of the two `misc` files whose hash or MGF hash is SHA-224 (150 cases, 96 with supported hashes).
-const UNSUPPORTED_PSS_MISC: usize = 54;
 
 wp::files!(
     run,
@@ -252,4 +288,48 @@ wp::files!(
     sign_8192_sha256 => "rsa_signature_8192_sha256_test",
     sign_8192_sha384 => "rsa_signature_8192_sha384_test",
     sign_8192_sha512 => "rsa_signature_8192_sha512_test",
+    x_oaep_2048_sha1_mgf1sha1 => "rsa_oaep_2048_sha1_mgf1sha1_test",
+    x_oaep_2048_sha224_mgf1sha1 => "rsa_oaep_2048_sha224_mgf1sha1_test",
+    x_oaep_2048_sha224_mgf1sha224 => "rsa_oaep_2048_sha224_mgf1sha224_test",
+    x_oaep_2048_sha256_mgf1sha1 => "rsa_oaep_2048_sha256_mgf1sha1_test",
+    x_oaep_2048_sha256_mgf1sha256 => "rsa_oaep_2048_sha256_mgf1sha256_test",
+    x_oaep_2048_sha384_mgf1sha1 => "rsa_oaep_2048_sha384_mgf1sha1_test",
+    x_oaep_2048_sha384_mgf1sha384 => "rsa_oaep_2048_sha384_mgf1sha384_test",
+    x_oaep_2048_sha512_224_mgf1sha1 => "rsa_oaep_2048_sha512_224_mgf1sha1_test",
+    x_oaep_2048_sha512_224_mgf1sha512_224 => "rsa_oaep_2048_sha512_224_mgf1sha512_224_test",
+    x_oaep_2048_sha512_mgf1sha1 => "rsa_oaep_2048_sha512_mgf1sha1_test",
+    x_oaep_2048_sha512_mgf1sha512 => "rsa_oaep_2048_sha512_mgf1sha512_test",
+    x_oaep_3072_sha256_mgf1sha1 => "rsa_oaep_3072_sha256_mgf1sha1_test",
+    x_oaep_3072_sha256_mgf1sha256 => "rsa_oaep_3072_sha256_mgf1sha256_test",
+    x_oaep_3072_sha512_256_mgf1sha1 => "rsa_oaep_3072_sha512_256_mgf1sha1_test",
+    x_oaep_3072_sha512_256_mgf1sha512_256 => "rsa_oaep_3072_sha512_256_mgf1sha512_256_test",
+    x_oaep_3072_sha512_mgf1sha1 => "rsa_oaep_3072_sha512_mgf1sha1_test",
+    x_oaep_3072_sha512_mgf1sha512 => "rsa_oaep_3072_sha512_mgf1sha512_test",
+    x_oaep_4096_sha256_mgf1sha1 => "rsa_oaep_4096_sha256_mgf1sha1_test",
+    x_oaep_4096_sha256_mgf1sha256 => "rsa_oaep_4096_sha256_mgf1sha256_test",
+    x_oaep_4096_sha512_mgf1sha1 => "rsa_oaep_4096_sha512_mgf1sha1_test",
+    x_oaep_4096_sha512_mgf1sha512 => "rsa_oaep_4096_sha512_mgf1sha512_test",
+    x_oaep_misc => "rsa_oaep_misc_test",
+    x_pss_2048_sha512_224_mgf1_28 => "rsa_pss_2048_sha512_224_mgf1_28_test",
+    x_pss_2048_sha512_256_mgf1_32 => "rsa_pss_2048_sha512_256_mgf1_32_test",
+    x_pss_2048_shake128 => "rsa_pss_2048_shake128_test",
+    x_pss_2048_shake256 => "rsa_pss_2048_shake256_test",
+    x_pss_3072_shake128 => "rsa_pss_3072_shake128_test",
+    x_pss_3072_shake256 => "rsa_pss_3072_shake256_test",
+    x_pss_4096_shake256 => "rsa_pss_4096_shake256_test",
+    x_signature_2048_sha224 => "rsa_signature_2048_sha224_test",
+    x_signature_2048_sha3_224 => "rsa_signature_2048_sha3_224_test",
+    x_signature_2048_sha3_256 => "rsa_signature_2048_sha3_256_test",
+    x_signature_2048_sha3_384 => "rsa_signature_2048_sha3_384_test",
+    x_signature_2048_sha3_512 => "rsa_signature_2048_sha3_512_test",
+    x_signature_2048_sha512_224 => "rsa_signature_2048_sha512_224_test",
+    x_signature_2048_sha512_256 => "rsa_signature_2048_sha512_256_test",
+    x_signature_3072_sha3_256 => "rsa_signature_3072_sha3_256_test",
+    x_signature_3072_sha3_384 => "rsa_signature_3072_sha3_384_test",
+    x_signature_3072_sha3_512 => "rsa_signature_3072_sha3_512_test",
+    x_signature_3072_sha512_256 => "rsa_signature_3072_sha512_256_test",
+    x_signature_4096_sha512_256 => "rsa_signature_4096_sha512_256_test",
+    x_tp_oaep_2048_sha1_mgf1sha1 => "rsa_three_primes_oaep_2048_sha1_mgf1sha1_test",
+    x_tp_oaep_3072_sha224_mgf1sha224 => "rsa_three_primes_oaep_3072_sha224_mgf1sha224_test",
+    x_tp_oaep_4096_sha256_mgf1sha256 => "rsa_three_primes_oaep_4096_sha256_mgf1sha256_test",
 );

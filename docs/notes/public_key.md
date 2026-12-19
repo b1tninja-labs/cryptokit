@@ -65,8 +65,8 @@ secp224k1 stay excluded, with the reason that SEC 2 is not served.
 
 Executed and asserted refused under every `HashAlg` the crate has: 54 cases in each of `rsa_pss_misc_test` and
 `rsa_pss_misc_params_test` (SHA-224 as hash or MGF1 hash), and the 8 SHA-224 cases in each of the 1024, 1536 and 2048
-bit `sig_gen` files. Whole files for hashes `rsa::HashAlg` lacks, RSAES-OAEP, and keys carried only as DER, PEM or JWK
-are excluded.
+bit `sig_gen` files. Keys carried only as DER, PEM or JWK are excluded. (Until 2026-12-19 the whole files for hashes
+`rsa::HashAlg` lacked, and RSAES-OAEP, were excluded as well; the 44 files are now run, see `docs/notes/rsa-ext.md`.)
 
 ## Mutations
 

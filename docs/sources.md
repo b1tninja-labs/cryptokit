@@ -331,3 +331,25 @@ Read for `src/scrypt.rs`, `argon2.rs`, `sp80056c.rs`, `pkcs12.rs`, `pbes.rs`, `k
 **Not read, or unverified.** `Uppercase (User)` of NTOWFv2 uses Unicode `to_uppercase`, not the Windows table. The PKCS #12
 `v` of a SHA-3 hash is unverified (the RFC names MD2, MD5, SHA-1 and the SHA-2 family; the block size of the hash is used).
 RFC 6803 (Camellia) and the PRF of the des3 and AES-SHA1 types were not read or built.
+
+## RSAES-OAEP, CRT keys, key generation, the wider hash set, Ed25519ctx/ph and Ed448ph (2026-12-19)
+
+Everything below was read through `rfc_read`, `nist_read` or `nist_search` on 2026-12-19; a claim not listed was not read. The
+decisions and what was not verified are in `docs/notes/rsa-ext.md`.
+
+| Document | Read | Used for |
+|---|---|---|
+| RFC 8017 | §7.1.1, §7.1.2 (EME-OAEP encoding and decoding, the error rule), §9.2 note 1 (the `DigestInfo` prefixes and MD2), appendix B.2.1 (MGF1). The CRT private key of §3.2 was not re-read: the Garner combination is checked against the plain exponentiation instead | `rsa::encrypt` (`RsaPublicKey::encrypt_oaep`, `RsaPrivateKey::decrypt_oaep`), `mgf1`, `HashAlg::Md2`, the CRT key |
+| RFC 8692 | §3, §4.1.1 (RSASSA-PSS with SHAKE: the XOF is the MGF, the hash output is 32 or 64 octets, the salt is as long) | `HashAlg::Shake128`, `HashAlg::Shake256`, `RsaHasher::xof` |
+| RFC 9688 | §2, §3.1 (the OIDs of SHA-3 for `DigestInfo`; the parameters are NULL or absent) | `HashAlg::Sha3_*` prefixes (the independent test `tests/rsa_ext.rs::every_digest_info_matches_the_one_built_from_the_oids`, which also agrees with OpenSSL and Wycheproof) |
+| FIPS 186-5 | A.1.3 (probable primes, with the bounds on `p`, `q`, `|p - q|`, `d`, the iteration limits `5 nlen` and `10 nlen`), A.1.1 (key sizes), B.3.1 (Miller-Rabin), table B.1 (rounds), B.7 (trial division limit) | `rsa::keygen`; the iteration limits, the bounds and the pair-wise test. A size under 1024 bits has no row in table B.1: this crate uses 16 rounds there |
+| SP 800-56B Rev. 2 | appendix C.1 (recovering `p` and `q` from `n`, `e`, `d`) | `RsaPrivateKey::from_be_bytes_with_factors`: the "random" `g` of the text is the sequence 2, 3, ..., 101 (they need not be secret; documented deviation) |
+| RFC 8032 | §2 (`dom2`, `dom4`), §5.1 (Ed25519ctx and Ed25519ph: flag, context, `PH` is SHA-512, the context of 255 octets, "SHOULD NOT be empty" for ctx), §5.2, §5.2.6 (Ed448ph: `PH` is `SHAKE256(x, 64)`, flag 1), §7.2 (Ed25519ctx vectors: foo, bar, foo2, foo3), §7.3 (Ed25519ph "abc"), §7.5 (Ed448ph "abc", empty context and "foo") | `ed25519::{sign_ctx, sign_ph, verify_ctx, verify_ph}`, `ed448::{sign_ph, verify_ph}`; `tests/eddsa_variants.rs` |
+| FIPS 186-5 (EdDSA) | §7.1 (Ed25519 with SHA-512, Ed448 with SHAKE256; HashEdDSA exists) and §7.8 (Ed25519ph and Ed448ph named). §7 was not re-read for a context-string variant of Ed25519: none was seen in §7.1 or §7.8 | `Policy::FIPS` leaves out `Alg::Ed25519Ctx` (unverified: see the note); fips-mode refuses the ph forms for want of a self-test of their own |
+| Wycheproof `c0cfeee` | 44 more files, byte-identical: `rsa_oaep_*` (21 plus the misc file), `rsa_three_primes_oaep_*` (3), seven `rsa_pss_*` for SHA-512/224, SHA-512/256 and SHAKE, twelve `rsa_signature_*` for SHA-224, SHA-512/224, SHA-512/256 and SHA-3 | `tests/wycheproof_rsa.rs`, `tests/data/wycheproof/manifest/public-key.tsv` |
+| python `cryptography` 46.0.7 over OpenSSL 3.5.6 | **an oracle, not a source**: `tests/data/rsa_ext_oracle.tsv` made by `tests/data/rsa_ext_oracle.py` | `tests/rsa_ext.rs`: OAEP, PKCS #1 v1.5 and PSS for every hash OpenSSL offers |
+
+**Not read or not built.** RIPEMD-160 (no served text of the algorithm, and RFC 8017 gives no `DigestInfo` for it; recorded in
+`docs/notes/protocol-coverage.md`). A PKCS #1 v1.5 `DigestInfo` for SHAKE (no RFC defines one; `Unsupported`). RFC 8017 §7.2
+(RSAES-PKCS1-v1_5) was not re-read: that scheme was already here, and the implicit-rejection form is `decrypt_pkcs1_v15_fixed`.
+FIPS 186-5 appendix A.1.2 (probable primes from auxiliary primes) and the provable-prime methods are not built.

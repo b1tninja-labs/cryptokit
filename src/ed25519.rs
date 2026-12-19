@@ -1,5 +1,9 @@
 //! Ed25519, the `PureEdDSA` instance over edwards25519 (RFC 8032 section 5.1): key derivation from a 32-octet
-//! seed, signing and verification. Ed25519ctx, Ed25519ph and Ed448 are not here.
+//! seed, signing and verification, and the two other instances of that section: Ed25519ctx (a context string,
+//! [`SecretKey::sign_ctx`], [`verify_ctx`]) and Ed25519ph (the message hashed with SHA-512 first, [`SecretKey::sign_ph`],
+//! [`verify_ph`]). The three share one key and one equation and differ in `dom2` only (RFC 8032 section 2), which is
+//! why a signature of one never verifies as another. The FIPS mode refuses Ed25519ctx (FIPS 186-5 section 7 names
+//! Ed25519 and Ed25519ph) and, for want of a self-test of its own, Ed25519ph.
 //!
 //! **What [`verify`] accepts**, since implementations differ:
 //! * `S` must be below the group order `L` and both points must be canonically encoded (RFC 8032 5.1.3, 5.1.7).
@@ -379,11 +383,16 @@ impl SecretKey {
 
     /// [`sign`](Self::sign) without the gate of the FIPS mode.
     pub(crate) fn sign_unchecked(&self, message: &[u8]) -> [u8; SIGNATURE_LEN] {
-        let r = reduce_wide(&sha512(&[&*self.prefix, message]));
+        self.sign_dom(&[], &[], message)
+    }
+
+    /// The signature with `dom2(F, C)` given as its two parts (`dom2_prefix(F, C)` and `C`); both empty for Ed25519.
+    fn sign_dom(&self, dom: &[u8], context: &[u8], message: &[u8]) -> [u8; SIGNATURE_LEN] {
+        let r = reduce_wide(&sha512(&[dom, context, &*self.prefix, message]));
         let mut r_bytes = Secret::new([0u8; 32]);
         limbs_to_le(&r, &mut *r_bytes);
         let big_r = Secret::new(Point::base().mul(&r_bytes)).encode();
-        let k = reduce_wide(&sha512(&[&big_r, &self.public, message]));
+        let k = reduce_wide(&sha512(&[dom, context, &big_r, &self.public, message]));
         let s = SecretLimbs::new(limbs_from_le::<4>(&*self.scalar));
         let big_s = mul_add(&k, &s, &r);
         let mut signature = [0u8; SIGNATURE_LEN];
@@ -391,6 +400,181 @@ impl SecretKey {
         limbs_to_le(&big_s, &mut signature[32..]);
         signature
     }
+
+    /// Ed25519ctx (RFC 8032 section 5.1.6 with `F = 0`): the signature of `message` under `context`, at most 255
+    /// octets (RFC 8032 says it SHOULD NOT be empty; an empty one is accepted and differs from Ed25519). Deterministic.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] for a context over 255 octets; in the FIPS mode [`Error::Fips`] (not in FIPS 186-5).
+    pub fn sign_ctx(&self, context: &[u8], message: &[u8]) -> Result<[u8; SIGNATURE_LEN], Error> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(false, "FIPS mode: Ed25519ctx is not in FIPS 186-5")?;
+        let dom = dom2_prefix(0, context)?;
+        Ok(self.sign_dom(&dom, context, message))
+    }
+
+    /// Ed25519ph (RFC 8032 section 5.1.6 with `F = 1`): the signature of the SHA-512 hash of `message` under `context`
+    /// (at most 255 octets, possibly empty).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] for a context over 255 octets; in the FIPS mode [`Error::Fips`] (no self-test of this variant).
+    pub fn sign_ph(&self, context: &[u8], message: &[u8]) -> Result<[u8; SIGNATURE_LEN], Error> {
+        self.sign_ph_digest(context, &prehash(message))
+    }
+
+    /// [`SecretKey::sign_ph`] over a SHA-512 digest the caller computed (`PH(M)`), for a message too large or too
+    /// streamed to hold.
+    ///
+    /// # Errors
+    ///
+    /// As [`SecretKey::sign_ph`].
+    pub fn sign_ph_digest(
+        &self,
+        context: &[u8],
+        digest: &[u8; 64],
+    ) -> Result<[u8; SIGNATURE_LEN], Error> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: Ed25519ph has no self-test in this crate and is refused",
+        )?;
+        let dom = dom2_prefix(1, context)?;
+        Ok(self.sign_dom(&dom, context, digest))
+    }
+
+    /// [`SecretKey::sign_ctx`] after the rules of `policy`: [`crate::policy::Alg::Ed25519Ctx`] allowed.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`SecretKey::sign_ctx`].
+    pub fn sign_ctx_under_policy(
+        &self,
+        context: &[u8],
+        message: &[u8],
+        policy: &crate::policy::Policy,
+    ) -> Result<[u8; SIGNATURE_LEN], Error> {
+        policy.check_alg(crate::policy::Alg::Ed25519Ctx)?;
+        self.sign_ctx(context, message)
+    }
+
+    /// [`SecretKey::sign_ph`] after the rules of `policy`: [`crate::policy::Alg::Ed25519Ph`] allowed.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`SecretKey::sign_ph`].
+    pub fn sign_ph_under_policy(
+        &self,
+        context: &[u8],
+        message: &[u8],
+        policy: &crate::policy::Policy,
+    ) -> Result<[u8; SIGNATURE_LEN], Error> {
+        policy.check_alg(crate::policy::Alg::Ed25519Ph)?;
+        self.sign_ph(context, message)
+    }
+}
+
+/// `"SigEd25519 no Ed25519 collisions" || octet(F) || octet(OLEN(C))`, the part of `dom2(F, C)` before the context
+/// (RFC 8032 section 2).
+fn dom2_prefix(flag: u8, context: &[u8]) -> Result<[u8; 34], Error> {
+    let len = u8::try_from(context.len())
+        .map_err(|_| Error::Invalid("Ed25519 context longer than 255 octets"))?;
+    let mut out = [0u8; 34];
+    out[..32].copy_from_slice(b"SigEd25519 no Ed25519 collisions");
+    out[32] = flag;
+    out[33] = len;
+    Ok(out)
+}
+
+/// `PH(M)` of Ed25519ph: SHA-512.
+fn prehash(message: &[u8]) -> [u8; 64] {
+    let h = sha512(&[message]);
+    *h
+}
+
+/// Ed25519ctx verification (RFC 8032 section 5.1.7 with `F = 0`) under `context`; the acceptance rules are those of
+/// [`verify`].
+///
+/// # Errors
+///
+/// As [`verify`], and [`Error::Invalid`] for a context over 255 octets; in the FIPS mode [`Error::Fips`].
+pub fn verify_ctx(
+    public: &[u8; PUBLIC_KEY_LEN],
+    context: &[u8],
+    message: &[u8],
+    signature: &[u8; SIGNATURE_LEN],
+) -> Result<(), Error> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::restrict(false, "FIPS mode: Ed25519ctx is not in FIPS 186-5")?;
+    let dom = dom2_prefix(0, context)?;
+    verify_dom(public, &dom, context, message, signature)
+}
+
+/// Ed25519ph verification (RFC 8032 section 5.1.7 with `F = 1`) of the SHA-512 hash of `message` under `context`.
+///
+/// # Errors
+///
+/// As [`verify_ctx`].
+pub fn verify_ph(
+    public: &[u8; PUBLIC_KEY_LEN],
+    context: &[u8],
+    message: &[u8],
+    signature: &[u8; SIGNATURE_LEN],
+) -> Result<(), Error> {
+    verify_ph_digest(public, context, &prehash(message), signature)
+}
+
+/// [`verify_ph`] over a SHA-512 digest the caller computed.
+///
+/// # Errors
+///
+/// As [`verify_ctx`].
+pub fn verify_ph_digest(
+    public: &[u8; PUBLIC_KEY_LEN],
+    context: &[u8],
+    digest: &[u8; 64],
+    signature: &[u8; SIGNATURE_LEN],
+) -> Result<(), Error> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::restrict(
+        false,
+        "FIPS mode: Ed25519ph has no self-test in this crate and is refused",
+    )?;
+    let dom = dom2_prefix(1, context)?;
+    verify_dom(public, &dom, context, digest, signature)
+}
+
+/// [`verify_ctx`] after the rules of `policy`: [`crate::policy::Alg::Ed25519Ctx`] allowed.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`verify_ctx`].
+pub fn verify_ctx_under_policy(
+    public: &[u8; PUBLIC_KEY_LEN],
+    context: &[u8],
+    message: &[u8],
+    signature: &[u8; SIGNATURE_LEN],
+    policy: &crate::policy::Policy,
+) -> Result<(), Error> {
+    policy.check_alg(crate::policy::Alg::Ed25519Ctx)?;
+    verify_ctx(public, context, message, signature)
+}
+
+/// [`verify_ph`] after the rules of `policy`: [`crate::policy::Alg::Ed25519Ph`] allowed.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`verify_ph`].
+pub fn verify_ph_under_policy(
+    public: &[u8; PUBLIC_KEY_LEN],
+    context: &[u8],
+    message: &[u8],
+    signature: &[u8; SIGNATURE_LEN],
+    policy: &crate::policy::Policy,
+) -> Result<(), Error> {
+    policy.check_alg(crate::policy::Alg::Ed25519Ph)?;
+    verify_ph(public, context, message, signature)
 }
 
 /// Verifies a signature of `message` under `public` (RFC 8032 section 5.1.7); the module documentation says
@@ -432,6 +616,17 @@ pub(crate) fn verify_unchecked(
     message: &[u8],
     signature: &[u8; SIGNATURE_LEN],
 ) -> Result<(), Error> {
+    verify_dom(public, &[], &[], message, signature)
+}
+
+/// The verification with `dom2(F, C)` given as its two parts, both empty for Ed25519.
+fn verify_dom(
+    public: &[u8; PUBLIC_KEY_LEN],
+    dom: &[u8],
+    context: &[u8],
+    message: &[u8],
+    signature: &[u8; SIGNATURE_LEN],
+) -> Result<(), Error> {
     let a = Point::decode(public).ok_or(Error::Invalid("Ed25519 public key encoding"))?;
     if a.has_small_order() {
         return Err(Error::Invalid("Ed25519 public key of small order"));
@@ -446,7 +641,7 @@ pub(crate) fn verify_unchecked(
             "Ed25519 signature S is not below the group order",
         ));
     }
-    let k = reduce_wide(&sha512(&[&r_bytes, public, message]));
+    let k = reduce_wide(&sha512(&[dom, context, &r_bytes, public, message]));
     let mut k_bytes = [0u8; 32];
     limbs_to_le(&k, &mut k_bytes);
     // [S]B - [k]A - R, which the cofactor must take to the identity.

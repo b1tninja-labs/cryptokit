@@ -73,6 +73,12 @@ document; the section citations travel with the moved code and are recorded in `
 |---|---|---|---|
 | [ok] | `pk.bignum`: bounded unsigned integers, with a secret-exponent modular exponentiation | RFC 8017 | `tests/public_key.rs::bignum` |
 | [ok] | `pk.rsa`: RSASSA-PKCS1-v1_5 and RSASSA-PSS sign and verify; RSAES-PKCS1-v1_5 for the callers that need it | RFC 8017 | `tests/public_key.rs::rsa` |
+| [ok] | `pk.rsa.oaep`: RSAES-OAEP encrypt and decrypt for every hash and MGF1 hash, labels, one error for every malformed block and ciphertext (Manger), and raw RSA as a primitive; refused in the FIPS mode | RFC 8017 7.1.1, 7.1.2 | `tests/rsa_ext.rs::every_malformed_oaep_block_gives_the_same_error` |
+| [ok] | `pk.rsa.oaep.oracle`: OAEP ciphertexts of OpenSSL decrypt, and ours equal OpenSSL's for the same seed, for every hash OpenSSL offers | RFC 8017 7.1 | `tests/rsa_ext.rs::oaep_encryption_reproduces_the_oracle_ciphertext_from_its_seed` |
+| [ok] | `pk.rsa.crt`: private keys from `p`, `q`, `dP`, `dQ`, `qInv` or recovered from `(n, e, d)`; the private operation takes the CRT path and checks its result before releasing it | RFC 8017 5.1.2; SP 800-56B Rev. 2 C.1 | `tests/rsa_ext.rs::the_crt_path_equals_the_plain_path_on_edge_inputs` |
+| [ok] | `pk.rsa.keygen`: probable primes by Miller-Rabin from caller random octets, any size from 16 bits, any odd exponent; pair-wise test | FIPS 186-5 A.1.3, B.3.1 | `tests/rsa_ext.rs::keygen_at_many_sizes_and_exponents` |
+| [ok] | `pk.rsa.hashes`: PKCS #1 v1.5 and PSS with MD2, SHA-224, SHA-512/224, SHA-512/256, SHA-3 and (PSS only) SHAKE | RFC 8017 9.2; RFC 8692 4.1.1; RFC 9688 2 | `tests/rsa_ext.rs::every_digest_info_matches_the_one_built_from_the_oids` |
+| [ok] | `pk.ed25519.ctx`: Ed25519ctx and Ed25519ph, and Ed448ph, with the RFC vectors; separate from the pure forms | RFC 8032 2, 5.1, 5.2, 7.2, 7.3, 7.5 | `tests/eddsa_variants.rs::ed25519ctx_vectors_of_rfc_8032_section_7_2` |
 | [ok] | `pk.x25519`: X25519, an all-zero result refused | RFC 7748 | `tests/public_key.rs::x25519` |
 | [ok] | `pk.ecdh`: P-256, P-384, P-521 key agreement with the peer point validated | SP 800-186 | `tests/public_key.rs::ecdh` |
 | [ok] | `pk.ecdsa`: ECDSA sign (deterministic) and verify, raw and DER | FIPS 186-5; RFC 6979 | `tests/public_key.rs::ecdsa` |

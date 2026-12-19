@@ -54,10 +54,11 @@ not a default): any `(p, q, g)`, RFC 6979 nonces, verification and the RFC 2536 
 verification only, so `fips-mode` and `Policy::FIPS` refuse to sign. Parameter generation is not built.
 
 Ed25519 (feature `ed25519`): signing from a 32-octet seed and cofactored verification; see `cryptokit::ed25519` for
-exactly which signatures and keys are accepted.
+exactly which signatures and keys are accepted. Ed25519ctx (a context string) and Ed25519ph (SHA-512 prehash) are there too,
+with the RFC 8032 vectors.
 
 Ed448 (feature `ed448`, which needs `sha3`): PureEdDSA over edwards448 with SHAKE256 (RFC 8032 section 5.2), signing
-from a 57-octet seed and verification, under an optional context of up to 255 octets. Ed448ph is not built. The
+from a 57-octet seed and verification, under an optional context of up to 255 octets, and Ed448ph (SHAKE256 prehash). The
 verification policy is that of Ed25519; see `cryptokit::ed448`.
 
 Curves: ECDH and ECDSA over P-256, P-384, P-521 and P-224 (feature `ecc`), P-192 (feature `ecc-p192`, legacy) and the

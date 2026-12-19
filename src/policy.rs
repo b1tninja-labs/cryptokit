@@ -84,6 +84,10 @@ pub enum Alg {
     RsaPkcs1Encryption,
     /// Block-type-1 RSA signatures without a `DigestInfo` (TLS 1.0 and 1.1).
     RsaPkcs1Raw,
+    /// RSAES-OAEP encryption and decryption (RFC 8017 section 7.1).
+    RsaOaep,
+    /// RSA with no padding: the bare RSAEP and RSADP primitives (RFC 8017 section 5.1).
+    RsaNoPadding,
     /// ECDSA.
     Ecdsa,
     /// ECDH over the NIST curves.
@@ -98,6 +102,14 @@ pub enum Alg {
     X448,
     /// Ed25519.
     Ed25519,
+    /// Ed25519ctx (RFC 8032 section 5.1): not in FIPS 186-5.
+    Ed25519Ctx,
+    /// Ed25519ph (RFC 8032 section 5.1; `HashEdDSA` of FIPS 186-5 section 7.8).
+    Ed25519Ph,
+    /// Ed448 (RFC 8032 section 5.2), with or without a context.
+    Ed448,
+    /// Ed448ph (RFC 8032 section 5.2).
+    Ed448Ph,
     /// ML-KEM.
     MlKem,
     /// ML-DSA, pure.
@@ -498,6 +510,8 @@ impl Policy {
             .without(Alg::X448)
             .without(Alg::RsaPkcs1Encryption)
             .without(Alg::RsaPkcs1Raw)
+            .without(Alg::RsaNoPadding)
+            .without(Alg::Ed25519Ctx)
             .without(Alg::ChaCha20Poly1305)
             .without(Alg::Des)
             .without(Alg::TripleDes)

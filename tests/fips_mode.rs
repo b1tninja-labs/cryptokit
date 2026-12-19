@@ -1211,3 +1211,94 @@ fn scrypt_argon2_sp80056c_pkcs12_pbes_and_the_legacy_protocols_in_the_mode() {
     assert!(ntlm::check_policy(&cryptokit::policy::Policy::FIPS).is_err());
     assert!(rdpsec::check_policy(&cryptokit::policy::Policy::FIPS).is_err());
 }
+
+#[test]
+fn rsa_oaep_and_unpadded_rsa_are_refused_in_the_mode() {
+    enter();
+    let k = key_2048();
+    let (public, private) = (public(k), private(k));
+    let sha256 = HashAlg::Sha256;
+    refused(public.encrypt_oaep(&ModuleHasher, sha256, sha256, b"", b"m", &[0; 32]));
+    refused(private.decrypt_oaep(&ModuleHasher, sha256, sha256, b"", &[0; 256]));
+    refused(public.encrypt_raw(&[1]));
+    refused(private.decrypt_raw(&[1]));
+    // MD5 and MD2 do not make signatures either (the digest is the caller's, so the algorithm name is what is checked)
+    for alg in [HashAlg::Md5, HashAlg::Md2] {
+        refused(private.sign_pkcs1_v15(alg, &[0; 16]));
+    }
+    // a hash `ModuleHasher` has no implementation of gives no digest, so there is nothing to sign (an `Invalid`, not a
+    // `Fips`: the module does not know these hashes at all)
+    for alg in [HashAlg::Sha3_256, HashAlg::Shake128, HashAlg::Md2] {
+        assert!(
+            private
+                .sign_pss(&ModuleHasher, alg, alg, &[0; 32], &[])
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn rsa_key_generation_in_the_mode() {
+    use cryptokit::rsa::RsaKeyGenError;
+    enter();
+    let mut rng = Source(Rng(0x6b65_7967));
+    let fips_refusal = |r: Result<RsaPrivateKey, RsaKeyGenError>| {
+        assert!(
+            matches!(r, Err(RsaKeyGenError::Parameters(Error::Fips(_)))),
+            "{:?}",
+            r.map(|_| ())
+        );
+    };
+    // under 2048 bits, an exponent that is even, 2^16 or smaller, or longer than 256 bits
+    fips_refusal(RsaPrivateKey::generate(1024, &[1, 0, 1], &mut rng));
+    fips_refusal(RsaPrivateKey::generate(2047, &[1, 0, 1], &mut rng));
+    fips_refusal(RsaPrivateKey::generate(2048, &[3], &mut rng));
+    fips_refusal(RsaPrivateKey::generate(2048, &[1, 0, 0], &mut rng));
+    fips_refusal(RsaPrivateKey::generate(2048, &[1, 0, 2], &mut rng));
+    let mut too_long = vec![0u8; 33];
+    (too_long[0], too_long[32]) = (1, 1);
+    fips_refusal(RsaPrivateKey::generate(4096, &too_long, &mut rng));
+    // 2048 bits and 65537: allowed, and the pair-wise test passes
+    let key = RsaPrivateKey::generate(2048, &[1, 0, 1], &mut rng).unwrap();
+    assert_eq!(key.public_key().modulus_bits(), 2048);
+    let digest = sha256(b"message");
+    let signature = key.sign_pkcs1_v15(HashAlg::Sha256, &digest).unwrap();
+    key.public_key()
+        .verify_pkcs1_v15(HashAlg::Sha256, &digest, &signature)
+        .unwrap();
+    // an odd exponent above 2^16 is allowed (65539), and the rules of the policy are those of the mode
+    assert!(RsaPrivateKey::generate(2048, &[1, 0, 3], &mut rng).is_ok());
+    assert_eq!(fips::status(), Ok(()));
+}
+
+#[test]
+fn the_prehash_and_context_forms_of_eddsa_are_refused_in_the_mode() {
+    enter();
+    let k25 = ed25519::SecretKey::from_seed(KEY);
+    let mut seed = [0u8; 57];
+    seed.copy_from_slice(&KEY.iter().cycle().take(57).copied().collect::<Vec<u8>>());
+    let k448 = ed448::SecretKey::from_seed(seed);
+    refused(k25.sign_ctx(b"c", MESSAGE));
+    refused(k25.sign_ph(b"c", MESSAGE));
+    refused(ed25519::verify_ctx(
+        &k25.public_key(),
+        b"c",
+        MESSAGE,
+        &[0; 64],
+    ));
+    refused(ed25519::verify_ph(
+        &k25.public_key(),
+        b"c",
+        MESSAGE,
+        &[0; 64],
+    ));
+    refused(k448.sign_ph(b"c", MESSAGE));
+    refused(ed448::verify_ph(
+        &k448.public_key(),
+        b"c",
+        MESSAGE,
+        &[0; 114],
+    ));
+    // the pure forms are unaffected
+    assert!(k25.sign(MESSAGE).len() == 64 && k448.sign(MESSAGE).len() == 114);
+}

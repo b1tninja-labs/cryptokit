@@ -1,6 +1,8 @@
 //! Ed448, the `PureEdDSA` instance over edwards448 (RFC 8032 section 5.2): key derivation from a 57-octet seed,
-//! signing and verification, with an optional context string. Ed448ph (`HashEdDSA`) and Ed25519's variants are not
-//! here.
+//! signing and verification, with an optional context string, and Ed448ph (`HashEdDSA`: the message hashed with
+//! SHAKE256 to 64 octets first, [`SecretKey::sign_ph`], [`verify_ph`]). The two differ in `dom4` only (RFC 8032
+//! section 2), so a signature of one never verifies as the other. The FIPS mode refuses Ed448ph for want of a self-test
+//! of its own.
 //!
 //! **What [`verify`] and [`verify_with_context`] accept**, since implementations differ, and the same policy as
 //! `ed25519`:
@@ -267,12 +269,27 @@ fn shake256(parts: &[&[u8]]) -> Secret<[u8; DIGEST_LEN]> {
 /// The octets `"SigEd448" || octet(0) || octet(OLEN(context))` of `dom4(0, context)` (RFC 8032 section 2), which the
 /// context itself follows. `phflag` is 0: this is `PureEdDSA`.
 fn dom4_prefix(context: &[u8]) -> Result<[u8; 10], Error> {
+    dom4_prefix_flag(0, context)
+}
+
+/// `"SigEd448" || octet(F) || octet(OLEN(context))` of `dom4(F, context)`: `F` is 0 for Ed448 and 1 for Ed448ph.
+fn dom4_prefix_flag(flag: u8, context: &[u8]) -> Result<[u8; 10], Error> {
     let len = u8::try_from(context.len())
         .map_err(|_| Error::Invalid("Ed448 context longer than 255 octets"))?;
     let mut out = [0u8; 10];
     out[..8].copy_from_slice(b"SigEd448");
+    out[8] = flag;
     out[9] = len;
     Ok(out)
+}
+
+/// `PH(M)` of Ed448ph: `SHAKE256(M, 64)`.
+fn prehash(message: &[u8]) -> [u8; 64] {
+    let mut h = Shake256::new();
+    h.absorb(message);
+    let mut out = [0u8; 64];
+    h.finalize_xof_unchecked().squeeze_unchecked(&mut out);
+    out
 }
 
 /// A 912-bit little-endian integer (114 octets) reduced modulo `L`, without a branch on its value.
@@ -408,8 +425,13 @@ impl SecretKey {
     /// [`sign`](Self::sign) without the gate of the FIPS mode, for a context of at most 255 octets (which the
     /// callers have checked).
     pub(crate) fn sign_unchecked(&self, context: &[u8], message: &[u8]) -> [u8; SIGNATURE_LEN] {
-        let dom4 =
-            dom4_prefix(context).expect("the callers have checked the length of the context");
+        self.sign_flagged(0, context, message)
+    }
+
+    /// The signature with `dom4(flag, context)`; `message` is `PH(M)` for Ed448ph.
+    fn sign_flagged(&self, flag: u8, context: &[u8], message: &[u8]) -> [u8; SIGNATURE_LEN] {
+        let dom4 = dom4_prefix_flag(flag, context)
+            .expect("the callers have checked the length of the context");
         let r = reduce_wide(&shake256(&[&dom4, context, &*self.prefix, message]));
         let mut r_bytes = Secret::new([0u8; WIDTH]);
         limbs_to_le(&r, &mut *r_bytes);
@@ -426,6 +448,133 @@ impl SecretKey {
         );
         signature
     }
+
+    /// Ed448ph (RFC 8032 section 5.2.6 with `F = 1`): the signature of `SHAKE256(message, 64)` under `context`, at
+    /// most [`MAX_CONTEXT_LEN`] octets (possibly empty). Deterministic.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] for a longer context; in the FIPS mode [`Error::Fips`] (no self-test of this variant).
+    pub fn sign_ph(&self, context: &[u8], message: &[u8]) -> Result<[u8; SIGNATURE_LEN], Error> {
+        self.sign_ph_digest(context, &prehash(message))
+    }
+
+    /// [`SecretKey::sign_ph`] over a `SHAKE256(M, 64)` digest the caller computed.
+    ///
+    /// # Errors
+    ///
+    /// As [`SecretKey::sign_ph`].
+    pub fn sign_ph_digest(
+        &self,
+        context: &[u8],
+        digest: &[u8; 64],
+    ) -> Result<[u8; SIGNATURE_LEN], Error> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: Ed448ph has no self-test in this crate and is refused",
+        )?;
+        dom4_prefix_flag(1, context)?;
+        Ok(self.sign_flagged(1, context, digest))
+    }
+
+    /// [`SecretKey::sign`] after the rules of `policy`: [`crate::policy::Alg::Ed448`] allowed.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal.
+    ///
+    /// # Panics
+    ///
+    /// As [`SecretKey::sign`].
+    pub fn sign_under_policy(
+        &self,
+        message: &[u8],
+        policy: &crate::policy::Policy,
+    ) -> Result<[u8; SIGNATURE_LEN], Error> {
+        policy.check_alg(crate::policy::Alg::Ed448)?;
+        Ok(self.sign(message))
+    }
+
+    /// [`SecretKey::sign_ph`] after the rules of `policy`: [`crate::policy::Alg::Ed448Ph`] allowed.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`SecretKey::sign_ph`].
+    pub fn sign_ph_under_policy(
+        &self,
+        context: &[u8],
+        message: &[u8],
+        policy: &crate::policy::Policy,
+    ) -> Result<[u8; SIGNATURE_LEN], Error> {
+        policy.check_alg(crate::policy::Alg::Ed448Ph)?;
+        self.sign_ph(context, message)
+    }
+}
+
+/// Ed448ph verification (RFC 8032 section 5.2.7 with `F = 1`) of `SHAKE256(message, 64)` under `context`; the acceptance
+/// rules are those of [`verify`].
+///
+/// # Errors
+///
+/// As [`verify_with_context`]; in the FIPS mode [`Error::Fips`].
+pub fn verify_ph(
+    public: &[u8; PUBLIC_KEY_LEN],
+    context: &[u8],
+    message: &[u8],
+    signature: &[u8; SIGNATURE_LEN],
+) -> Result<(), Error> {
+    verify_ph_digest(public, context, &prehash(message), signature)
+}
+
+/// [`verify_ph`] over a `SHAKE256(M, 64)` digest the caller computed.
+///
+/// # Errors
+///
+/// As [`verify_ph`].
+pub fn verify_ph_digest(
+    public: &[u8; PUBLIC_KEY_LEN],
+    context: &[u8],
+    digest: &[u8; 64],
+    signature: &[u8; SIGNATURE_LEN],
+) -> Result<(), Error> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::restrict(
+        false,
+        "FIPS mode: Ed448ph has no self-test in this crate and is refused",
+    )?;
+    verify_flagged(public, 1, context, digest, signature)
+}
+
+/// [`verify`] after the rules of `policy`: [`crate::policy::Alg::Ed448`] allowed.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`verify`].
+pub fn verify_under_policy(
+    public: &[u8; PUBLIC_KEY_LEN],
+    message: &[u8],
+    signature: &[u8; SIGNATURE_LEN],
+    policy: &crate::policy::Policy,
+) -> Result<(), Error> {
+    policy.check_alg(crate::policy::Alg::Ed448)?;
+    verify(public, message, signature)
+}
+
+/// [`verify_ph`] after the rules of `policy`: [`crate::policy::Alg::Ed448Ph`] allowed.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`verify_ph`].
+pub fn verify_ph_under_policy(
+    public: &[u8; PUBLIC_KEY_LEN],
+    context: &[u8],
+    message: &[u8],
+    signature: &[u8; SIGNATURE_LEN],
+    policy: &crate::policy::Policy,
+) -> Result<(), Error> {
+    policy.check_alg(crate::policy::Alg::Ed448Ph)?;
+    verify_ph(public, context, message, signature)
 }
 
 /// Verifies a signature of `message` under `public` and the empty context (RFC 8032 section 5.2.7); the module
@@ -467,7 +616,18 @@ pub(crate) fn verify_unchecked(
     message: &[u8],
     signature: &[u8; SIGNATURE_LEN],
 ) -> Result<(), Error> {
-    let dom4 = dom4_prefix(context)?;
+    verify_flagged(public, 0, context, message, signature)
+}
+
+/// The verification with `dom4(flag, context)`; `message` is `PH(M)` for Ed448ph.
+fn verify_flagged(
+    public: &[u8; PUBLIC_KEY_LEN],
+    flag: u8,
+    context: &[u8],
+    message: &[u8],
+    signature: &[u8; SIGNATURE_LEN],
+) -> Result<(), Error> {
+    let dom4 = dom4_prefix_flag(flag, context)?;
     let a = Point::decode(public).ok_or(Error::Invalid("Ed448 public key encoding"))?;
     if a.has_small_order() {
         return Err(Error::Invalid("Ed448 public key of small order"));
