@@ -235,10 +235,62 @@ fn ffdhe() {
     assert!(PublicKey::from_bytes(g, &enc(&p.sub(&Uint::one()).unwrap())).is_err());
 }
 
+/// `pk.modp` (RFC 2409 6, RFC 3526, RFC 5114 2, RFC 8268 4): every named group builds, two parties agree in it, the public
+/// value is `g^x mod p`, and the peer value is range-checked (`0`, `1`, `p - 1` refused) and, in the groups with a small
+/// subgroup, tested in the subgroup. Constants against their formulas, the RFC 5114 test data and the SSH rules are in
+/// `tests/dh.rs`.
+#[cfg(feature = "ffdh")]
+#[allow(clippy::many_single_char_names)] // number-theory notation
 #[test]
-#[ignore = "not implemented: pk.modp"]
 fn modp() {
-    panic!("not implemented: pk.modp");
+    use cryptokit::bignum::Uint;
+    use cryptokit::dh::{PublicKey, SecretKey, agree};
+    use cryptokit::modp::NamedGroup;
+    for named in NamedGroup::ALL {
+        let group = named.group().with_exponent_bits(128).unwrap();
+        let mut a = vec![0x2au8; group.exponent_len()];
+        a[0] = 0x01;
+        let mut b = vec![0x95u8; group.exponent_len()];
+        b[0] = 0x01;
+        let (a, b) = (
+            SecretKey::from_random_octets(&group, &a).unwrap(),
+            SecretKey::from_random_octets(&group, &b).unwrap(),
+        );
+        let z = agree(&a, &b.public_key()).unwrap();
+        assert_eq!(
+            z.as_bytes(),
+            agree(&b, &a.public_key()).unwrap().as_bytes(),
+            "{named:?}"
+        );
+        assert_eq!(z.as_bytes().len(), named.prime_len());
+        // the public value is g^x mod p for the exponent the candidate gives (0x2a2a.. + 1)
+        let p = Uint::from_be_bytes(&named.prime_be()).unwrap();
+        let g = Uint::from_be_bytes(&named.generator_be()).unwrap();
+        let mut x = vec![0x2au8; 16];
+        x[0] = 0x01;
+        x[15] += 1;
+        let y = g.mod_exp(&Uint::from_be_bytes(&x).unwrap(), &p).unwrap();
+        assert_eq!(
+            a.public_key().as_bytes(),
+            &y.to_be_bytes_padded(named.prime_len()).unwrap()[..]
+        );
+        // 0, 1 and p - 1 are refused whatever the group
+        let enc = |u: &Uint| u.to_be_bytes_padded(named.prime_len()).unwrap();
+        for bad in [
+            Uint::zero(),
+            Uint::one(),
+            p.sub(&Uint::one()).unwrap(),
+            p.clone(),
+        ] {
+            assert!(
+                PublicKey::from_bytes(&group, &enc(&bad)).is_err(),
+                "{named:?}"
+            );
+        }
+        // and a value outside the subgroup of a group that has a small one
+        let outside = PublicKey::from_bytes(&group, &enc(&Uint::from_u64(3)));
+        assert_eq!(outside.is_err(), !named.is_safe_prime(), "{named:?}");
+    }
 }
 
 /// `pk.ed25519` (RFC 8032 section 7.1, RFC 8463 appendix A): every Ed25519 vector signs and verifies exactly, no

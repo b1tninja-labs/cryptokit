@@ -767,3 +767,114 @@ fn the_derivations_and_extra_hashes_in_the_mode() {
     assert!(matches!(Sha512T::new(160).err(), Some(Error::Fips(_))));
     assert!(matches!(Sha512T::new(384).err(), Some(Error::Invalid(_))));
 }
+
+/// Generic finite-field DH in the mode: only the safe-prime groups of SP 800-56A appendix D (the RFC 7919 groups, MODP 2048
+/// to 8192), with a pair-wise consistency test of a new key; the Oakley, RFC 5114 and caller-made groups are refused.
+#[test]
+fn generic_ffdh_is_refused_outside_the_approved_groups() {
+    use cryptokit::dh::{self, Group};
+    use cryptokit::modp::NamedGroup;
+    enter();
+    let key = |group: &Group, fill: u8| {
+        let mut o = vec![fill; group.exponent_len()];
+        o[0] = 0x01;
+        dh::SecretKey::from_random_octets(group, &o)
+    };
+    for named in [NamedGroup::Modp2048, NamedGroup::Modp3072] {
+        let group = named.group().with_exponent_bits(256).unwrap();
+        let (a, b) = (key(&group, 0x31).unwrap(), key(&group, 0x77).unwrap());
+        let ab = dh::agree(&a, &b.public_key()).unwrap();
+        let ba = dh::agree(&b, &a.public_key()).unwrap();
+        assert_eq!(ab.as_bytes(), ba.as_bytes());
+    }
+    let ffdhe_group = Group::from(ffdhe::Group::Ffdhe3072);
+    key(&ffdhe_group, 0x44).unwrap();
+    for named in [
+        NamedGroup::Oakley768,
+        NamedGroup::Oakley1024,
+        NamedGroup::Modp1536,
+        NamedGroup::Rfc5114_1024_160,
+        NamedGroup::Rfc5114_2048_224,
+        NamedGroup::Rfc5114_2048_256,
+    ] {
+        refused(key(&named.group(), 0x55));
+    }
+    // the approved prime with another generator, and with no q, is not the approved group
+    let p = NamedGroup::Modp2048.prime_be();
+    refused(key(&Group::new(&p, &[3], None).unwrap(), 0x66));
+    refused(key(
+        &Group::new(&p, &[5], Some(&NamedGroup::Modp2048.subgroup_order_be())).unwrap(),
+        0x66,
+    ));
+}
+
+/// DSA in the mode: verification only (FIPS 186-5 4). Signing with a nonce, deterministic signing and key generation are refused;
+/// the RFC 6979 A.2.1 signature still verifies, and a wrong one does not. No known-answer test gates the verification
+/// (`src/dsa.rs`): only the error state is looked at.
+#[cfg(feature = "dsa")]
+#[test]
+fn dsa_only_verifies() {
+    use cryptokit::dsa::{HmacOf, Parameters, PublicKey, SecretKey};
+    enter();
+    let text = include_str!("data/rfc6979_dsa.tsv");
+    let field = |name: &str| -> Vec<u8> {
+        let hex = text
+            .lines()
+            .find_map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                (f.len() == 4 && f[1] == "dsa1024_160" && f[2] == name).then(|| f[3].to_owned())
+            })
+            .unwrap();
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    let params = Parameters::new(&field("p"), &field("q"), &field("g")).unwrap();
+    let key = SecretKey::from_bytes(&params, &field("x")).unwrap();
+    let public = key.public_key();
+    assert_eq!(public, PublicKey::from_bytes(&params, &field("y")).unwrap());
+    // RFC 6979 A.2.1, SHA-256, "sample"
+    let digest = sha256(b"sample");
+    let hex = |s: &str| {
+        (0..s.len() / 2)
+            .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+            .collect::<Vec<u8>>()
+    };
+    let sig =
+        hex("81F2F5850BE5BC123C43F71A3033E9384611C5454CDD914B65EB6C66A8AAAD27299BEE6B035F5E89");
+    cryptokit::dsa::verify(&public, &digest, &sig).unwrap();
+    cryptokit::dsa::verify_der(&public, &digest, &cryptokit::dsa::encode_der(&sig).unwrap())
+        .unwrap();
+    let mut bad = sig.clone();
+    bad[3] ^= 1;
+    assert!(cryptokit::dsa::verify(&public, &digest, &bad).is_err());
+    refused(cryptokit::dsa::sign_with_nonce(&key, &digest, &[1; 20]));
+    refused(cryptokit::dsa::sign_integer_with_nonce(
+        &key, &[1; 20], &[1; 20],
+    ));
+    refused(cryptokit::dsa::sign_deterministic(
+        &key,
+        &digest,
+        &HmacOf::<Sha256>::default(),
+    ));
+    refused(SecretKey::from_random_octets(&params, &[0; 20]));
+    // the static policy says the same
+    assert!(
+        cryptokit::dsa::verify_under_policy(
+            &public,
+            &digest,
+            &sig,
+            &cryptokit::policy::Policy::FIPS
+        )
+        .is_ok()
+    );
+    assert!(
+        cryptokit::dsa::sign_deterministic_under_policy(
+            &key,
+            &digest,
+            &HmacOf::<Sha256>::default(),
+            &cryptokit::policy::Policy::FIPS
+        )
+        .is_err()
+    );
+}

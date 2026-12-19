@@ -110,7 +110,7 @@ the error state or, where marked "always", on every call in the mode:
 | `rsa::RsaHasher::digest` of `fips::ModuleHasher` | error state |
 | `hkdf::extract` | error state; input keying material under 14 octets or a hash that is not approved |
 | `Aes::encrypt_block`, `encrypt_blocks`, `decrypt_block`, `decrypt_blocks` | error state |
-| `p256`, `p384`, `p521` and `ffdhe` `SecretKey::public_key` | error state |
+| `p256`, `p384`, `p521`, `ffdhe` and `dh` `SecretKey::public_key` | error state |
 | `mldsa::PublicKey::tr` | error state |
 | `ed25519::SecretKey::from_seed`, `sign` | error state; `from_seed` also when its pair-wise consistency test fails |
 | `ed448::SecretKey::from_seed`, `sign`, `sign_with_context` | the same |
@@ -156,6 +156,8 @@ module hash other than SHA-256, for one), or if another thread latches the error
 | HashML-DSA with a hash weaker than the parameter set (`compute_mu_prehash`, which is not told the set, refuses only a hash too weak for every set) | FIPS 204 section 5.4 |
 | LMS and XMSS key generation and signing | IG C.N, IG 10.3.A Note8: SP 800-208 allows them only in hardware modules (below) |
 | XMSS parameter sets outside SP 800-208; `lms::verify_lmots` and `lmots_public_key_candidate` | SP 800-208; a component is not a signature scheme |
+| DSA signing (`dsa::sign_with_nonce`, `sign_integer_with_nonce`, `sign_deterministic`) and DSA key generation (`dsa::SecretKey::from_random_octets`) | FIPS 186-5 section 4: DSA "may only be used to verify". `dsa::verify` stays, after the error-state check only: **no known-answer test gates DSA verification** (none was added to the table; the RFC 6979 A.2.1 vector in `tests/data` would serve) |
+| generic finite-field DH (`dh::SecretKey::from_random_octets`) in a group other than the five RFC 7919 groups and MODP 2048 to 8192 with `g = 2` | SP 800-56A r3 appendix D lists those safe-prime groups only. The generic code runs the `Ffdh` known-answer test (ffdhe2048), which is a test of the ffdhe path, not of `dh`'s own entry: **the `dh` module has no test of its own in the table** |
 
 ### Pair-wise consistency tests (IG 10.3.A Additional Comment 1)
 

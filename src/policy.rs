@@ -90,6 +90,8 @@ pub enum Alg {
     Ecdh,
     /// Finite-field Diffie-Hellman.
     Ffdh,
+    /// DSA: legacy, and verify-only in FIPS 186-5 (see [`Policy::check_dsa_sign`], [`Policy::check_dsa_verify`]).
+    Dsa,
     /// X25519.
     X25519,
     /// X448.
@@ -297,6 +299,14 @@ pub struct Policy {
     pub rsa_pss_salt_at_most_digest: bool,
     /// The smallest finite-field Diffie-Hellman group, in bits of the prime.
     pub ffdh_min_prime_bits: usize,
+    /// The smallest DSA `L` (bits of `p`) that may **sign**; `usize::MAX` refuses every DSA signature.
+    pub dsa_min_sign_l: usize,
+    /// The smallest DSA `N` (bits of `q`) that may sign.
+    pub dsa_min_sign_n: usize,
+    /// The smallest DSA `L` that may check a signature.
+    pub dsa_min_verify_l: usize,
+    /// The smallest DSA `N` that may check a signature.
+    pub dsa_min_verify_n: usize,
     /// The curves that may be used.
     pub curves: CurveSet,
     /// Curves outside [`Self::curves`] that may still **check** an ECDSA signature (and nothing else). Empty in every
@@ -358,6 +368,10 @@ impl Policy {
         rsa_sign_even_modulus_bits: false,
         rsa_pss_salt_at_most_digest: false,
         ffdh_min_prime_bits: 0,
+        dsa_min_sign_l: 0,
+        dsa_min_sign_n: 0,
+        dsa_min_verify_l: 0,
+        dsa_min_verify_n: 0,
         curves: CurveSet::ALL,
         legacy_verify_curves: CurveSet::NONE,
         aes_min_key_len: 16,
@@ -399,6 +413,10 @@ impl Policy {
         rsa_sign_even_modulus_bits: true,
         rsa_pss_salt_at_most_digest: true,
         ffdh_min_prime_bits: 2048,
+        dsa_min_sign_l: usize::MAX,
+        dsa_min_sign_n: usize::MAX,
+        dsa_min_verify_l: 512,
+        dsa_min_verify_n: 160,
         curves: FIPS_CURVES,
         legacy_verify_curves: CurveSet::of(&[Curve::P192]),
         aes_min_key_len: 16,
@@ -451,6 +469,10 @@ impl Policy {
         rsa_sign_even_modulus_bits: false,
         rsa_pss_salt_at_most_digest: false,
         ffdh_min_prime_bits: usize::MAX,
+        dsa_min_sign_l: usize::MAX,
+        dsa_min_sign_n: usize::MAX,
+        dsa_min_verify_l: usize::MAX,
+        dsa_min_verify_n: usize::MAX,
         curves: CurveSet::NONE,
         legacy_verify_curves: CurveSet::NONE,
         aes_min_key_len: 32,
@@ -664,6 +686,41 @@ impl Policy {
         }
     }
 
+    /// Whether a DSA key with parameters of `l` and `n` bits may **sign**.
+    ///
+    /// [`Policy::FIPS`] refuses every signature: FIPS 186-5 section 4 no longer approves DSA for generation, whatever the
+    /// size (SP 800-131A Rev. 2 table 2 allowed `(2048, 224)`, `(2048, 256)` and `(3072, 256)` under FIPS 186-4, which is
+    /// the standard the table was written for and which is not served).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for an `L` under [`Self::dsa_min_sign_l`] or an `N` under [`Self::dsa_min_sign_n`].
+    pub const fn check_dsa_sign(&self, l: usize, n: usize) -> Result<()> {
+        if l < self.dsa_min_sign_l || n < self.dsa_min_sign_n {
+            Err(Error::Policy(
+                "dsa parameters under the policy signing minimum",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether a DSA key with parameters of `l` and `n` bits may check a signature. [`Policy::FIPS`] allows legacy
+    /// verification from `L = 512` and `N = 160`, the lower bounds of SP 800-131A Rev. 2 table 2.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for an `L` under [`Self::dsa_min_verify_l`] or an `N` under [`Self::dsa_min_verify_n`].
+    pub const fn check_dsa_verify(&self, l: usize, n: usize) -> Result<()> {
+        if l < self.dsa_min_verify_l || n < self.dsa_min_verify_n {
+            Err(Error::Policy(
+                "dsa parameters under the policy verification minimum",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
     /// Whether an AES key of `key_len` octets may be used.
     ///
     /// # Errors
@@ -851,6 +908,28 @@ mod tests {
     }
 
     #[test]
+    fn dsa_signing_is_refused_by_fips_and_verification_keeps_its_legacy_floor() {
+        let p = Policy::FIPS;
+        assert!(p.check_alg(Alg::Dsa).is_ok());
+        assert!(p.check_dsa_sign(2048, 256).is_err());
+        assert!(p.check_dsa_sign(3072, 256).is_err());
+        assert!(p.check_dsa_verify(512, 160).is_ok());
+        assert!(p.check_dsa_verify(2048, 224).is_ok());
+        assert!(p.check_dsa_verify(511, 160).is_err());
+        assert!(p.check_dsa_verify(1024, 159).is_err());
+        let permissive = Policy::PERMISSIVE;
+        assert!(permissive.check_dsa_sign(512, 160).is_ok());
+        assert!(permissive.check_dsa_verify(1, 1).is_ok());
+        let mut custom = Policy::PERMISSIVE;
+        custom.dsa_min_sign_l = 2048;
+        custom.dsa_min_sign_n = 224;
+        assert!(custom.check_dsa_sign(1024, 160).is_err());
+        assert!(custom.check_dsa_sign(2048, 224).is_ok());
+        assert!(Policy::CNSA2.check_alg(Alg::Dsa).is_err());
+        assert!(Policy::CNSA2.check_dsa_verify(3072, 256).is_err());
+    }
+
+    #[test]
     fn cnsa2_keeps_only_what_the_draft_lists() {
         let p = Policy::CNSA2;
         for alg in [
@@ -858,6 +937,7 @@ mod tests {
             Alg::Ecdsa,
             Alg::Ecdh,
             Alg::Ffdh,
+            Alg::Dsa,
             Alg::X25519,
             Alg::Ed25519,
             Alg::HashMlDsa,

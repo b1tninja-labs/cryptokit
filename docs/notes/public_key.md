@@ -23,7 +23,7 @@ No test case of the twelve carried files was dropped. The public-key parts of `t
 
 ## Wycheproof
 
-`tests/data/wycheproof/manifest/public-key.tsv` lists all 118 candidate files: 65 run, 53 excluded with the reason.
+`tests/data/wycheproof/manifest/public-key.tsv` lists the candidate files: 75 run (2026-12-18; eight of them DSA) and 53 excluded with the reason.
 The run files are verbatim copies (SHA-256 checked against `UPSTREAM.tsv` when copied). The counts asserted are in
 `RUN` in `tests/common/public_key_wycheproof.rs`.
 
@@ -33,6 +33,7 @@ The run files are verbatim copies (SHA-256 checked against `UPSTREAM.tsv` when c
 | ECDH (`ecpoint`) | 3 | 1733 | 70 | 3 |
 | X25519 | 1 | 264 | 0 | 254 |
 | RSA | 39 | 2027 | 3850 | 90 |
+| DSA (2048/224, 2048/256, 3072/256) | 8 | 588 | 1364 | 4 |
 
 `rsa_signature_*` files are run twice (both `DigestInfo` policies); the counts above are cases, not executions.
 
@@ -41,6 +42,7 @@ The run files are verbatim copies (SHA-256 checked against `UPSTREAM.tsv` when c
 | Class | Decision |
 |---|---|
 | ECDH, `CompressedPoint` | refused: only the uncompressed SEC1 form is parsed |
+| DSA, `MissingZero` | refused: the DER parser is strict; the four cases are one per DER file |
 | X25519, every class | the raw function gives the file's value; `diffie_hellman` refuses exactly the all-zero results (`ZeroSharedSecret`) and returns the value otherwise (twist, non-canonical `u`, edge cases) |
 | RSA verify, `MissingNull` | refused by `RsaVerifyPolicy::Strict`, accepted by `AcceptMissingNullParameters`; both are run |
 | RSA sign, `SmallModulus`, `WeakHash` (SHA-1), `SmallPublicKey` | signed, and the signature must equal the file's: the crate accepts 1024 bits, SHA-1 and `e = 3` |
@@ -81,6 +83,43 @@ row's test and by the fuller files.
 | `pk.ecdh` | the curve equation is not checked | `public_key::ecdh`, 3 tests of `wycheproof_ecdh`, `ec_nist::invalid_public_points_are_refused` |
 | `pk.ecdsa` | verify accepts any `r` | `public_key::ecdsa`, `wycheproof_ecdsa::p256_sha256_der`, `ec_ecdsa::verification_rejects_invalid_signatures` |
 | `pk.ffdhe` | `p - 1` accepted as a public value | `public_key::ffdhe`, `ffdhe::peer_values_are_validated_as_rfc9846_4_3_8_1_requires` |
+
+Added 2026-12-18 for the finite-field and DSA code (`dh`, `modp`, `dsa`, the `bignum` helpers; each applied by hand to a copy of
+the file, the named tests run, the file restored and checked identical by hash; 25 mutations, 24 killed and one equivalent
+mutant). The script is in the session scratch directory, not in the repository. A listed test is one of those that failed;
+a mutation often failed several.
+
+| Row | Broken | Failed |
+|---|---|---|
+| `pk.dh` | Accept y = 1 under the open interval | `peer_values_are_validated`, `tiny_groups_agree_with_the_definition_exhaustively`, `the_ffdhe_groups_agree_with_the_ffdhe_module` |
+| `pk.dh` | No subgroup check | `peer_values_are_validated`, `tiny_groups_agree_with_the_definition_exhaustively` |
+| `pk.dh` | Accept y = p - 1 under the open interval | `peer_values_are_validated`, `tiny_groups_agree_with_the_definition_exhaustively`, `the_ffdhe_groups_agree_with_the_ffdhe_module` |
+| `pk.dh` | The shared secret of a degenerate peer is not refused | `shared_secrets_leading_zeros_and_confinement` |
+| `pk.bignum` | Candidate bound M - 1 instead of M - 2 | `bignum::tests::a_private_candidate_is_masked_tested_and_incremented` |
+| `pk.bignum` | Candidate not incremented | `keys_are_checked` |
+| `pk.dsa` | S above q accepted | `a_tiny_group_agrees_with_the_definition_exhaustively` |
+| `pk.dsa` | S = 0 is signed | `a_tiny_group_agrees_with_the_definition_exhaustively` |
+| `pk.dsa` | Digest not cut to qlen bits | `deterministic_signing_matches_the_oracle_on_other_parameter_sets`, `a_tiny_group_agrees_with_the_definition_exhaustively`, `a_short_digest_is_extended_on_the_left_and_a_long_one_cut_on_the_right`, `rfc6979_dsa_vectors` |
+| `pk.dsa` | Non-minimal DER INTEGER accepted | `raw_and_der_forms` |
+| `pk.dsa` | Public key subgroup test removed | `keys_are_checked` |
+| `pk.bignum` | The s * k self-check removed | `bignum::tests::the_dsa_scalar_matches_the_definition` |
+| `pk.dsa` | Signing allowed in the FIPS mode | `dsa_only_verifies` |
+| `pk.modp` | One digit of the 2048-bit prime changed | `group_exchange_rules`, `peer_values_are_validated`, `policy_wrappers`, `private_keys_follow_sp_800_56a` |
+| `pk.bignum` | Miller-Rabin ignores the derived bases | `bignum::tests::miller_rabin_separates_primes_from_composites` |
+| `pk.dsa` | FIPS may sign with DSA | `policy::tests::dsa_signing_is_refused_by_fips_and_verification_keeps_its_legacy_floor` |
+| `pk.dh` | Closed interval accepts p | `peer_values_are_validated`, `tiny_groups_agree_with_the_definition_exhaustively` |
+| `pk.dh` | The smallest group at least n is not preferred | `group_exchange_rules` |
+| `pk.dsa` | DNS accepts T above 8 | `rfc2536_layouts` |
+| `pk.bignum` | The compare reads the octets in the wrong order | `bignum::tests::a_private_candidate_is_masked_tested_and_incremented`, `bignum::tests::the_fixed_width_compare_agrees_with_the_order` |
+| `pk.dh` | The shared secret not padded (leading zeros dropped) | `shared_secrets_leading_zeros_and_confinement` |
+| `pk.modp` | IKE id of MODP 2048 changed | `the_named_groups_validate` |
+| `pk.dh` | The private exponent keeps the bits above N | `private_keys_follow_sp_800_56a`, `tiny_groups_agree_with_the_definition_exhaustively`, `shared_secrets_leading_zeros_and_confinement` |
+| `pk.dsa` | S computed without the hash term | `deterministic_signing_matches_the_oracle_on_other_parameter_sets`, `policy_wrappers`, `nonces_are_range_checked`, `raw_and_der_forms` |
+
+The survivor, by construction: `r > q` instead of `r >= q` in `verify_scalar` (`r == q` passes the range check). It cannot change
+a verdict, because `v = (...) mod q < q` never equals `r >= q`; the check stays because RFC 6955 5.3 step 4 asks for it. The
+matching check on `s` is not equivalent (`s + q` reduces to a valid `s`) and is killed by the tiny group.
+
 
 With `x25519_test.json` removed from the copy, `wycheproof_x25519` fails.
 

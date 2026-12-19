@@ -158,3 +158,11 @@ x448_asn_test.json	excluded	keys only as ASN.1 DER; the crate parses no SPKI/PKC
 x448_jwk_test.json	excluded	keys only as JWK objects; the crate parses no JWK and the file has no raw key field
 x448_pem_test.json	excluded	keys only as PEM strings; the crate parses no PEM and the file has no raw key field
 x448_test.json	run	X448 with raw keys
+dsa_2048_224_sha224_p1363_test.json	run	DSA signature verification, with the group and key of the file; DER and P1363
+dsa_2048_224_sha224_test.json	run	DSA signature verification, with the group and key of the file; DER and P1363
+dsa_2048_224_sha256_p1363_test.json	run	DSA signature verification, with the group and key of the file; DER and P1363
+dsa_2048_224_sha256_test.json	run	DSA signature verification, with the group and key of the file; DER and P1363
+dsa_2048_256_sha256_p1363_test.json	run	DSA signature verification, with the group and key of the file; DER and P1363
+dsa_2048_256_sha256_test.json	run	DSA signature verification, with the group and key of the file; DER and P1363
+dsa_3072_256_sha256_p1363_test.json	run	DSA signature verification, with the group and key of the file; DER and P1363
+dsa_3072_256_sha256_test.json	run	DSA signature verification, with the group and key of the file; DER and P1363

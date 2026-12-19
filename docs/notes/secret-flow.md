@@ -495,6 +495,57 @@ candidate shift is straight-line code over all limbs, done in place so that no b
 | `sign_deterministic` | `d`, RFC 6979 state `K`, `V` | HMAC calls through the caller's `Hmac`; `while t.len() < $len`; `if in_range(&k)` else regenerate | yes: the generation loop and the retry | trip counts are fixed by lengths; the retry reveals that a rejected candidate (never used) was out of range (about 2^-32 on P-256), which RFC 6979 accepts; `kk`, `v`, `t` wiped, the key copy `x` and `k` in guards |
 | `verify`, `verify_der`, `parse_der`, `take_integer`, `encode_der`, `x_matches_r` | none (public) | all VT, `mul_add_vartime` | yes | public; `x_matches_r` compares public field elements with `==` |
 
+### `dh`, `modp` (any finite-field group, 2026-12-18)
+
+`src/dh.rs` is the generic group, keys and agreement; `src/modp.rs` holds the named constants and no secret. The group is
+public data (`p`, `g`, `q`); the secrets are the exponent octets, the candidate they come from and the shared secret.
+No `Uint` ever holds the exponent or the shared secret: the exponent goes from its octets into the fixed-width limb guard
+of `secret_pow_octets`, and the shared secret leaves as the fixed-width block of `mod_exp_secret_block_octets`. (`ffdhe`
+above still builds a `Uint` of its exponent, safe there because its top bit is forced.)
+
+| Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
+|---|---|---|---|---|
+| `Group::new`, `safe_prime`, `from_uints`, `with_exponent_bits`, `bound`, `is_safe_prime_shape`, `has_small_subgroup`, `default_peer_check`, `p_be`, `g_be`, `q_be`, `From<ffdhe::Group>` | none | VT `Uint` arithmetic on `p`, `g`, `q` | yes | public numbers |
+| `Group::validate`, `validate_strong`, `Uint::is_probable_prime` | none | `mod_exp` and Miller-Rabin on `p` and `q` | yes, VT | a group is public; the stream of bases is derived from the tested number (documented) |
+| `SecretKey::from_random_octets_unchecked` | the random octets | length checks on the public length; copy into a `Secret<Vec<u8>>`; `private_candidate`: mask by a public shift, `ct_lt_be` against the public `M - 2`, increment with a carry over every octet | one `?` on the refusal | only that a candidate was refused is visible; that candidate is never used and the caller draws fresh octets. The refused copy is wiped on the early return (`dh::tests::the_exponent_and_every_intermediate_are_wiped`) |
+| `SecretKey::public_key_unchecked` | the exponent | `Uint::mod_exp_secret_octets(g, x, N, p)`: octets into a limb guard, ladder length fixed by the public `N`, 16-entry masked select | no | trace test `dh::tests::secret_exponentiation_performs_the_same_operations_for_every_exponent_and_peer` (six exponent shapes, three peers; control is `mod_exp`); the result is public, so the trim of `from_limbs` is harmless |
+| `agree_unchecked` | the exponent; the result | `Uint::mod_exp_secret_block_octets`: the same ladder, then `encode_limbs_be` at the width of `p` | no | the shared secret never becomes a `Uint`; guard wipes it; the same trace test |
+| `agree_confined` | the shared secret | `ct::eq` against `1` and `p - 1` combined with `\|` (both always evaluated), one `if` on the combined verdict | the refusal only | a peer that forces `K = 1` or `p - 1` is refused; an honest exchange does not branch |
+| `SharedSecret::trimmed` | the shared secret | `.position(\|b\| *b != 0)` | yes: how many leading zero octets there are | SSH (`mpint`, RFC 4251 5) and TLS 1.2 put exactly that length on the wire, so it is not secret from the peer; documented, and `as_bytes` is the fixed-width form (finding: the "Raccoon" length leak is the protocol's, not this function's) |
+| `PublicKey::from_bytes_with`, `trimmed`, `as_bytes` | none (peer data) | length checks, `Uint` comparison, `mod_exp` for the subgroup test | VT | public values |
+| `dh::gex::*` | none | integer comparisons on public sizes | yes | public |
+| `NamedGroup::*` (`modp.rs`) | none | table lookups, hex decoding, shifts of a public prime | yes | public constants |
+| `from_random_octets` (FIPS gate), `pairwise_consistent` | a fixed test exponent `0x5a..` | as above, then `ct::eq` of the two secrets | no | the fixed key is public |
+
+### `dsa` (legacy; verification is what FIPS 186-5 allows, 2026-12-18)
+
+The secrets are the private key `x`, the nonce `k` (also RFC 6979's `K`, `V` and `T`) and everything derived from them
+before `r` and `s` are published. `x` and `k` never become a `Uint`: they travel as `Secret<Vec<u8>>` of `scalar_len`
+octets into limb guards. `g^k mod p` is published in effect (it is the public value of the nonce and its reduction `r` is
+the signature), so its trimmed `Uint` and the variable-time `rem q` that makes `r` are accepted.
+
+| Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
+|---|---|---|---|---|
+| `Parameters::new`, `validate_strong`, `digest_to_scalar`, accessors | none (public) | VT `Uint` arithmetic | yes | public parameters and a public digest |
+| `SecretKey::from_bytes` | `x` | padded copy in a guard, `ct_is_zero_be \| !ct_lt_be` against `q` | one `if` on the verdict | reject only; a valid key takes the same path |
+| `SecretKey::from_random_octets` | the random octets | `private_candidate` (as `dh`) | one `?` | as `dh` |
+| `SecretKey::public_key` | `x` | `mod_exp_secret_octets(g, x, N, p)` | no | trace test `dsa::tests::signing_performs_the_same_operations_for_every_secret` covers `x` of five shapes |
+| `check_pair` | none (compares two public keys) | derived `==` | yes | `public_key()` returns a public value |
+| `check_nonce` | `k` | `ct_is_zero_be \| !ct_lt_be` | one `if` on the verdict | reject only |
+| `sign_scalar` | `k`, `x` | `mod_exp_secret_octets(g, k, N, p)`; `w.rem(q)`; `Uint::dsa_sign_s(k, x, r, h, q)`; `r.is_zero()`, `ct_is_zero_be(&s)` | the two zero tests return `None` | each has probability about `2^-N` and only rejects the nonce; `k` is a guard, no `Uint` is built from it |
+| `sign_with_nonce`, `sign_integer_with_nonce` | `k` | copy into a guard, `sign_scalar` | `?` | the guard is wiped on every exit (`dsa::tests::signing_wipes_the_nonce_the_key_and_every_intermediate`: 31 guards) |
+| `sign_deterministic` | `x` (copy), `K`, `V`, `T`, `k` | HMAC calls of the caller's `Hmac`; `while 8 * t.len() < qlen`; a shift by the public `8 * q_len - qlen`; `if !ct_is_zero_be(&k) && ct_lt_be(&k, q)`; the retry | the loop trip count (public), the candidate test and the retry | RFC 6979 3.2 h.3: a candidate outside `[1, q - 1]` or giving `r = 0` or `s = 0` (erratum 3812) is discarded; the discard is visible and the candidate is never used. `K`, `V`, `T`, `k` and the key copy are guards, `K` and `V` wiped each time they are replaced |
+| `verify`, `verify_integer`, `verify_der`, `parse_der`, `take_length`, `take_integer`, `encode_der`, `Signature::*`, `dns::*` | none | VT `mod_inverse`, `mod_exp`, DER parsing | yes | public key, signature, digest |
+| `Uint::dsa_sign_s` | `k`, `x` | Montgomery on fixed-width limbs: `to_mont` of each octet string through a limb guard, `x r`, `Mont::add`, `k^(q-2)` with the public exponent `q - 2` (the branch is on the bits of `q - 2`), the product, `ct::eq` of `s k` against `h + x r` | one `if` on the self-check; the loop's `e.bit(i)` is on public `q` | trace test `bignum::tests::the_dsa_scalar_performs_the_same_operations_for_every_secret` (six shapes of `k`, `x`, three `(r, h)`); guard count `the_dsa_scalar_wipes_every_intermediate` (19); the control is the public `mod_exp` |
+| `Uint::private_candidate`, `ct_lt_be`, `ct_is_zero_be` | the candidate | fixed-width compare by the borrow of `a - b` from the low octet up; an OR of all octets | no (the `if` after is on the verdict) | `bignum::tests::the_fixed_width_compare_agrees_with_the_order` against the order on every pair of 1 and 2 octets |
+
+Residuals, read and accepted: (1) `mod_exp_secret_octets` returns a trimmed `Uint` of `g^k mod p` and `rem` is variable
+time: the value is public in effect (above). (2) The DSA nonce check uses `&&`, which skips `ct_lt_be` when the candidate
+is zero: a zero candidate is discarded anyway and has probability `2^-N`. (3) The Miller-Rabin bases of
+`is_probable_prime` come from the tested number, so a number built against that stream passes: the function is for public
+parameters a caller received, and says so. No disassembly was read; the compiler can undo any of the above, as for the
+rest of the crate.
+
 ### `mlkem` (FIPS 203, 2026-12-06, `docs/notes/mlkem.md`)
 
 Read in full with the module. The secrets are the decapsulation key (`s`, the hash and `z`), the seeds `d` and `z`, the message `m`, the noise
@@ -579,7 +630,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 |---|---|---|---|
 | `src/aead.rs` | public | - | 0 |
 | `src/aes.rs` | secret | 11 | 0 |
-| `src/bignum.rs` | secret | 84 | 1 |
+| `src/bignum.rs` | secret | 148 | 2 |
 | `src/blake2.rs` | secret | 11 | 0 |
 | `src/cbc.rs` | secret | 7 | 0 |
 | `src/chacha.rs` | secret | 28 | 1 |
@@ -590,6 +641,8 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/bp320r1.rs` | secret | 0 | 0 |
 | `src/bp384r1.rs` | secret | 0 | 0 |
 | `src/bp512r1.rs` | secret | 0 | 0 |
+| `src/dh.rs` | secret | 102 | 3 |
+| `src/dsa.rs` | secret | 199 | 0 |
 | `src/ecdsa.rs` | secret | 52 | 0 |
 | `src/ed25519.rs` | secret | 20 | 0 |
 | `src/ed448.rs` | secret | 24 | 0 |
@@ -609,6 +662,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/md5.rs` | secret | 7 | 0 |
 | `src/mldsa.rs` | secret | 132 | 5 |
 | `src/mlkem.rs` | secret | 54 | 4 |
+| `src/modp.rs` | public | - | 0 |
 | `src/mont.rs` | secret | 21 | 0 |
 | `src/p192.rs` | secret | 0 | 0 |
 | `src/p224.rs` | secret | 0 | 0 |
@@ -720,6 +774,8 @@ This crate's `ROADMAP.md` has no row for them.
 | `RsaPrivateKey::from_be_bytes`, `SecretKey::from_bytes` | the key, once at load | `is_odd`, `d >= n`, `lt` | VT by design, reject only | not measured |
 | `Mont::new` (bignum) | the modulus | a doubling loop with a comparison | VT; the modulus is public for every key in this crate (CRT, which would make `p` and `q` secret, is not implemented) | review |
 | `Uint::{divrem, mod_inverse, mod_mul, ...}` | none by contract | variable time | not reachable from a secret in `src/` | review, module docs |
+| `dh::SecretKey::public_key`, `dh::agree` | the exponent (and, for `agree`, the secret result) | `Uint::mod_exp_secret_octets`, `Uint::mod_exp_secret_block_octets` over `secret_pow_octets` and `secret_pow_core`: the exponent goes from octets into the fixed-width limb guard, no `Uint` | CT in the exponent; the block form never trims the result | trace test `dh::tests::secret_exponentiation_performs_the_same_operations_for_every_exponent_and_peer`; guard counts `the_exponent_and_every_intermediate_are_wiped` |
+| `dsa::{sign_with_nonce, sign_integer_with_nonce, sign_deterministic}`, `dsa::SecretKey::public_key` | the key `x`, the nonce `k`, RFC 6979 state | `mod_exp_secret_octets(g, k)`, then `Uint::dsa_sign_s`: Montgomery on fixed-width limbs, Fermat inverse with the public exponent `q - 2`, a final `s k` check | CT by construction; the `r == 0`, `s == 0`, candidate-range and RFC 6979 retry branches only reject a nonce | trace tests `dsa::tests::signing_performs_the_same_operations_for_every_secret` and `bignum::tests::the_dsa_scalar_performs_the_same_operations_for_every_secret`; guard counts (31 and 19) |
 
 The trace instrument is `mont::trace` (a `cfg(test)` thread-local count and FNV hash of the kind of every field
 operation, table select, constant-time swap and Montgomery product, in order). It sees an operation that is skipped, added

@@ -37,6 +37,24 @@
   - Tested against RFC 6979 A.2.3 to A.2.7 (50 vectors), RFC 6605 (two DNSSEC examples), RFC 7748 (X448 including the
     1,000,000-iteration vector), an independent Python model (349 rows) and 35 Wycheproof files (16,867 cases) plus
     `x448_test` (510). secp256k1 and the other SEC 2 curves are not built: their base points are in no served source.
+
+- **Finite-field Diffie-Hellman over any group, the Oakley, MODP and RFC 5114 groups, and DSA** (owner rule of 2026-12-16: a
+  primitive implements what a protocol supports; refusals are policy). `dh` (feature `ffdh`): `Group` from any `(p, g, q)`
+  with `validate` and `validate_strong` (Miller-Rabin, RFC 6955 5.3), `SecretKey` by candidate testing (SP 800-56A
+  5.6.1.1.4), `PublicKey` with `PeerCheck` (exact or any length, the open interval of RFC 8268 4 or RFC 4419's closed one,
+  the subgroup test of RFC 6989 2.2), `agree` and `agree_confined` (RFC 4419's `1 < K < p - 1`), and `dh::gex` for the SSH group
+  exchange size rules. `modp::NamedGroup`: the Oakley groups 1 and 2 (RFC 2409), MODP 1536 to 8192 (RFC 3526) and the three
+  RFC 5114 groups, with their IKE numbers. `ffdhe::Group` is unchanged and converts with `From`. The constants are checked
+  by their defining formula (`pi` computed in the test), primality and the RFC 5114 appendix A test data.
+- `dsa` (new feature, **legacy: in `full`, not in `default`**): DSA over any `(p, q, g)` (512/160 to 3072/256 and the 1024/256
+  of RFC 6955), signing with a caller's nonce or deterministically (RFC 6979 with the erratum 3812 retry on `s = 0`), strict
+  verification, raw and DER signatures, key pair consistency, and the RFC 2536 KEY and SIG layouts as `dsa::dns`.
+  Parameter generation is **not built** (FIPS 186-4 is not served). `Policy` gains `Alg::Dsa`, `dsa_min_{sign,verify}_{l,n}`,
+  `check_dsa_sign` and `check_dsa_verify`; `Policy::FIPS` refuses every DSA signature and `fips-mode` makes DSA verify-only
+  and limits generic DH to the approved safe-prime groups. The eight Wycheproof DSA files now run (1956 cases).
+- `bignum`: `Uint::is_probable_prime`, and crate-private fixed-width helpers so that a private exponent or a DSA nonce never
+  becomes a trimmed integer.
+
 - **Policy, not preference** (owner rule of 2026-12-16): a primitive accepts what a published protocol uses, and what a
   deployment refuses is a `cryptokit::policy::Policy`, a `Copy`, `no_std`, allocation-free value with the profiles
   `PERMISSIVE` (the default of every function without a policy argument), `FIPS` (the input limits of `fips-mode`, which

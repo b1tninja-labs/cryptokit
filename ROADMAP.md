@@ -60,7 +60,15 @@ document; the section citations travel with the moved code and are recorded in `
 | [ok] | `pk.ecdh`: P-256, P-384, P-521 key agreement with the peer point validated | SP 800-186 | `tests/public_key.rs::ecdh` |
 | [ok] | `pk.ecdsa`: ECDSA sign (deterministic) and verify, raw and DER | FIPS 186-5; RFC 6979 | `tests/public_key.rs::ecdsa` |
 | [ok] | `pk.ffdhe`: the TLS finite-field groups | RFC 7919 | `tests/public_key.rs::ffdhe` |
-| [open] | `pk.modp`: the MODP groups SSH uses, the peer value range-checked (M4) | RFC 3526; RFC 8268 | `tests/public_key.rs::modp` |
+| [ok] | `pk.modp`: the Oakley, MODP and RFC 5114 groups as named constants, the peer value range-checked and, for a small subgroup, tested in it (M4) | RFC 2409 6; RFC 3526; RFC 5114 2; RFC 8268 4; RFC 6989 2 | `tests/public_key.rs::modp` |
+| [ok] | `pk.dh`: finite-field DH over any `(p, g, q)`: structure, `validate` and `validate_strong`, private exponents by candidate testing, peer value rules (length, open or closed interval, subgroup), shared secret with leading zeros and RFC 4419 confinement | SP 800-56A 5.6.1.1.4, 5.6.2.3; RFC 9846 4.3.8.1; RFC 4419 3; RFC 8268 4 | `tests/dh.rs::peer_values_are_validated` |
+| [ok] | `pk.dh.named`: the named constants equal the formulas of their RFCs, the groups are safe primes or have a prime-order subgroup | RFC 2409 6; RFC 3526; RFC 5114 2 | `tests/dh.rs::the_named_primes_are_the_rfc_formula` |
+| [ok] | `pk.dh.rfc5114`: the key agreement test data of the three RFC 5114 groups, the leading zeros of `Z` kept | RFC 5114 appendix A | `tests/dh.rs::rfc5114_appendix_a_key_agreement` |
+| [ok] | `pk.dh.gex`: SSH group exchange rules at the level of the group: request sizes, reply check, choice, validation | RFC 4419 3; RFC 8270 3 | `tests/dh.rs::group_exchange_rules` |
+| [ok] | `pk.dsa`: DSA sign (a caller's nonce, or deterministic) and verify over any `(p, q, g)`, raw and DER signatures, key pair consistency | RFC 6979 2.4, 3.2, A.2.1, A.2.2; RFC 6955 5.3, appendix C | `tests/dsa.rs::rfc6979_dsa_vectors` |
+| [ok] | `pk.dsa.dns`: the DSA KEY and SIG record layouts, `T` from 0 to 8 | RFC 2536 2, 3 | `tests/dsa.rs::rfc2536_layouts` |
+| [open] | `pk.dsa.paramgen`: DSA domain parameter generation and validation from the seed | FIPS 186-4 A.1 (not served) | `tests/dsa.rs::paramgen` |
+| [open] | `pk.dlsig.expand`: the digest expansion of the discrete-log signature | RFC 6955 5.1 | `tests/dsa.rs::dlsig_expand` |
 | [ok] | `pk.ed25519`: Ed25519 (PureEdDSA) keys from a seed, signing and cofactored verification; a public key of small order refused | RFC 8032 5.1; RFC 8463 3 | `tests/public_key.rs::ed25519` |
 | [ok] | `pk.ed448`: Ed448 (PureEdDSA, empty or given context) keys from a seed, signing and cofactored verification; a public key of small order refused | RFC 8032 5.2 | `tests/public_key.rs::ed448` |
 | [ok] | `pk.weier_any_a`: complete projective formulas for any curve coefficient `a` beside those for `a = -3`, which the NIST curves keep | Renes, Costello, Batina 2016 (algorithms 1, 3, 4, 6; the paper is not served, `docs/sources.md`) | `src/weier.rs::general_a_formulas_agree_with_the_a_minus_3_formulas` |

@@ -99,3 +99,19 @@ must unwrap and agree on the file's secret, and an `acceptable` one (explicit pa
 accepted, must agree. The PEM and JWK files stay excluded. The secp256k1, secp160, secp192k1 and secp224k1 files stay
 excluded with the reason in `manifest/other.tsv` (`docs/notes/ec-curves.md`).
 
+## Finite-field DH and DSA (2026-12-18)
+
+| File | What | How made |
+|---|---|---|
+| `tests/data/rfc6979_dsa.tsv` | RFC 6979 A.2.1 (1024/160) and A.2.2 (2048/256): `p q g x y` and ten signatures each (SHA-1, -224, -256, -384, -512; "sample", "test"): `k r s` | by script from lines 1351 to 1575 of the RFC text; 32 rows |
+| `tests/data/rfc5114_dh.tsv` | RFC 5114 appendix A.1 to A.3: `xA yA xB yB Z` of the three modular groups | by script from the RFC text, page furniture removed |
+| `tests/data/rfc6955_dlsig.tsv` | RFC 6955 appendix C: `p q g j y seed x r s` and the 255-bit `m` | by script; the DER signature the RFC prints is rebuilt in the test |
+| `tests/data/dsa_6979_oracle.tsv`, `dsa_6979_oracle.py` | 40 deterministic signatures (SHA-1 to SHA-512, two messages) over four parameter sets RFC 6979 does not publish: a 4-bit `q`, a 170-bit `q` with a 512-bit `p`, RFC 5114's 2048/224 and 2048/256 | **our own oracle**, not a published vector: `dsa_6979_oracle.py` is an independent rendering of RFC 6979 3.2 in Python with `hmac` and `hashlib`, which first reproduces the 20 RFC vectors, then signs. It reads `rfc6979_dsa.tsv` and a `groups.json` of the extracted RFC 5114 groups that is not kept: regenerate the table by extracting that first |
+| `tests/data/wycheproof/dsa_*_test.json` (8 files) | Project Wycheproof DSA verification: 2048/224 with SHA-224 and SHA-256, 2048/256 and 3072/256 with SHA-256, DER and P1363: 588 `valid`, 1364 `invalid`, 4 `acceptable` | verbatim, SHA-256 equal to `UPSTREAM.tsv`. Moved from `excluded` to `run` in `manifest/other.tsv` and `public-key.tsv`; counts in `RUN` |
+
+The four `acceptable` cases are `MissingZero` (a DER INTEGER without the leading zero a set top bit needs); they are
+refused, and `judge(.., Some(false))` says so. Every other case of every file is executed (`wycheproof_dsa.rs`).
+
+**Not found:** NIST CAVP or ACVP DSA vectors (`docs/extras.md`: the `cavp` collection has no data on this machine, and no
+DSA set is in `tests/data/acvp`); a Wycheproof DH or FFDHE file at the pinned commit. The DH constants are checked by
+formula and primality instead (`tests/dh.rs`), and the key agreement by RFC 5114 appendix A and by `ffdhe`.

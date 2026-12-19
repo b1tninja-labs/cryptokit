@@ -38,6 +38,10 @@ pub mod chacha;
 #[cfg(feature = "cshake")]
 pub mod cshake;
 pub mod ct;
+#[cfg(feature = "ffdh")]
+pub mod dh;
+#[cfg(feature = "dsa")]
+pub mod dsa;
 #[cfg(feature = "ecc")]
 pub mod ecdsa;
 #[cfg(feature = "ed25519")]
@@ -72,6 +76,8 @@ pub mod md5;
 pub mod mldsa;
 #[cfg(feature = "mlkem")]
 pub mod mlkem;
+#[cfg(feature = "ffdh")]
+pub mod modp;
 #[cfg(any(
     feature = "bignum",
     feature = "x25519",

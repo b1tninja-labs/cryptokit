@@ -210,6 +210,19 @@ Those are the contents of the open row `constant_time::generated_code_has_no_sec
 * `constant_time::measure_p521_and_ecdsa_nonce_inversion_classes` (`#[ignore]`d, run in release): P-521 ECDH scalar size, the nonce
   1 against uniform, the deterministic signing key size. See the run record in `docs/notes/mutations-groups.md` if one was made.
 
+## Generic finite-field DH and DSA (2026-12-18)
+
+* `dh::tests::secret_exponentiation_performs_the_same_operations_for_every_exponent_and_peer`: six exponent shapes (zero
+  candidate, all ones masked, alternating, one, scatter) in the 1024/160 group of RFC 5114, as `public_key` and as the key of
+  `agree` against three peers; the ladder walks the 160-bit exponent width, far below the modulus-width ladder; a 64-bit
+  exponent is less work. Control: the public-exponent `Uint::mod_exp`.
+* `bignum::tests::the_dsa_scalar_performs_the_same_operations_for_every_secret`: `k^-1 (h + x r) mod q` over six shapes of `k`
+  and `x` and three of `(r, h)`: the Montgomery products, squarings and modular additions are identical (event kind 10 is the
+  addition). `dsa::tests::signing_performs_the_same_operations_for_every_secret`: whole signatures over five keys, five nonces
+  and four digests, nonce 1 and `q - 1` included, and deterministic signing: one trace.
+* Not measured: `tests/constant_time.rs` and `tests/timing.rs` have no case for these (the timing harness was not extended); what
+  is claimed is the trace, the source review in `docs/notes/secret-flow.md` and nothing about the compiled code.
+
 ## ML-DSA (branch `mldsa`, 2026-12-06)
 
 * **Operation trace** (deterministic, in the default test run; `src/mldsa.rs`, `cfg(test)` module `trace`, in the manner of `mont::trace`): the kind of every NTT, inverse NTT, pointwise product, `Decompose`, `Power2Round`, `MakeHint`, norm check,

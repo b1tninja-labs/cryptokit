@@ -31,6 +31,11 @@ makes a product compliant.
 
 What both do and do not do: `docs/notes/fips-selftests.md`.
 
+Finite-field Diffie-Hellman (feature `ffdh`): `ffdhe` is the five groups of RFC 7919; `dh` is any `(p, g, q)` with the peer-value
+rules of RFC 9846, RFC 8268, RFC 4419 and RFC 6989; `modp` names the Oakley, RFC 3526 and RFC 5114 groups. DSA (feature `dsa`, legacy,
+not a default): any `(p, q, g)`, RFC 6979 nonces, verification and the RFC 2536 layouts; FIPS 186-5 approves it for
+verification only, so `fips-mode` and `Policy::FIPS` refuse to sign. Parameter generation is not built.
+
 Ed25519 (feature `ed25519`): signing from a 32-octet seed and cofactored verification; see `cryptokit::ed25519` for
 exactly which signatures and keys are accepted.
 

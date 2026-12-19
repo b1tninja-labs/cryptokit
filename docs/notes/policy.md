@@ -35,6 +35,8 @@ parameter-set floors. `0` and `usize::MAX` mean "no limit from the policy".
 | `ed25519` | non-canonical `S` (`S >= L`), an `R` or `A` that does not decode | RFC 8032 section 5.1.7 and its errata |
 | `x25519` | `diffie_hellman` refuses an all-zero result (small-order peer) | RFC 9846 7.4.2 MUST, RFC 7748 6.1 MAY; the raw `x25519()` function does not |
 | `ffdhe` | a peer value that is not `prime_len` octets or not in `(1, p-1)` | RFC 9846 4.3.8.1 |
+| `dh` (any group) | a peer value outside `(1, p-1)` (the closed interval of RFC 4419 is available as `PeerRange::Closed`), of the wrong length when the check says exact, or, in a group whose `q` is known and not `(p - 1) / 2`, outside the subgroup; a `p` that is even or below 5; a `g` outside `[2, p - 2]`; a `q` that does not divide `p - 1`; a private candidate outside `[1, min(2^N, q) - 1]` | RFC 8268 4, RFC 6989 2, SP 800-56A 5.6.1.1.4, 5.6.2.3 |
+| `dsa` | `r` or `s` outside `[1, q - 1]`; non-strict DER; a public key outside `(1, p - 1)` or outside the subgroup; parameters with even `p` or `q`, `q` not dividing `p - 1`, or `g` not of order `q`; a private key or nonce outside `[1, q - 1]` | RFC 6979 2.2, RFC 6955 5.3 |
 | `gcm` | an empty IV; a tag that is not 4, 8 or 12 to 16 octets; a plaintext over `2^36-32` octets | SP 800-38D 5.2.1.1, 5.2.1.2 |
 | `chacha` | key and nonce lengths, the 32-bit counter wrap, the 16-octet tag | RFC 8439 defines them |
 | `hkdf` | `okm` over 255 blocks; a PRK shorter than the hash output | RFC 5869 2.3 (the PRK rule: see section 3) |
@@ -53,6 +55,8 @@ parameter-set floors. `0` and `usize::MAX` mean "no limit from the policy".
 | no `Aes192Gcm` | added | RFC 4106 allows 128, 192 and 256-bit keys; `Policy::aes_min_key_len` |
 | `Hmac::verify` only took the whole MAC | `verify_truncated` (leftmost octets); `Policy::mac_min_tag_len` | RFC 2104 section 5; IPsec HMAC-SHA-256-128; RFC 4231 test case 5 reproduced |
 | any algorithm could be called | `Policy::algs`; `Policy::curves`; `Policy::ffdh_min_prime_bits`; ML-KEM and ML-DSA parameter floors | a deployment's choice |
+| (new) DSA of any `(L, N)` | `Alg::Dsa`; `Policy::dsa_min_{sign,verify}_{l,n}`; `Policy::FIPS` refuses every DSA signature (FIPS 186-5 4) and verifies from `(512, 160)`; `Policy::CNSA2` has no DSA | SP 800-131A Rev. 2 table 2: sign `(2048, 224)`, `(2048, 256)`, `(3072, 256)` under FIPS 186-4, verify legacy from 512 and 160 |
+| (new) any finite-field group, the Oakley, MODP and RFC 5114 groups | `dh` and `modp`; `Policy::ffdh_min_prime_bits` is the only floor, and the `fips-mode` allows only the safe-prime groups of SP 800-56A appendix D | RFC 2409, RFC 3526, RFC 5114, RFC 4419 |
 
 Weak signing: a plain `sign_*` function signs with a 512-bit key or with SHA-1 or MD5. That is the owner's rule, and the
 risk is the caller's. The `*_under_policy` variants and `fips-mode` refuse it.
@@ -78,6 +82,13 @@ modulus to sign, an exponent of at least 2^16 and at most 2^256 to sign, and an 
    `from_sec1_uncompressed` still refuses a compressed point, which TLS 1.3 wants.
 7. **`ffdhe` has only the five RFC 7919 groups.** SSH's MODP groups (RFC 3526, RFC 8268), group exchange (RFC 4419) and
    IKE groups need a group with a caller's `p` and `g`: missing, not refused.
+
+6. **ECDSA and ECDH only parse the uncompressed SEC1 point.** Compressed points (SEC1, X.509, RFC 5656 as an option) and
+   DNSSEC's bare `X || Y` are not accepted: a missing feature, not a refusal of a property. Needs a decision on
+   compression (it needs a modular square root).
+7. **`ffdhe` has only the five RFC 7919 groups.** Resolved 2026-12-18: `dh::Group` takes a caller's `(p, g, q)`, `modp` names
+   the groups of RFC 2409, RFC 3526 and RFC 5114, and `dh::gex` holds the group exchange size rules (the wire format is
+   `sshkit`'s). Open: whether the policy needs a floor for the subgroup order `q` (RFC 5114 4 gives strengths; none is enforced).
 8. **ChaCha20-Poly1305 has a 96-bit nonce and the RFC 8439 tag only.** OpenSSH's `chacha20-poly1305@openssh.com` and
    `XChaCha20` are different constructions: missing.
 9. **Whether `Policy::FIPS` should carry the 16-octet tag.** The mode offers only that, but nothing read sets a floor, so

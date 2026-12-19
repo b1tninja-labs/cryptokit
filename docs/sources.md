@@ -134,3 +134,35 @@ curve, `[n]G` the identity) and again by the crate's tests.
 | Renes, Costello, Batina, "Complete addition formulas for prime order elliptic curves" (EUROCRYPT 2016) | **not served, not read.** Algorithms 4 and 6 (`a = -3`) were already in the crate; algorithms 1 and 3 (any `a`) were written from the paper and are held by tests only (`docs/notes/ec-curves.md`) | the general-`a` formulas: **unverified against the text** |
 | SEC 2 | not served | secp256k1, secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 are not built |
 | FIPS 186-4 | not served | P-192's legacy status is read from SP 800-186 and SP 800-131A only |
+
+## Finite-field groups and DSA (2026-12-18)
+
+Read for `src/dh.rs`, `src/modp.rs`, `src/dsa.rs` and `docs/notes/public_key.md`. "Read" means `rfc_read`, `nist_read` or
+`iana_search` returned the text on 2026-12-18. The hexadecimal constants and the test data were then extracted **by script**
+from the local mirror of the same RFC text (`D:\reference\rfc\mirror\rfc`; line numbers below) and never typed; each is
+checked in `tests/dh.rs` or `tests/dsa.rs` against something other than the extraction (a formula, primality, a published
+agreement).
+
+| Document | Read | Used for |
+|---|---|---|
+| RFC 2409 (HISTORIC) | §6.1, §6.2 (the Oakley groups 1 and 2; `p` extracted from lines 1170 and 1196; the generator is 2). Errata: 7552 only, editorial and in appendix A | `modp::NamedGroup::{Oakley768, Oakley1024}`; IKE ids 1, 2; SSH `group1` is the second (RFC 4253 §8.1, read) |
+| RFC 3526 | §2, §3 and §8 (the strength table, whose "exponent size" columns are `NamedGroup::rfc3526_exponent_sizes`), the outline, and the erratum list. §4 to §7 were extracted by script from lines 181, 237, 293 and 343 and **not read as text through the tool**. Erratum 7244 (Rejected): "2 is not a generator of the 3072-bit group because `2^((p-1)/2) = 1`" is true of every Oakley and MODP group here (`p = 7 mod 8`, so 2 is a quadratic residue and generates the subgroup of order `q`); the group is as intended and the exchange unaffected | `modp` groups 5 and 14 to 18 |
+| RFC 5114 | §2.1 to §2.3 (the three modular groups: `p`, `g`, `q`), §4 (secret key "equal to the size of q"), appendix A and A.1 to A.3 (the key agreement test data). The five ECP groups (§2.4 on) are not used. `rfc_errata`: none | `NamedGroup::Rfc5114_*`; `tests/dh.rs::rfc5114_appendix_a_key_agreement` |
+| RFC 6989 | §2.1 and §2.2 (`1 < r < p-1`; for the groups with small subgroups also `r^q = 1 mod p`, mandatory when private values are reused) | `Group::default_peer_check`. It cites SP 800-56A §5.6.2.4, which was **not** read (Rev. 3 §5.6.2.3.1 and .2 were) |
+| RFC 4419 | §3 (paragraphs 1 to 11: safe primes, the three sizes, `[1, p-1]`, `1 < K < p-1`, "smallest group larger than the request"), §7, appendix A. Erratum 5567 (editorial) | `dh::gex`, `PeerRange::Closed`, `agree_confined`, `Group::safe_prime` |
+| RFC 8270 | §3 (2048 bits is the minimum a client should ask for) | `gex::RECOMMENDED_MIN_BITS` |
+| RFC 8268 | §3, §4 (the range is `1 < e < p-1`: RFC 4253 §8 and by the same wording RFC 4419 §3 had printed `[1, p-1]`) | `PeerRange::Open` is the default |
+| RFC 4253 | §8.1 (`group1` is Oakley group 2) | |
+| IANA, IKEv2 Parameters | transform type 4, values 1, 2, 5, 14 to 18 and 22 to 24 (22 and 23 and 24 are RFC 5114's; 22 is DEPRECATED, RFC 8247) | `NamedGroup::ike_id` |
+| SP 800-56A Rev. 3 | §5.6.1.1.3 and §5.6.1.1.4 (private key by extra bits and by testing candidates: the second is built), §5.6.2.3.1 and §5.6.2.3.2 (full and partial validation), appendix D (approved FFC groups: RFC 3526 2048 to 8192 and RFC 7919) | `private_candidate`, `PeerCheck`, `dh::Group::is_fips_approved` (the FIPS mode). §5.5.1.1 (domain parameters) was not read |
+| RFC 6979 | §2.1 to §2.4, §3.1 to §3.6, A.2.1 and A.2.2 (the DSA vectors; the 2048-bit set is the 256-bit `q` one, extracted by script from lines 1351 to 1575). Errata: 3812 (Verified: if `s = 0` choose another `k`) is built; 5963 (editorial) | `dsa::sign_deterministic`, `tests/data/rfc6979_dsa.tsv` |
+| RFC 6955 | §5 to §5.4 (the discrete-log signature for any `p` and `q`: the verification of §5.3 is the DSA verification, with the primality tests of steps 1 to 3), and appendix C by script (lines 2134 to 2260, `p` 1024 bits, `q` 256 bits). §6 on (ECDH) and appendix A, B not read. `rfc_errata`: none | `dsa::verify`, `Parameters::validate_strong`, `verify_integer`; the digest expansion of §5.1 is **not built** (its `L` is ambiguous: prose `2^L <= q < 2^(L+1)`, example uses `L - 1 = 255` for a 256-bit `q`) |
+| RFC 2536 | §2, §3 (KEY and SIG layouts, `T` 0 to 8, `Q` 20 octets, `P`, `G`, `Y` `64 + 8T` octets). `rfc_errata`: none; updated by RFC 6944 (not read) | `dsa::dns` |
+| FIPS 186-5 | §1, §4 ("DSA may only be used to verify previously generated digital signatures"; the specification is FIPS 186-4), B.3.1 (Miller-Rabin), C.1 (rounds) | the legacy status; `is_probable_prime` |
+| FIPS 186-4 | **not served** (`nist_info`: unknown document). DSA domain parameter generation and validation (A.1), key generation B.1 and the exact rule for a digest longer than `q` were not read. Not built: parameter generation | `pk.dsa.paramgen` is an open row |
+| SP 800-131A Rev. 2 | §3, table 2 and the text below it (DSA: `(L, N)` of `(2048, 224)`, `(2048, 256)`, `(3072, 256)` to sign; verification legacy from `L >= 512`, `N >= 160`) | `Policy::check_dsa_sign`, `check_dsa_verify`, `Policy::FIPS` |
+| Project Wycheproof, `c0cfeee0654850a5f407628a00381e6e685227cd` | the eight `dsa_*_test.json` files (DER and P1363). **No DH or FFDHE file exists at that commit** (`testvectors_v1` has only the `ecdh_*` files, and `doc/dh.md` is prose) | `tests/wycheproof_dsa.rs` |
+
+Not read, so not claimed: FIPS 186-4; SP 800-56A §5.5.1.1 and §5.6.2.4; RFC 2631 (X9.42 DH key generation, which RFC 6955
+cites for the `q` rule); RFC 3279 §2.2.2 (the DER `Dss-Sig-Value`, built from RFC 6955 §5.4's use of the same structure and
+Wycheproof's files, not from RFC 3279's text); RFC 4253 §8.2 (group14); the SSH algorithm registry.

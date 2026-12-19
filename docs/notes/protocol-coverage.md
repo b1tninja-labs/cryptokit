@@ -55,7 +55,7 @@ the policy-layer input. A deprecated or MUST NOT entry is still implemented unde
 |---|---|---|---|---|---|---|
 | missing | 1 RSAMD5 (MD5 DigestInfo under PKCS#1 v1.5) | DNSSEC (MUST NOT), TLS 1.0 uses raw MD5+SHA-1 | RFC 3110, RFC 4034 per the registry (`rfc`); the RSA/MD5 SIG format was RFC 2537, which RFC 3110 obsoletes | ok | small | `rsa::HashAlg` has no MD5; `md5` exists. Add MD5 (and MD2) to `HashAlg`. |
 | built | 5 RSASHA1, 7 RSASHA1-NSEC3-SHA1, 8 RSASHA256, 10 RSASHA512 | DNSSEC | RFC 3110, RFC 5155, RFC 5702 per registry | ok | | `rsa` PKCS#1 v1.5. DNSKEY key encoding is `dnskit`'s. |
-| missing | 3 DSA/SHA1 and 6 DSA-NSEC3-SHA1 | DNSSEC (MUST NOT), SSH `ssh-dss`, TLS `DHE_DSS`/`DH_DSS` suites, X.509, OpenPGP | RFC 2536 section 3 (`rfc`, signature generation read); RFC 6979 section 2.4 (deterministic DSA); RFC 6955 section 5.3 (verification, read); RFC 5758, RFC 3279 (identifiers) | partial | medium | See "Signatures". FIPS 186-4 is not served; FIPS 186-5 section 4 says DSA may only verify and points to 186-4. Sign and verify can be written from the RFCs; parameter generation cannot. |
+| built (2026-12-18) | 3 DSA/SHA1 and 6 DSA-NSEC3-SHA1 | DNSSEC (MUST NOT), SSH `ssh-dss`, TLS `DHE_DSS`/`DH_DSS` suites, X.509, OpenPGP | RFC 2536 section 3 (`rfc`, signature generation read); RFC 6979 section 2.4 (deterministic DSA); RFC 6955 section 5.3 (verification, read); RFC 5758, RFC 3279 (identifiers) | partial | medium | `dsa` (feature, legacy, in `full`): sign and verify, `dsa::dns` for the RFC 2536 KEY and SIG layouts. FIPS 186-4 is not served; FIPS 186-5 section 4 says DSA may only verify and points to 186-4. Parameter generation is not built (open row `pk.dsa.paramgen`). |
 | built | 13 ECDSAP256SHA256, 14 ECDSAP384SHA384 | DNSSEC | RFC 6605 | ok | | `ecdsa`. |
 | built | 15 ED25519 | DNSSEC | RFC 8080 | ok | | `ed25519`. |
 | progress | 16 ED448 | DNSSEC, TLS, SSH (RFC 8709), X.509 (RFC 8410), WebAuthn/COSE | RFC 8032 | ok | | Other agent. Whether Ed448ph and the contexts are included was not checked. |
@@ -64,7 +64,7 @@ the policy-layer input. A deprecated or MUST NOT entry is still implemented unde
 | missing | 12 ECC-GOST (GOST R 34.10-2001) | DNSSEC (RFC 9906 deprecates it), TLS, X.509 | RFC 5832, RFC 4357 parameter sets, RFC 5831 (`rfc`) | ok | medium | In the GOST cluster below. |
 | missing | 23 ECC-GOST12 (GOST R 34.10-2012) | DNSSEC, TLS 1.2/1.3, IKEv2 | RFC 9558 (key and signature wire format: little-endian, curve paramSetA of RFC 7836), RFC 7091, RFC 7836 | ok | medium | GOST cluster. |
 | missing | 17 SM2SM3 | DNSSEC (RFC 9563), TLS 1.3 (RFC 8998) | RFC 9563 cites GM/T 0003.2-2012 and ISO/IEC 14888-3 for SM2 and GM/T for SM3; RFC 8998 cites GB/T 32918, 32905, 32907 | NONE | medium | The RFCs describe only the DNS and TLS usage (RFC 8998 section 3.2.1 gives the default user ID). The algorithms are not served. |
-| missing | 2 DH (RFC 2539, transaction security only) | TKEY | `iana_read dns-sec-alg-numbers` | partial | small | Generic FFDH, see "Key exchange". |
+| built (2026-12-18) | 2 DH (RFC 2539, transaction security only) | TKEY | `iana_read dns-sec-alg-numbers` | partial | small | `dh` (generic FFDH). The RFC 2539 KEY layout itself is not built. |
 | out | 0 DELETE, 252 INDIRECT, 253/254 private, 255 reserved | DNSSEC | registry | | | Not algorithms. |
 
 DS digest types (`ds-rr-types`): 1 SHA-1 and 2 SHA-256 and 4 SHA-384 are **built**; 3 GOST R 34.11-94 (RFC 5831,
@@ -157,9 +157,9 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | missing | curveSM2, SM2 key exchange and encryption | TLS group 41 (RFC 8998), `curveSM2MLKEM768` (draft) | GM/T, not served | NONE | medium | |
 | missing | `bign-curve*` | TLS drafts (STB) | `draft-kalosha-stb-tls13`, not served | NONE | unknown | |
 | built | FFDHE groups (RFC 7919) | TLS | RFC 7919 | ok | | `ffdhe`. |
-| missing | MODP groups, RFC 3526 (1536 to 8192) and the Oakley groups 1 and 2 (768, 1024) (open row `pk.modp`) | SSH `diffie-hellman-group*` (RFC 8268 adds more), IKE IDs 1, 2, 5, 14 to 18 | RFC 3526, RFC 8268; the Oakley groups come from RFC 2409 (`rfc`; obsolete, replaced by RFC 7296) | ok | small | `ffdhe` machinery. |
-| missing | RFC 5114 groups: 1024-bit/160, 2048-bit/224, 2048-bit/256 | IKE IDs 22 to 24, TLS/CMS | RFC 5114 (parameters; section not opened) | ok | small | Needs the subgroup-order check of the generic group. |
-| missing | Arbitrary `(p, g, q)` finite-field DH with validation | SSH group exchange (RFC 4419), PKIX DH (RFC 3279), DNS DH (RFC 2539) | RFC 4419, RFC 3279 | ok | small | The same peer checks as `ffdhe`. |
+| built (2026-12-18) | MODP groups, RFC 3526 (1536 to 8192) and the Oakley groups 1 and 2 (768, 1024) (row `pk.modp`) | SSH `diffie-hellman-group*` (RFC 8268 adds more), IKE IDs 1, 2, 5, 14 to 18 | RFC 3526, RFC 8268; the Oakley groups come from RFC 2409 (`rfc`; obsolete, replaced by RFC 7296) | ok | small | `modp::NamedGroup` over `dh::Group`. |
+| built (2026-12-18) | RFC 5114 groups: 1024-bit/160, 2048-bit/224, 2048-bit/256 | IKE IDs 22 to 24, TLS/CMS | RFC 5114 (parameters; section not opened) | ok | small | `modp::NamedGroup::Rfc5114_*`; the peer value is tested in the subgroup (RFC 6989 2.2). |
+| built (2026-12-18) | Arbitrary `(p, g, q)` finite-field DH with validation | SSH group exchange (RFC 4419), PKIX DH (RFC 3279), DNS DH (RFC 2539) | RFC 4419, RFC 3279 | ok | small | `dh::Group`; `dh::gex` holds the RFC 4419 size rules, the wire format is `sshkit`'s. |
 | missing | Hybrid KEMs: `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024` | TLS 1.3 groups 4587 to 4589 | RFC 10024 (`rfc`, PROPOSED STANDARD, 2026-08) | ok | small | Concatenate `x25519`/`p256`/`p384` ECDH and `mlkem`. The combination is mostly a TLS encoding; owner decision whether it lives here or in `tlskit`. |
 | missing | Other hybrids: `MLKEM512X25519`, `SecP256r1MLKEM512` (4585), `MLKEM1024X448` (4591), `curveSM2MLKEM768`, X-Wing, SSH `mlkem768x25519-sha256`, `sntrup761x25519-sha512`, IKEv2 ML-KEM (IDs 35 to 37) | TLS, SSH, IKEv2 | drafts per the IANA rows; not served | NONE | small each | ML-KEM itself is built. `sntrup761` has no source either. |
 | built | ML-KEM-512/768/1024 | TLS groups 512 to 514, CMS (RFC 9936), IKEv2 | FIPS 203 | ok | | `mlkem`. |
@@ -192,6 +192,9 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | built | ECDSA P-256, P-384, P-521 (raw, DER, RFC 6979) | TLS, SSH, DNSSEC, WebAuthn ES256/ES384/ES512, IKE | FIPS 186-5, RFC 6979 | ok | | `ecdsa`. |
 | built 2026-12-18 for Brainpool and P-224/P-192; missing for secp256k1 and the binary curves | ECDSA over secp256k1, Brainpool, P-224/P-192, binary curves | TLS 1.3 (`ecdsa_brainpoolP*r1tls13_*` 0x081A to 0x081C), WebAuthn ES256K, X.509 | follows the curves above | ok/partial | small each | `ecdsa` is macro-built per curve. |
 | missing | DSA sign and verify (L, N from 512/160 to 3072/256) | DNSSEC 3, 6; SSH `ssh-dss`; TLS DSS suites; X.509; OpenPGP; IKE | RFC 6979, RFC 2536, RFC 6955, FIPS 186-5 section 4; **FIPS 186-4 not served** | partial | medium | `bignum` secret-exponent modexp, `hash`. Decision: parameters are caller-supplied and validated, never generated here. |
+
+| missing | ECDSA over secp256k1, Brainpool, P-224/P-192, binary curves | TLS 1.3 (`ecdsa_brainpoolP*r1tls13_*` 0x081A to 0x081C), WebAuthn ES256K, X.509 | follows the curves above | ok/partial | small each | `ecdsa` is macro-built per curve. |
+| built (2026-12-18) | DSA sign and verify (L, N from 512/160 to 3072/256) | DNSSEC 3, 6; SSH `ssh-dss`; TLS DSS suites; X.509; OpenPGP; IKE | RFC 6979, RFC 2536, RFC 6955, FIPS 186-5 section 4; **FIPS 186-4 not served** | partial | medium | `dsa`: any `(p, q, g)`, raw and DER, RFC 6979 nonces. Decision: parameters are caller-supplied and validated, never generated here. |
 | built | Ed25519 (pure) | TLS, SSH, DNSSEC, X.509, WebAuthn EdDSA | RFC 8032 | ok | | `ed25519`. |
 | missing | Ed25519ctx, Ed25519ph | RFC 8032 section 5.1 variants | RFC 8032 | ok | small | `ed25519` says they are not here. |
 | progress | Ed448 (and Ed448ph) | TLS 0x0808, SSH (RFC 8709), DNSSEC 16 | RFC 8032 | ok | | Other agent. |
@@ -227,13 +230,13 @@ the sentences that restate table rows are not counted):
 
 | Status | Rows |
 |---|---|
-| built | 24 |
+| built | 30 |
 | progress (another agent) | 2 |
-| missing | 92 |
+| missing | 86 |
 | out of scope | 8 |
 | total | 126 |
 
-Of the 92 missing rows, 62 have a served specification text, 9 have it only in part and 21 have none.
+Of the 92 missing rows counted on 2026-12-12 (86 after the six rows built on 2026-12-18: two DNSSEC rows, DSA, MODP, RFC 5114 and the generic group), 62 had a served specification text, 9 have it only in part and 21 have none.
 
 By text: the `NONE` rows are the ones that cannot be built from sources today (list in the last section).
 

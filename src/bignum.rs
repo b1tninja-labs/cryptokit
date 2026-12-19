@@ -523,9 +523,42 @@ impl Uint {
         if exp.bits() > nbits {
             return Err(Error::Invalid("exponent longer than the modulus"));
         }
-        let k = mont.k;
-        let mut e = Secret::new(vec![0u64; k]);
+        let mut e = Secret::new(vec![0u64; mont.k]);
         e[..exp.limbs.len()].copy_from_slice(&exp.limbs);
+        Ok(self.secret_pow_core(mont, &e, nbits))
+    }
+
+    /// [`Uint::secret_pow_bits`] with the exponent given as big-endian octets: exactly `ceil(exp_bits / 8)` of them, with
+    /// no bit above `exp_bits` set. The octets go straight into the fixed-width limb guard, so the exponent never
+    /// becomes a trimmed [`Uint`] whose limb count would depend on its value.
+    fn secret_pow_octets(
+        &self,
+        mont: &Mont,
+        exp: &[u8],
+        m: &Self,
+        exp_bits: usize,
+    ) -> Result<Secret<Vec<u64>>> {
+        if self >= m {
+            return Err(Error::Invalid("base is not reduced"));
+        }
+        if exp_bits == 0 || exp_bits > m.bits() {
+            return Err(Error::Invalid("exponent width outside the modulus width"));
+        }
+        if exp.len() != exp_bits.div_ceil(8) || u32::from(exp[0]) >> ((exp_bits - 1) % 8 + 1) != 0 {
+            return Err(Error::Invalid(
+                "exponent octets do not match the exponent width",
+            ));
+        }
+        let mut e = Secret::new(vec![0u64; mont.k]);
+        for (i, byte) in exp.iter().rev().enumerate() {
+            e[i / 8] |= u64::from(*byte) << (8 * (i % 8));
+        }
+        Ok(self.secret_pow_core(mont, &e, exp_bits))
+    }
+
+    /// The ladder of [`Uint::secret_pow_bits`] over an exponent already in a guard of `k` limbs, `nbits` of them used.
+    fn secret_pow_core(&self, mont: &Mont, e: &[u64], nbits: usize) -> Secret<Vec<u64>> {
+        let k = mont.k;
         let mut scratch = Secret::new(vec![0u64; 3 * k + 2]);
         let base = Secret::new(mont.to_mont(self, &mut scratch));
         let table = Secret::new(mont.window_table(&base, &mut scratch));
@@ -544,7 +577,7 @@ impl Uint {
             mont.mul(&acc, &sel, &mut tmp, &mut scratch);
             core::mem::swap(&mut acc, &mut tmp);
         }
-        Ok(Secret::new(mont.finish_fixed(&acc, &mut scratch)))
+        Secret::new(mont.finish_fixed(&acc, &mut scratch))
     }
 
     /// `self ^ exp mod m` for a **secret** exponent of at most `exp_bits` bits (a public width) and a result that is
@@ -563,6 +596,39 @@ impl Uint {
         let mont = Mont::new(m)?;
         let limbs = self.secret_pow_bits(&mont, exp, m, exp_bits)?;
         Self::from_limbs(limbs.to_vec())
+    }
+
+    /// [`Uint::mod_exp_secret_bits`] with the exponent as `ceil(exp_bits / 8)` big-endian octets (no bit above `exp_bits`
+    /// set), never held as a trimmed [`Uint`]: what a Diffie-Hellman private exponent or a DSA nonce is.
+    ///
+    /// # Errors
+    ///
+    /// As [`Uint::mod_exp_secret_bits`]; [`Error::Invalid`] when the octets do not match `exp_bits`.
+    pub(crate) fn mod_exp_secret_octets(
+        &self,
+        exp: &[u8],
+        exp_bits: usize,
+        m: &Self,
+    ) -> Result<Self> {
+        let mont = Mont::new(m)?;
+        let limbs = self.secret_pow_octets(&mont, exp, m, exp_bits)?;
+        Self::from_limbs(limbs.to_vec())
+    }
+
+    /// [`Uint::mod_exp_secret_block`] with the exponent as octets, as [`Uint::mod_exp_secret_octets`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Uint::mod_exp_secret_octets`].
+    pub(crate) fn mod_exp_secret_block_octets(
+        &self,
+        exp: &[u8],
+        exp_bits: usize,
+        m: &Self,
+    ) -> Result<Secret<Vec<u8>>> {
+        let mont = Mont::new(m)?;
+        let limbs = self.secret_pow_octets(&mont, exp, m, exp_bits)?;
+        Ok(Secret::new(encode_limbs_be(&limbs, m.bits().div_ceil(8))))
     }
 
     /// `self ^ exp mod m` for a secret exponent of at most `exp_bits` bits and a **secret result** (a finite-field
@@ -634,6 +700,226 @@ impl Uint {
         }
         Ok(Secret::new(encode_limbs_be(&m, len)))
     }
+
+    /// Miller-Rabin probable-prime test (FIPS 186-5 B.3.1) after trial division by the primes below 100, with `rounds`
+    /// bases: base 2 first, then bases drawn from a deterministic stream seeded by the tested number itself. **Variable
+    /// time: for public numbers only** (a group's `p` and `q`, a modulus under validation).
+    ///
+    /// This crate has no randomness source, so the bases are not independent of the input. A composite that was *chosen*
+    /// to pass base 2 still has to pass `rounds - 1` bases it cannot predict without choosing the number first, so the
+    /// error bound of `4^-rounds` of FIPS 186-5 C.1 holds for numbers that were not built against this function; a
+    /// caller that validates an adversary's number and wants more may raise `rounds`. Zero rounds tests nothing beyond
+    /// trial division and base 2 (one round is always run).
+    #[must_use]
+    pub fn is_probable_prime(&self, rounds: usize) -> bool {
+        const SMALL: [u64; 25] = [
+            2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83,
+            89, 97,
+        ];
+        if self.bits() < 2 {
+            return false;
+        }
+        for sp in SMALL {
+            let sp_u = Self::from_u64(sp);
+            if *self == sp_u {
+                return true;
+            }
+            match self.rem(&sp_u) {
+                Ok(r) if !r.is_zero() => {}
+                _ => return false,
+            }
+        }
+        let one = Self::one();
+        let Ok(n_minus_1) = self.sub(&one) else {
+            return false;
+        };
+        let mut a = 0usize;
+        while !n_minus_1.bit(a) {
+            a += 1;
+        }
+        let d = n_minus_1.shr(a);
+        // The deterministic stream of bases: splitmix64 seeded by the low limb and the width of the number.
+        let mut state = self.limbs[0] ^ ((self.bits() as u64) << 32) ^ 0x9e37_79b9_7f4a_7c15;
+        let mut next = || {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let Ok(span) = self.sub(&Self::from_u64(3)) else {
+            return false;
+        };
+        for round in 0..rounds.max(1) {
+            let base = if round == 0 {
+                Self::from_u64(2)
+            } else {
+                let octets: Vec<u8> = (0..self.bits().div_ceil(8) + 8)
+                    .map(|_| next().to_be_bytes()[0])
+                    .collect();
+                let Ok(wide) = Self::from_be_bytes(&octets) else {
+                    return false;
+                };
+                // `b` in `[2, n - 2]`
+                match wide.rem(&span).and_then(|r| r.add(&Self::from_u64(2))) {
+                    Ok(b) => b,
+                    Err(_) => return false,
+                }
+            };
+            let Ok(mut z) = base.mod_exp(&d, self) else {
+                return false;
+            };
+            if z.is_one() || z == n_minus_1 {
+                continue;
+            }
+            let mut witness = true;
+            for _ in 1..a {
+                let Ok(sq) = z.mod_mul(&z, self) else {
+                    return false;
+                };
+                z = sq;
+                if z == n_minus_1 {
+                    witness = false;
+                    break;
+                }
+                if z.is_one() {
+                    break;
+                }
+            }
+            if witness {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The DSA signature scalar `s = k^-1 (h + x r) mod q` (FIPS 186 / RFC 6979 2.4) for a **secret** nonce `k` and
+    /// **secret** private key `x`, given as big-endian octets that the caller has already checked to be below `q` with a
+    /// fixed-width compare ([`ct_lt_be`]), and public `r` and `h` (both below `q`), as exactly `ceil(bits(q) / 8)` octets
+    /// in a guard that wipes them. `q` is an odd prime of at least 3 (public). The secrets never become a [`Uint`]: they go
+    /// from the octets into limb guards, so nothing is trimmed and nothing is compared with `q`.
+    ///
+    /// Everything that touches `k` or `x` is Montgomery arithmetic modulo `q` on fixed-width limbs: the product `x r`,
+    /// the modular sum, and the inverse `k^(q-2)` by Fermat's little theorem, whose exponent is the public `q - 2` so
+    /// the sequence of squarings and products depends on `q` only. No divide, no trim, no compare against a secret.
+    /// The last step multiplies the result back by `k` and compares the fixed-width encodings with [`ct::eq`], which
+    /// catches a composite `q` (no inverse) and a fault.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] for a public operand not below `q`, a secret one wider than `q`, `q < 3`, or a failed self-check
+    /// (a nonce of zero, a composite `q`); [`Error::Unsupported`] for an
+    /// even `q`.
+    #[allow(clippy::many_single_char_names)] // DSA notation: `k`, `x`, `r`, `h`, `q`
+    pub(crate) fn dsa_sign_s(
+        k: &[u8],
+        x: &[u8],
+        r: &Self,
+        h: &Self,
+        q: &Self,
+    ) -> Result<Secret<Vec<u8>>> {
+        if q.bits() < 2 || *q == Self::from_u64(2) {
+            return Err(Error::Invalid("dsa order below 3"));
+        }
+        if r >= q || h >= q {
+            return Err(Error::Invalid("dsa operand is not reduced"));
+        }
+        let mont = Mont::new(q)?;
+        let kl = mont.k;
+        if k.len() > 8 * kl || x.len() > 8 * kl {
+            return Err(Error::Invalid("dsa secret operand wider than the order"));
+        }
+        let mut scratch = Secret::new(vec![0u64; 3 * kl + 2]);
+        let km = Secret::new(mont.octets_to_mont(k, &mut scratch));
+        let xm = Secret::new(mont.octets_to_mont(x, &mut scratch));
+        let rm = Secret::new(mont.to_mont(r, &mut scratch));
+        let hm = Secret::new(mont.to_mont(h, &mut scratch));
+        let mut xr = Secret::new(vec![0u64; kl]);
+        mont.mul(&xm, &rm, &mut xr, &mut scratch);
+        let mut sum = Secret::new(vec![0u64; kl]);
+        mont.add(&xr, &hm, &mut sum);
+        // k^(q-2): the exponent is public, so the loop branches on its bits.
+        let e = q.sub(&Self::from_u64(2))?;
+        let mut acc = Secret::new(mont.one.clone());
+        let mut tmp = Secret::new(vec![0u64; kl]);
+        for i in (0..e.bits()).rev() {
+            mont.sqr(&acc, &mut tmp, &mut scratch);
+            core::mem::swap(&mut acc, &mut tmp);
+            if e.bit(i) {
+                mont.mul(&acc, &km, &mut tmp, &mut scratch);
+                core::mem::swap(&mut acc, &mut tmp);
+            }
+        }
+        let mut s = Secret::new(vec![0u64; kl]);
+        mont.mul(&acc, &sum, &mut s, &mut scratch);
+        // s * k must give back h + x r
+        mont.mul(&s, &km, &mut tmp, &mut scratch);
+        let len = q.bits().div_ceil(8);
+        let want = Secret::new(encode_limbs_be(&sum, 8 * kl));
+        let got = Secret::new(encode_limbs_be(&tmp, 8 * kl));
+        if !ct::eq(&want, &got) {
+            return Err(Error::Invalid(
+                "dsa order is not prime or nonce not invertible",
+            ));
+        }
+        let plain = Secret::new(mont.finish_fixed(&s, &mut scratch));
+        Ok(Secret::new(encode_limbs_be(&plain, len)))
+    }
+}
+
+/// Whether the big-endian number `a` is less than `b`, for two slices of the same length, with no branch and no
+/// early exit on the values: the borrow of `a - b` computed from the low octet up.
+pub(crate) fn ct_lt_be(a: &[u8], b: &[u8]) -> bool {
+    debug_assert_eq!(a.len(), b.len());
+    let mut borrow = 0u32;
+    for (x, y) in a.iter().zip(b).rev() {
+        let d = u32::from(*x)
+            .wrapping_sub(u32::from(*y))
+            .wrapping_sub(borrow);
+        borrow = core::hint::black_box((d >> 31) & 1);
+    }
+    borrow == 1
+}
+
+/// A private scalar by testing candidates (SP 800-56A Rev. 3 5.6.1.1.4): `c` holds `ceil(bits / 8)` random octets; the
+/// bits above `bits` are cleared, the candidate is refused when it exceeds `M - 2` with `M = min(2^bits, bound)`, and
+/// otherwise `c` becomes `c + 1`, so the scalar is in `[1, M - 1]`. The comparison is [`ct_lt_be`]: only the refusal is
+/// visible. `bound` is public (a group order or `p - 1`), `bits` is public.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] for a refused candidate (the caller draws fresh octets), and for `bits` of zero, or octets that
+/// are not `ceil(bits / 8)` of them.
+pub(crate) fn private_candidate(c: &mut [u8], bits: usize, bound: &Uint) -> Result<()> {
+    if bits == 0 || c.len() != bits.div_ceil(8) || bits > bound.bits() {
+        return Err(Error::Invalid("private scalar width"));
+    }
+    c[0] &= 0xff >> (8 * c.len() - bits);
+    let m = if bits >= bound.bits() {
+        bound.clone()
+    } else {
+        Uint::one().shl(bits)?
+    };
+    let max_c = m.sub(&Uint::from_u64(2))?.to_be_bytes_padded(c.len())?;
+    if ct_lt_be(&max_c, c) {
+        return Err(Error::Invalid(
+            "private scalar candidate out of range: draw fresh random octets",
+        ));
+    }
+    // c <= M - 2 < 2^bits, so the carry never leaves the octets.
+    let mut carry = 1u16;
+    for b in c.iter_mut().rev() {
+        let t = u16::from(*b) + carry;
+        *b = t.to_be_bytes()[1];
+        carry = t >> 8;
+    }
+    Ok(())
+}
+
+/// Whether every octet of `a` is zero, with no early exit.
+pub(crate) fn ct_is_zero_be(a: &[u8]) -> bool {
+    let acc = a.iter().fold(0u8, |acc, x| acc | x);
+    ct::is_zero_u8(core::hint::black_box(acc))
 }
 
 /// Big-endian encoding of fixed-width limbs into exactly `len` octets (`len` at most `8 * limbs.len()`).
@@ -877,6 +1163,36 @@ impl Mont {
         }
     }
 
+    /// `(a + b) mod n` for reduced `a` and `b` of `k` limbs, with a branch-free final subtraction (works on the
+    /// Montgomery forms, which are residues like any other).
+    #[allow(clippy::many_single_char_names)] // limb arithmetic
+    fn add(&self, a: &[u64], b: &[u64], out: &mut [u64]) {
+        #[cfg(test)]
+        crate::mont::trace::event(10);
+        let k = self.k;
+        let mut t = Secret::new(vec![0u64; k + 1]);
+        let mut carry = 0u64;
+        for j in 0..k {
+            let v = u128::from(a[j]) + u128::from(b[j]) + u128::from(carry);
+            t[j] = lo(v);
+            carry = hi(v);
+        }
+        t[k] = carry;
+        let mut diff = Secret::new(vec![0u64; k]);
+        let mut borrow = 0u64;
+        for j in 0..k {
+            let (d1, b1) = t[j].overflowing_sub(self.n[j]);
+            let (d2, b2) = d1.overflowing_sub(borrow);
+            diff[j] = d2;
+            borrow = u64::from(b1 | b2);
+        }
+        let keep_diff = t[k] | (borrow ^ 1);
+        let mask = core::hint::black_box(keep_diff.wrapping_neg());
+        for j in 0..k {
+            out[j] = (diff[j] & mask) | (t[j] & !mask);
+        }
+    }
+
     /// `[1, x, x^2, ..., x^15]` in the Montgomery domain, as one flat `16 k`-limb vector.
     fn window_table(&self, x: &[u64], scratch: &mut [u64]) -> Vec<u64> {
         let k = self.k;
@@ -895,6 +1211,16 @@ impl Mont {
     fn to_mont(&self, x: &Uint, scratch: &mut [u64]) -> Vec<u64> {
         let mut padded = Secret::new(vec![0u64; self.k]);
         padded[..x.limbs.len()].copy_from_slice(&x.limbs);
+        self.to_mont_limbs(&padded, scratch)
+    }
+
+    /// Into the Montgomery domain from big-endian octets (at most `8 k` of them) of a value the caller has already
+    /// checked to be below the modulus, through a limb guard: no `Uint`, so no trimming of the value.
+    fn octets_to_mont(&self, octets: &[u8], scratch: &mut [u64]) -> Vec<u64> {
+        let mut padded = Secret::new(vec![0u64; self.k]);
+        for (i, byte) in octets.iter().rev().enumerate() {
+            padded[i / 8] |= u64::from(*byte) << (8 * (i % 8));
+        }
         self.to_mont_limbs(&padded, scratch)
     }
 
@@ -1070,5 +1396,277 @@ mod tests {
             base.mod_exp_secret_bits(&Uint::zero(), 0, &Uint::from_u64(5))
                 .is_err()
         );
+    }
+
+    /// `2^89 - 1`, a Mersenne prime of two limbs, as the DSA order of the tests below.
+    fn q89() -> Uint {
+        Uint::one().shl(89).unwrap().sub(&Uint::one()).unwrap()
+    }
+
+    /// The DSA scalar `k^-1 (h + x r) mod q` against the definition computed with the variable-time operations, over
+    /// every shape of operand, and the inputs it refuses.
+    #[test]
+    fn the_dsa_scalar_matches_the_definition() {
+        let oct = |u: &Uint| u.to_be_bytes_padded(12).unwrap();
+        let q = q89();
+        let big = q.sub(&Uint::one()).unwrap();
+        let shapes = [
+            Uint::one(),
+            Uint::from_u64(2),
+            Uint::from_u64(0xdead_beef_0bad_cafe),
+            Uint::one().shl(64).unwrap(),
+            Uint::one().shl(88).unwrap(),
+            big.clone(),
+            big.sub(&Uint::one()).unwrap(),
+        ];
+        for k in &shapes {
+            for x in &shapes {
+                for (r, h) in [
+                    (Uint::one(), Uint::zero()),
+                    (big.clone(), big.clone()),
+                    (Uint::from_u64(12345), Uint::one().shl(70).unwrap()),
+                ] {
+                    let got = Uint::dsa_sign_s(&oct(k), &oct(x), &r, &h, &q).unwrap();
+                    let want = k
+                        .mod_inverse(&q)
+                        .unwrap()
+                        .mod_mul(
+                            &h.add(&x.mod_mul(&r, &q).unwrap()).unwrap().rem(&q).unwrap(),
+                            &q,
+                        )
+                        .unwrap();
+                    assert_eq!(**got, want.to_be_bytes_padded(12).unwrap());
+                }
+            }
+        }
+        let one = Uint::one();
+        let o1 = oct(&one);
+        // refusals: a public operand not below q, a secret one wider than q, q below 3, an even q, a composite q (no
+        // inverse, caught by the check)
+        assert!(Uint::dsa_sign_s(&o1, &o1, &q, &one, &q).is_err());
+        assert!(Uint::dsa_sign_s(&o1, &o1, &one, &q, &q).is_err());
+        assert!(Uint::dsa_sign_s(&[1; 17], &o1, &one, &one, &q).is_err());
+        assert!(Uint::dsa_sign_s(&o1, &[1; 17], &one, &one, &q).is_err());
+        assert!(Uint::dsa_sign_s(&o1, &o1, &one, &one, &Uint::from_u64(2)).is_err());
+        assert!(Uint::dsa_sign_s(&o1, &o1, &one, &one, &Uint::from_u64(8)).is_err());
+        let composite = Uint::from_u64(91);
+        let err = Uint::dsa_sign_s(&[5], &o1, &one, &one, &composite);
+        assert!(err.is_err(), "a composite order has no Fermat inverse");
+        // k = 0 has no inverse either
+        assert!(Uint::dsa_sign_s(&[0; 12], &o1, &one, &one, &q).is_err());
+    }
+
+    /// The Montgomery products, squarings and modular additions of the DSA scalar are the same for every nonce, key,
+    /// `r` and `h`; the inverse is Fermat's with the public exponent `q - 2`. The control is the public `mod_exp`.
+    #[test]
+    fn the_dsa_scalar_performs_the_same_operations_for_every_secret() {
+        use crate::mont::trace;
+        let oct = |u: &Uint| u.to_be_bytes_padded(12).unwrap();
+        let q = q89();
+        let big = q.sub(&Uint::one()).unwrap();
+        let shapes = [
+            Uint::one(),
+            Uint::from_u64(2),
+            Uint::from_u64(0xaaaa_aaaa_aaaa_aaaa),
+            Uint::one().shl(88).unwrap(),
+            big.clone(),
+            big.sub(&Uint::one()).unwrap(),
+        ];
+        let (reference, _) = trace::of(|| {
+            Uint::dsa_sign_s(
+                &oct(&shapes[2]),
+                &oct(&shapes[3]),
+                &shapes[0],
+                &shapes[1],
+                &q,
+            )
+            .unwrap()
+        });
+        assert!(
+            reference.0 > 100,
+            "the trace must see the inversion: {reference:?}"
+        );
+        for k in &shapes {
+            for x in &shapes {
+                for (r, h) in [
+                    (&shapes[0], &shapes[4]),
+                    (&shapes[4], &shapes[0]),
+                    (&shapes[3], &shapes[3]),
+                ] {
+                    let (t, _) =
+                        trace::of(|| Uint::dsa_sign_s(&oct(k), &oct(x), r, h, &q).unwrap());
+                    assert_eq!(t, reference, "k {k:?} x {x:?}");
+                }
+            }
+        }
+        let b = Uint::from_u64(3);
+        let (low, _) = trace::of(|| b.mod_exp(&Uint::from_u64(0x10001), &q).unwrap());
+        let (high, _) = trace::of(|| b.mod_exp(&Uint::from_u64(0xffff_ffff), &q).unwrap());
+        assert_ne!(low, high, "control");
+    }
+
+    /// Every intermediate that holds the nonce, the key or a value derived from them is in a guard that wipes it:
+    /// the scratch space, the four Montgomery forms, `x r`, the sum, the running power, the spare, `s`, the two
+    /// encodings of the check, `s` out of the domain, the padded operand of each `to_mont` (four), and the
+    /// temporaries of the modular addition (two). A guard removed from the code lowers the count.
+    #[test]
+    fn the_dsa_scalar_wipes_every_intermediate() {
+        let q = q89();
+        let (k, x) = (
+            Uint::from_u64(0x1234_5678_9abc),
+            Uint::from_u64(0x0fed_cba9_8765),
+        );
+        let (k, x) = (
+            k.to_be_bytes_padded(12).unwrap(),
+            x.to_be_bytes_padded(12).unwrap(),
+        );
+        let (r, h) = (Uint::from_u64(0x1111), Uint::from_u64(0x2222));
+        let before = ct::observe::nonzero_drops();
+        let s = Uint::dsa_sign_s(&k, &x, &r, &h, &q).unwrap();
+        let all = ct::observe::nonzero_drops() - before;
+        // scratch, km, xm, rm, hm, xr, sum, acc, tmp, s_m, want, got, plain: 13; four `to_mont` padded copies; the
+        // addition's `t` and `diff`; the result guard is returned and still alive
+        assert_eq!(all, 13 + 4 + 2);
+        let before = ct::observe::nonzero_drops();
+        drop(s);
+        assert_eq!(ct::observe::nonzero_drops() - before, 1, "the result");
+    }
+
+    /// Miller-Rabin: primes of every shape pass, composites fail, and a strong pseudoprime to base 2 is caught by the
+    /// derived bases.
+    #[test]
+    fn miller_rabin_separates_primes_from_composites() {
+        let p127 = Uint::one().shl(127).unwrap().sub(&Uint::one()).unwrap();
+        for prime in [
+            2u64,
+            3,
+            5,
+            97,
+            101,
+            65537,
+            2_147_483_647,
+            0xffff_ffff_ffff_ffc5,
+        ] {
+            assert!(Uint::from_u64(prime).is_probable_prime(8), "{prime}");
+        }
+        assert!(p127.is_probable_prime(8));
+        assert!(q89().is_probable_prime(8));
+        for composite in [
+            0u64,
+            1,
+            4,
+            9,
+            91,
+            561,
+            1105,
+            41041,
+            825_265,
+            3_215_031_751,
+            0xffff_ffff_ffff_ffc7,
+        ] {
+            assert!(
+                !Uint::from_u64(composite).is_probable_prime(8),
+                "{composite}"
+            );
+        }
+        // the product of two primes of 64 bits, and 2^128 + 1 = 59649589127497217 * 5704689200685129054721
+        let semiprime = Uint::from_u64(0xffff_ffff_ffff_ffc5)
+            .mul(&Uint::from_u64(0xffff_ffff_ffff_ffa3))
+            .unwrap();
+        assert!(!semiprime.is_probable_prime(8));
+        assert!(
+            !Uint::one()
+                .shl(128)
+                .unwrap()
+                .add(&Uint::one())
+                .unwrap()
+                .is_probable_prime(8)
+        );
+        // 42799 = 127 * 337 and 49141 = 157 * 313 are strong pseudoprimes to base 2 with no factor below 100: one round
+        // (base 2) accepts them, the derived bases refuse them
+        for n in [42799u64, 49141] {
+            let n = Uint::from_u64(n);
+            assert!(n.is_probable_prime(1), "{n:?}");
+            assert!(!n.is_probable_prime(8), "{n:?}");
+        }
+    }
+
+    /// The fixed-width compare and zero test: against `Ord` on every pair of one and two octets, and on lengths
+    /// that differ only in the last octet.
+    #[test]
+    fn the_fixed_width_compare_agrees_with_the_order() {
+        for a in 0u16..=0x1ff {
+            for b in [
+                0u16,
+                1,
+                0x7f,
+                0x80,
+                0xff,
+                0x100,
+                0x101,
+                0x1ff,
+                0xabc & 0x1ff,
+            ] {
+                let (ab, bb) = (a.to_be_bytes(), b.to_be_bytes());
+                assert_eq!(ct_lt_be(&ab, &bb), a < b, "{a} < {b}");
+                assert_eq!(ct_lt_be(&ab[1..], &bb[1..]), (a & 0xff) < (b & 0xff));
+            }
+            assert_eq!(ct_is_zero_be(&a.to_be_bytes()), a == 0);
+        }
+        assert!(!ct_lt_be(&[], &[]));
+        assert!(ct_is_zero_be(&[]));
+        assert!(ct_lt_be(
+            &[0, 0, 0, 0, 0, 0, 0, 1],
+            &[0, 0, 0, 0, 0, 0, 0, 2]
+        ));
+        assert!(!ct_lt_be(
+            &[1, 0, 0, 0, 0, 0, 0, 0],
+            &[0, 255, 255, 255, 255, 255, 255, 255]
+        ));
+    }
+
+    /// The candidate test of SP 800-56A 5.6.1.1.4: the width, the masking, the bound `M - 2` for `M = q` and for `M = 2^bits`,
+    /// and the increment with its carry.
+    #[test]
+    fn a_private_candidate_is_masked_tested_and_incremented() {
+        let q = Uint::from_u64(0x0100_0000_000b); // 41 bits
+        let run = |bytes: &[u8], bits: usize| -> Result<Vec<u8>> {
+            let mut c = bytes.to_vec();
+            private_candidate(&mut c, bits, &q)?;
+            Ok(c)
+        };
+        // 41 bits: six octets, the top seven bits of the first masked off
+        assert_eq!(run(&[0, 0, 0, 0, 0, 0], 41).unwrap(), [0, 0, 0, 0, 0, 1]);
+        assert_eq!(
+            run(&[0xfe, 0, 0, 0, 0, 0], 41).unwrap(),
+            [0, 0, 0, 0, 0, 1],
+            "masked: bit 40 is clear"
+        );
+        // c = q - 2 is the largest accepted; q - 1 is not
+        let q_minus_2 = [0x01, 0, 0, 0, 0, 0x09];
+        assert_eq!(run(&q_minus_2, 41).unwrap(), [0x01, 0, 0, 0, 0, 0x0a]);
+        assert!(run(&[0x01, 0, 0, 0, 0, 0x0a], 41).is_err());
+        assert!(run(&[0x01, 0xff, 0xff, 0xff, 0xff, 0xff], 41).is_err());
+        // a carry through several octets
+        let wide = Uint::one().shl(100).unwrap();
+        let mut c = [
+            0u8, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        ];
+        private_candidate(&mut c, 100, &wide).unwrap();
+        assert_eq!(
+            c,
+            [0, 0, 0x1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            "2^80 - 1 plus one"
+        );
+        // M = 2^bits for a shorter width: c may be 2^bits - 2, not 2^bits - 1
+        let mut c = [0x7f];
+        private_candidate(&mut c, 7, &q).unwrap_err();
+        let mut c = [0x7e];
+        private_candidate(&mut c, 7, &q).unwrap();
+        assert_eq!(c, [0x7f]);
+        // widths
+        assert!(run(&[0; 5], 41).is_err());
+        assert!(run(&[0; 6], 0).is_err());
+        assert!(run(&[0; 7], 42).is_err(), "wider than q");
     }
 }

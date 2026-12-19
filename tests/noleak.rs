@@ -381,6 +381,43 @@ enum Class {
 /// `the_inventory_covers_every_public_type_that_holds_octets` until it is added here with a class.
 const INVENTORY: &[(&str, &str, Class, &str)] = &[
     (
+        "dh.rs",
+        "SecretKey",
+        Class::Secret,
+        "a finite-field Diffie-Hellman private exponent in any group",
+    ),
+    (
+        "dh.rs",
+        "SharedSecret",
+        Class::Secret,
+        "the finite-field Diffie-Hellman output in any group",
+    ),
+    (
+        "dh.rs",
+        "PublicKey",
+        Class::Public,
+        "a validated public value, which is on the wire",
+    ),
+    ("dsa.rs", "SecretKey", Class::Secret, "a DSA private key x"),
+    (
+        "dsa.rs",
+        "PublicKey",
+        Class::Public,
+        "a DSA public key with its parameters, which is on the wire",
+    ),
+    (
+        "dsa.rs",
+        "Signature",
+        Class::Public,
+        "a DSA signature (r, s), which is on the wire",
+    ),
+    (
+        "dsa.rs",
+        "HmacOf",
+        Class::Public,
+        "a marker type for the hash of RFC 6979: it holds no state, the key is an argument of each call",
+    ),
+    (
         "ffdhe.rs",
         "SecretKey",
         Class::Secret,
@@ -954,6 +991,50 @@ fn primitives(cov: &mut Coverage) {
     assert_debug_clean("ffdhe::SharedSecret", &ff_z, &marks);
     cov.hit("ffdhe.rs", "SecretKey");
     cov.hit("ffdhe.rs", "SharedSecret");
+    // The generic finite-field exponent and shared secret, and the DSA private key (a 160-bit `x` in the group of RFC 5114
+    // 2.1, with a signature made under a marked nonce: the signature is public, the key and nonce are not).
+    {
+        use cryptokit::dh;
+        use cryptokit::dsa;
+        use cryptokit::modp::NamedGroup;
+        let group = NamedGroup::Modp2048
+            .group()
+            .with_exponent_bits(256)
+            .unwrap();
+        let exp = marked(40, group.exponent_len());
+        let sk = dh::SecretKey::from_random_octets(&group, &exp).unwrap();
+        let peer = dh::SecretKey::from_random_octets(&group, &marked(41, group.exponent_len()))
+            .unwrap()
+            .public_key();
+        let z = dh::agree(&sk, &peer).unwrap();
+        let z_bytes = z.as_bytes().to_vec();
+        let marks: Marks = vec![("dh exponent", &exp), ("dh shared", &z_bytes)];
+        assert_debug_clean("dh::SecretKey", &sk, &marks);
+        assert_debug_clean("dh::SharedSecret", &z, &marks);
+        cov.hit("dh.rs", "SecretKey");
+        cov.hit("dh.rs", "SharedSecret");
+        let g = NamedGroup::Rfc5114_1024_160.group();
+        let params = dsa::Parameters::new(&g.p_be(), &g.q_be().unwrap(), &g.g_be()).unwrap();
+        let x = marked(42, 20);
+        let key = dsa::SecretKey::from_bytes(&params, &x).unwrap();
+        let k = marked(43, 20);
+        let sig = dsa::sign_with_nonce(&key, &[0x42; 20], &k).unwrap();
+        let marks: Marks = vec![("dsa key", &x), ("dsa nonce", &k)];
+        assert_debug_clean("dsa::SecretKey", &key, &marks);
+        assert_debug_clean("dsa::Parameters", &params, &marks);
+        assert_debug_clean("dsa::PublicKey", &key.public_key(), &marks);
+        // the signature's own octets are public; what it must not carry is the nonce or the key
+        assert_debug_clean("dsa::Signature", &sig, &marks);
+        for e in [
+            dsa::sign_with_nonce(&key, &[0; 20], &[0; 20]).unwrap_err(),
+            dsa::SecretKey::from_bytes(&params, &g.q_be().unwrap())
+                .err()
+                .unwrap(),
+        ] {
+            assert_error_clean("dsa", &e, &marks);
+        }
+        cov.hit("dsa.rs", "SecretKey");
+    }
     // ML-KEM: the decapsulation key (and the seeds it came from) and the shared secret, for every parameter set, in
     // `{:?}` and `{:#?}`; the errors name a check and carry no input.
     for p in [
@@ -1238,6 +1319,9 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("sha2.rs", "$name", ViaGeneric("sha2.rs", "Core256")),
     ("ffdhe.rs", "SecretKey", Via("ct.rs", "Secret")),
     ("ffdhe.rs", "SharedSecret", Via("ct.rs", "Secret")),
+    ("dh.rs", "SecretKey", Via("ct.rs", "Secret")),
+    ("dh.rs", "SharedSecret", Via("ct.rs", "Secret")),
+    ("dsa.rs", "SecretKey", Via("ct.rs", "Secret")),
     ("mlkem.rs", "DecapsulationKey", Via("ct.rs", "Secret")),
     ("mlkem.rs", "SharedSecret", Via("ct.rs", "Secret")),
     ("mldsa.rs", "MlDsaKey", Via("ct.rs", "Secret")),

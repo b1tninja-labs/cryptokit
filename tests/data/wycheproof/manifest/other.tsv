@@ -56,14 +56,6 @@ camellia_cbc_pkcs5_test.json	excluded	the algorithm is not implemented
 camellia_ccm_test.json	excluded	the algorithm is not implemented
 camellia_cmac_test.json	excluded	the algorithm is not implemented
 camellia_wrap_test.json	excluded	the algorithm is not implemented
-dsa_2048_224_sha224_p1363_test.json	excluded	DSA is not implemented
-dsa_2048_224_sha224_test.json	excluded	DSA is not implemented
-dsa_2048_224_sha256_p1363_test.json	excluded	DSA is not implemented
-dsa_2048_224_sha256_test.json	excluded	DSA is not implemented
-dsa_2048_256_sha256_p1363_test.json	excluded	DSA is not implemented
-dsa_2048_256_sha256_test.json	excluded	DSA is not implemented
-dsa_3072_256_sha256_p1363_test.json	excluded	DSA is not implemented
-dsa_3072_256_sha256_test.json	excluded	DSA is not implemented
 ec_prime_order_curves_test.json	excluded	a list of curve parameters; the curve constants of the crate are private
 ecdh_secp224r1_pem_test.json	excluded	keys only as PEM strings; the crate parses no PEM and the file has no raw point field
 ecdh_secp256k1_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
