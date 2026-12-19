@@ -960,6 +960,54 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         "the prepared message-authentication key and the accumulator",
     ),
     (
+        "hybrid.rs",
+        "HybridSecret",
+        Class::Secret,
+        "a hybrid shared secret or derived key (the TLS concatenation, the SSH K, the OpenPGP KEK); its own test is tests/hybrid.rs::nothing_secret_reaches_debug",
+    ),
+    (
+        "hybrid.rs",
+        "TlsClientKey",
+        Class::Secret,
+        "the client's X25519 or NIST-curve key and ML-KEM decapsulation key of one TLS handshake; Debug names the group only",
+    ),
+    (
+        "hybrid.rs",
+        "SshClientKey",
+        Class::Secret,
+        "the same, for an SSH hybrid method; Debug names the method only",
+    ),
+    (
+        "hybrid.rs",
+        "OpenPgpKemSecretKey",
+        Class::Secret,
+        "the ECDH secret key and the ML-KEM seed d || z of an OpenPGP composite KEM key; Debug names the scheme only",
+    ),
+    (
+        "hybrid.rs",
+        "OpenPgpKemPublicKey",
+        Class::Public,
+        "the ECDH public key and the ML-KEM encapsulation key, which are in the public key packet",
+    ),
+    (
+        "composite.rs",
+        "OpenPgpSigningKey",
+        Class::Secret,
+        "the EdDSA secret key and the ML-DSA key and seed of an OpenPGP composite signing key; Debug names the scheme only",
+    ),
+    (
+        "composite.rs",
+        "SecretMaterial",
+        Class::Secret,
+        "the octets of a composite secret key packet; Debug prints no octet",
+    ),
+    (
+        "composite.rs",
+        "OpenPgpVerifyingKey",
+        Class::Public,
+        "the EdDSA public key and the ML-DSA public key, which are in the public key packet",
+    ),
+    (
         "random.rs",
         "RandomError",
         Class::Public,
@@ -1807,6 +1855,7 @@ fn no_secret_in_debug_or_error() {
     gost_keys(&mut cov);
     slhdsa_keys(&mut cov);
     kdf_keys(&mut cov);
+    hybrid_keys(&mut cov);
 
     // Every entry that holds a secret was built and looked at.
     let mut unexercised = Vec::new();
@@ -1819,6 +1868,137 @@ fn no_secret_in_debug_or_error() {
         unexercised.is_empty(),
         "classified Secret but never exercised: {unexercised:?}"
     );
+}
+
+/// The hybrid and composite keys: built from marked random octets, `Debug` of every secret type and the errors of the
+/// refused imports looked at for any window of the secrets.
+fn hybrid_keys(cov: &mut Coverage) {
+    use cryptokit::composite::{OpenPgpSig, OpenPgpSigningKey};
+    use cryptokit::hybrid::{
+        OpenPgpKem, OpenPgpKemSecretKey, SshClientKey, SshMethod, TlsClientKey, TlsGroup,
+        ssh_server_reply, tls_encapsulate,
+    };
+    use cryptokit::random::{Random, RandomError};
+
+    struct Marked(Vec<u8>);
+    impl Random for Marked {
+        fn fill(&mut self, out: &mut [u8]) -> Result<(), RandomError> {
+            if self.0.len() < out.len() {
+                return Err(RandomError);
+            }
+            let rest = self.0.split_off(out.len());
+            out.copy_from_slice(&self.0);
+            self.0 = rest;
+            Ok(())
+        }
+    }
+
+    // TLS: the classical scalar and the ML-KEM d and z are the first octets the client draws
+    for group in TlsGroup::ALL {
+        let n = if group == TlsGroup::SecP384r1MlKem1024 {
+            48
+        } else {
+            32
+        };
+        let drawn = marked(161, n + 64);
+        let marks: Marks = vec![
+            ("tls scalar", &drawn[..n]),
+            ("tls mlkem d", &drawn[n..n + 32]),
+            ("tls mlkem z", &drawn[n + 32..]),
+        ];
+        let (key, share) = TlsClientKey::generate(group, &mut Marked(drawn.clone())).unwrap();
+        assert_debug_clean("hybrid::TlsClientKey", &key, &marks);
+        let (reply, secret) =
+            tls_encapsulate(group, &share, &mut Marked(marked(162, 200))).unwrap();
+        assert_eq!(
+            key.decapsulate(&reply).unwrap().as_bytes(),
+            secret.as_bytes()
+        );
+        let secret_marks: Marks = vec![("tls shared secret", secret.as_bytes())];
+        assert_debug_clean("hybrid::HybridSecret", &secret, &secret_marks);
+        let e = key.decapsulate(&reply[1..]).unwrap_err();
+        assert_error_clean("tls server share length", &e, &marks);
+        assert_error_clean("tls server share length (secret)", &e, &secret_marks);
+    }
+    // SSH
+    for method in SshMethod::ALL {
+        let n = if method == SshMethod::Mlkem1024Nistp384Sha384 {
+            48
+        } else {
+            32
+        };
+        let drawn = marked(163, n + 64);
+        let marks: Marks = vec![
+            ("ssh scalar", &drawn[..n]),
+            ("ssh mlkem d", &drawn[n..n + 32]),
+            ("ssh mlkem z", &drawn[n + 32..]),
+        ];
+        let (key, init) = SshClientKey::generate(method, &mut Marked(drawn.clone())).unwrap();
+        assert_debug_clean("hybrid::SshClientKey", &key, &marks);
+        let (reply, k) = ssh_server_reply(method, &init, &mut Marked(marked(164, 200))).unwrap();
+        assert_debug_clean(
+            "hybrid::HybridSecret (K)",
+            &k.to_ssh_string(),
+            &[("ssh K", k.as_bytes())],
+        );
+        let e = ssh_server_reply(method, &init[1..], &mut Marked(marked(164, 200))).unwrap_err();
+        assert_error_clean("ssh C_INIT length", &e, &marks);
+        let e = key.finish(&reply[1..]).unwrap_err();
+        assert_error_clean("ssh S_REPLY length", &e, &marks);
+    }
+    cov.hit("hybrid.rs", "HybridSecret");
+    cov.hit("hybrid.rs", "TlsClientKey");
+    cov.hit("hybrid.rs", "SshClientKey");
+
+    // OpenPGP KEMs and composite signatures: the secret key material is the marked input
+    for scheme in [OpenPgpKem::MlKem768X25519, OpenPgpKem::MlKem1024X448] {
+        let material = marked(165, scheme.secret_key_len());
+        let n = scheme.ecdh_len();
+        let marks: Marks = vec![
+            ("pgp ecdh secret", &material[..n]),
+            ("pgp mlkem d", &material[n..n + 32]),
+            ("pgp mlkem z", &material[n + 32..]),
+        ];
+        let key = OpenPgpKemSecretKey::from_bytes(scheme, &material).unwrap();
+        assert_debug_clean("hybrid::OpenPgpKemSecretKey", &key, &marks);
+        assert_debug_clean(
+            "hybrid::OpenPgpKemSecretKey (to_bytes)",
+            &key.to_bytes(),
+            &marks,
+        );
+        let e = OpenPgpKemSecretKey::from_bytes(scheme, &material[1..]).unwrap_err();
+        assert_error_clean("pgp kem key length", &e, &marks);
+        let e = key.decapsulate(&material[..10]).unwrap_err();
+        assert_error_clean("pgp kem ciphertext length", &e, &marks);
+    }
+    cov.hit("hybrid.rs", "OpenPgpKemSecretKey");
+    for scheme in [OpenPgpSig::MlDsa65Ed25519, OpenPgpSig::MlDsa87Ed448] {
+        let material = marked(166, scheme.secret_key_len());
+        let n = scheme.eddsa_lens().1;
+        let marks: Marks = vec![
+            ("sig eddsa secret", &material[..n]),
+            ("sig mldsa seed", &material[n..]),
+        ];
+        let key = OpenPgpSigningKey::from_bytes(scheme, &material).unwrap();
+        assert_debug_clean("composite::OpenPgpSigningKey", &key, &marks);
+        assert_debug_clean("composite::SecretMaterial", &key.to_bytes(), &marks);
+        let e = OpenPgpSigningKey::from_bytes(scheme, &material[1..]).unwrap_err();
+        assert_error_clean("composite key length", &e, &marks);
+        let e = key
+            .sign(&material[..8], &mut Marked(marked(167, 64)))
+            .unwrap_err();
+        assert_error_clean("composite short digest", &e, &marks);
+        let signature = key
+            .sign(&marked(168, 32), &mut Marked(marked(167, 64)))
+            .unwrap();
+        let e = key
+            .public_key()
+            .verify(&marked(168, 32), &signature[1..])
+            .unwrap_err();
+        assert_error_clean("composite signature length", &e, &marks);
+    }
+    cov.hit("composite.rs", "OpenPgpSigningKey");
+    cov.hit("composite.rs", "SecretMaterial");
 }
 
 /// The key-derivation and legacy-protocol modules: every key they return is built from marked inputs and its
@@ -1995,6 +2175,12 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("dsa.rs", "SecretKey", Via("ct.rs", "Secret")),
     ("mlkem.rs", "DecapsulationKey", Via("ct.rs", "Secret")),
     ("mlkem.rs", "SharedSecret", Via("ct.rs", "Secret")),
+    ("hybrid.rs", "HybridSecret", Via("ct.rs", "Secret")),
+    ("hybrid.rs", "TlsClientKey", ViaGeneric("ct.rs", "Secret")),
+    ("hybrid.rs", "SshClientKey", ViaGeneric("ct.rs", "Secret")),
+    ("hybrid.rs", "OpenPgpKemSecretKey", Via("ct.rs", "Secret")),
+    ("composite.rs", "OpenPgpSigningKey", Via("ct.rs", "Secret")),
+    ("composite.rs", "SecretMaterial", Via("ct.rs", "Secret")),
     ("mldsa.rs", "MlDsaKey", Via("ct.rs", "Secret")),
     ("slhdsa.rs", "SlhDsaKey", Via("ct.rs", "Secret")),
     ("weier.rs", "SecretKey", Own),

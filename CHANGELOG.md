@@ -25,6 +25,22 @@
   appendix A (rekeying, scenario 2). `policy`: `Alg::Gost28147` and `HashId::Gost341194`; `Policy::FIPS` leaves both out
   and the FIPS mode refuses all of it.
 
+- **Hybrid and composite key establishment and signatures** (features `hybrid` and `composite`, both in `default` and `full`).
+  `hybrid`: the three TLS 1.3 groups of RFC 10024 (`X25519MLKEM768` 4588, `SecP256r1MLKEM768` 4587, `SecP384r1MLKEM1024` 4589:
+  client and server shares, the order of the halves, the shared secret), the three SSH methods of RFC 10042
+  (`mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `mlkem1024nistp384-sha384`: `C_INIT`, `S_REPLY`, `K = HASH(K_PQ || K_CL)`,
+  the exchange hash, compressed NIST points accepted) and the OpenPGP composite KEMs of RFC 9980 section 4 (ML-KEM-768+X25519 and
+  ML-KEM-1024+X448: key formats from a 64-octet seed, `multiKeyCombine`, encapsulation, decapsulation). `composite`: the OpenPGP
+  composite signatures of RFC 9980 section 5 (ML-DSA-65+Ed25519 and ML-DSA-87+Ed448; both halves must verify). Evidence: the sample
+  keys, messages, signatures and intermediate values of RFC 9980 appendices A.3 and A.4 (independent); **the TLS and SSH hybrids
+  have no published vector and are checked by recomputation from this crate's own components, which is self-consistency only**
+  (`docs/notes/hybrid.md`, with a mutation table). Not built because nothing is served: X-Wing, `sntrup761x25519-sha512`,
+  `MLKEM512X25519`, `SecP256r1MLKEM512`, `MLKEM1024X448`, `curveSM2MLKEM768`, IKEv2 ML-KEM and the X.509 composite signatures.
+  - `policy`: `Alg::HybridKem` and `Alg::CompositeSig`; the bit sets behind `AlgSet`, `HashSet` and `CurveSet` are 128 bits wide
+    (`u128`). A hybrid needs `HybridKem`, ML-KEM with its floor and the classical half's own member, so `Policy::FIPS` refuses the
+    X25519 and X448 hybrids and `Policy::FIPS` leaves `CompositeSig` out; `Policy::CNSA2` lists neither.
+  - `fips-mode`: the X25519 and X448 hybrids, the SSH combiner, the OpenPGP seed-expanded keys and the composite signatures are
+    refused with an error (no self-test was added); the NIST-curve TLS groups work on the components' own self-tests.
 - **GOST** (feature `streebog`, feature `gost3410`, both in `default` and `full`; owner rule of 2026-12-16). `streebog`: GOST
   R 34.11-2012, 256 and 512 bits, `Hash` (so `Hmac<Streebog256>` is `HMAC_GOSTR3411_2012_256`, and PBKDF2, the TLS PRF and IKEv2
   `prf+` work over it); every vector of RFC 6986 section 10 and the HMAC, TLS PRF and `prf+` vectors of RFC 7836 appendix B.

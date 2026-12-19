@@ -144,6 +144,21 @@ document; the section citations travel with the moved code and are recorded in `
 | [ok] | `pq.xmss`: XMSS and XMSS^MT, with the same rule for state | RFC 8391; SP 800-208 | `tests/pq.rs::xmss` |
 | [ok] | `pq.slhdsa`: SLH-DSA, all twelve parameter sets, pure and pre-hash (the RFC 9909 SHA2-128s key and certificate signature; the other eleven sets against an independent oracle, `docs/notes/slhdsa.md`) | FIPS 205; RFC 9909 | `tests/slhdsa.rs::the_oracle_table_is_reproduced_bit_for_bit` |
 
+## Hybrid and composite (`hybrid`, `composite` features, `docs/notes/hybrid.md`)
+
+| Status | Obligation | Anchor | Test |
+|---|---|---|---|
+| [ok] | `hybrid.tls`: X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024: code points, share and secret layout and order (no published vector: self-consistency) | RFC 10024 | `tests/hybrid.rs::x25519mlkem768_puts_mlkem_first_in_the_shares_and_the_secret` |
+| [ok] | `hybrid.tls_nist`: the NIST-curve groups put the curve first | RFC 10024 section 4 | `tests/hybrid.rs::the_nist_groups_put_the_curve_first` |
+| [ok] | `hybrid.ssh`: mlkem768x25519-sha256 layout, `K` and the exchange hash (self-consistency) | RFC 10042 | `tests/hybrid.rs::ssh_mlkem768x25519_is_laid_out_and_hashed_as_rfc_10042_says` |
+| [ok] | `hybrid.ssh_nist`: the two NIST methods, SHA-256 and SHA-384, compressed points | RFC 10042 | `tests/hybrid.rs::ssh_nist_methods_hash_with_sha256_and_sha384` |
+| [ok] | `hybrid.openpgp_kem`: ML-KEM-768+X25519 and ML-KEM-1024+X448 decapsulate the RFC samples to the printed KEKs and session keys | RFC 9980 section 4, appendices A.3 and A.4 | `tests/hybrid_rfc9980.rs::rfc9980_samples_decapsulate_to_the_rfc_intermediate_values` |
+| [ok] | `composite.openpgp_sig`: the RFC 9980 detached signatures verify and the secret keys expand to the published public keys | RFC 9980 section 5, appendices A.3 and A.4 | `tests/composite_rfc9980.rs::rfc9980_detached_signatures_verify` |
+| [ok] | `composite.both_halves`: both halves must verify and the digest must be at least 256 bits | RFC 9980 section 5 | `tests/composite_rfc9980.rs::both_halves_must_verify_and_the_digest_must_be_long_enough` |
+| [ok] | `hybrid.policy`: a hybrid needs `HybridKem`, ML-KEM and the classical half's own member; FIPS refuses X25519 groups; CNSA 2.0 lists none | this crate; SP 800-227 section 4.6.2 | `tests/hybrid.rs::tls_policy` |
+
+Not built, nothing served: X-Wing, `sntrup761x25519-sha512`, `MLKEM512X25519`, `SecP256r1MLKEM512`, `MLKEM1024X448`, `curveSM2MLKEM768`, IKEv2 ML-KEM, X.509 composite signatures (`docs/notes/protocol-coverage.md`).
+
 ## Self-tests (`selftest` feature, `docs/notes/fips-selftests.md`)
 
 | Status | Obligation | Anchor | Test |

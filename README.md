@@ -87,6 +87,13 @@ verification, byte-exact keys and signatures. The standard has no examples and n
 evidence is the RFC 9909 key and certificate signature (SHA2-128s) and an independent Python oracle for all twelve
 sets. `docs/notes/slhdsa.md` says what that does not prove.
 
+Hybrid and composite (features `hybrid` and `composite`): the TLS 1.3 groups `X25519MLKEM768`, `SecP256r1MLKEM768` and
+`SecP384r1MLKEM1024` (RFC 10024), the SSH methods `mlkem768x25519-sha256`, `mlkem768nistp256-sha256` and
+`mlkem1024nistp384-sha384` (RFC 10042), the OpenPGP composite KEMs ML-KEM-768+X25519 and ML-KEM-1024+X448 and the composite
+signatures ML-DSA-65+Ed25519 and ML-DSA-87+Ed448 (RFC 9980). RFC 9980's appendix samples are the independent evidence; the TLS
+and SSH hybrids are checked against this crate's own components only. X-Wing, `sntrup761x25519` and the other drafts are not
+built (no text served). `docs/notes/hybrid.md`.
+
 ## Develop
 
     cargo fmt --check

@@ -33,21 +33,21 @@ macro_rules! bit_set {
     ($(#[$meta:meta])* $set:ident of $item:ident) => {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub struct $set(u64);
+        pub struct $set(u128);
 
         impl $set {
             /// The empty set.
             pub const NONE: Self = Self(0);
             /// Every member, present and future.
-            pub const ALL: Self = Self(u64::MAX);
+            pub const ALL: Self = Self(u128::MAX);
 
             /// The set of exactly `items`.
             #[must_use]
             pub const fn of(items: &[$item]) -> Self {
-                let mut bits = 0u64;
+                let mut bits = 0u128;
                 let mut i = 0;
                 while i < items.len() {
-                    bits |= 1u64 << (items[i] as u32);
+                    bits |= 1u128 << (items[i] as u32);
                     i += 1;
                 }
                 Self(bits)
@@ -56,19 +56,19 @@ macro_rules! bit_set {
             /// Whether `item` is a member.
             #[must_use]
             pub const fn contains(self, item: $item) -> bool {
-                self.0 & (1u64 << (item as u32)) != 0
+                self.0 & (1u128 << (item as u32)) != 0
             }
 
             /// This set with `item` added.
             #[must_use]
             pub const fn with(self, item: $item) -> Self {
-                Self(self.0 | (1u64 << (item as u32)))
+                Self(self.0 | (1u128 << (item as u32)))
             }
 
             /// This set with `item` removed.
             #[must_use]
             pub const fn without(self, item: $item) -> Self {
-                Self(self.0 & !(1u64 << (item as u32)))
+                Self(self.0 & !(1u128 << (item as u32)))
             }
         }
     };
@@ -207,6 +207,12 @@ pub enum Alg {
     Pkcs12Kdf,
     /// GOST 28147-89 (RFC 5830) with the parameter sets of RFC 4357 and RFC 7836, in any mode, and `gost28147IMIT`.
     Gost28147,
+    /// A hybrid or composite key establishment: ML-KEM with X25519, X448 or an NIST curve (RFC 10024 TLS groups, RFC 10042
+    /// SSH methods, RFC 9980 `OpenPGP`). Each component must also be allowed by its own member.
+    HybridKem,
+    /// A composite signature: ML-DSA with Ed25519 or Ed448, both verified (RFC 9980 section 5). Each component must also be
+    /// allowed by its own member.
+    CompositeSig,
 }
 
 bit_set! {
@@ -539,7 +545,8 @@ impl Policy {
             .without(Alg::Ntlm)
             .without(Alg::RdpStandardSecurity)
             .without(Alg::Pkcs12Kdf)
-            .without(Alg::Gost28147),
+            .without(Alg::Gost28147)
+            .without(Alg::CompositeSig),
         sign_hashes: FIPS_SIGN_HASHES,
         verify_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
         mac_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),

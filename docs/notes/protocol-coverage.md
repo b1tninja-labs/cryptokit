@@ -40,7 +40,7 @@ crate should too, and restrictions belong in policy layers, not in the primitive
 5. **Specifications that are not served** (full list in the last section): RC4's algorithm, SM2/SM3/SM4, RIPEMD-160,
    Whirlpool, Blowfish, Twofish, Serpent, IDEA, BLAKE3, XChaCha20, SEC 2 (the base point and order of secp256k1),
    FIPS 186-4 (DSA parameter generation), FIPS 206 and 207, every SSH-specific construction that has no RFC
-   (`chacha20-poly1305@openssh.com`, `sntrup761x25519`, `mlkem768x25519`), X-Wing and composite ML-DSA.
+   (`chacha20-poly1305@openssh.com`, `sntrup761x25519`), X-Wing and the X.509 composite ML-DSA (`mlkem768x25519` is RFC 10042, built 2026-12-19).
 6. **DNSSEC and TLS registries already moved past the old list.** DNSSEC algorithm 18 is ML-DSA-44 and 19 is
    MTL-ML-DSA-44 (both drafts); the TLS groups include `X25519MLKEM768` (value 4588) now defined by RFC 10024; the TLS
    signature schemes include `mldsa44/65/87` (0x0904 to 0x0906) and twelve `slhdsa_*` (0x0911 to 0x091C).
@@ -165,8 +165,8 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | built (2026-12-18) | MODP groups, RFC 3526 (1536 to 8192) and the Oakley groups 1 and 2 (768, 1024) (row `pk.modp`) | SSH `diffie-hellman-group*` (RFC 8268 adds more), IKE IDs 1, 2, 5, 14 to 18 | RFC 3526, RFC 8268; the Oakley groups come from RFC 2409 (`rfc`; obsolete, replaced by RFC 7296) | ok | small | `modp::NamedGroup` over `dh::Group`. |
 | built (2026-12-18) | RFC 5114 groups: 1024-bit/160, 2048-bit/224, 2048-bit/256 | IKE IDs 22 to 24, TLS/CMS | RFC 5114 (parameters; section not opened) | ok | small | `modp::NamedGroup::Rfc5114_*`; the peer value is tested in the subgroup (RFC 6989 2.2). |
 | built (2026-12-18) | Arbitrary `(p, g, q)` finite-field DH with validation | SSH group exchange (RFC 4419), PKIX DH (RFC 3279), DNS DH (RFC 2539) | RFC 4419, RFC 3279 | ok | small | `dh::Group`; `dh::gex` holds the RFC 4419 size rules, the wire format is `sshkit`'s. |
-| missing | Hybrid KEMs: `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024` | TLS 1.3 groups 4587 to 4589 | RFC 10024 (`rfc`, PROPOSED STANDARD, 2026-08) | ok | small | Concatenate `x25519`/`p256`/`p384` ECDH and `mlkem`. The combination is mostly a TLS encoding; owner decision whether it lives here or in `tlskit`. |
-| missing | Other hybrids: `MLKEM512X25519`, `SecP256r1MLKEM512` (4585), `MLKEM1024X448` (4591), `curveSM2MLKEM768`, X-Wing, SSH `mlkem768x25519-sha256`, `sntrup761x25519-sha512`, IKEv2 ML-KEM (IDs 35 to 37) | TLS, SSH, IKEv2 | drafts per the IANA rows; not served | NONE | small each | ML-KEM itself is built. `sntrup761` has no source either. |
+| built 2026-12-19 (`hybrid`) | Hybrid KEMs: `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024` | TLS 1.3 groups 4588, 4587, 4589 | RFC 10024 (read; no test vectors in the RFC) | ok | small | `hybrid::TlsGroup`, `TlsClientKey`, `tls_encapsulate`: shares, order and secret as RFC 10024 section 3 to 4. Self-consistency evidence only (`docs/notes/hybrid.md`). |
+| partial 2026-12-19 (`hybrid`, `composite`) | Other hybrids: SSH `mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `mlkem1024nistp384-sha384` (RFC 10042); OpenPGP ML-KEM-768+X25519 and ML-KEM-1024+X448 KEMs and ML-DSA-65+Ed25519, ML-DSA-87+Ed448 signatures (RFC 9980) built. **Not built, nothing served:** `MLKEM512X25519`, `SecP256r1MLKEM512`, `MLKEM1024X448` (TLS), `curveSM2MLKEM768`, X-Wing, `sntrup761x25519-sha512`, IKEv2 ML-KEM | TLS, SSH, OpenPGP, IKEv2 | RFC 10042 and RFC 9980 are served (checked 2026-12-19); X-Wing, sntrup761, the other TLS hybrids and IKEv2 ML-KEM are not | partial | small each | RFC 9980 appendices A.3 and A.4 are independent vectors (`tests/hybrid_rfc9980.rs`, `tests/composite_rfc9980.rs`). |
 | built | ML-KEM-512/768/1024 | TLS groups 512 to 514, CMS (RFC 9936), IKEv2 | FIPS 203 | ok | | `mlkem`. |
 | missing | Classic McEliece, FrodoKEM, HQC | not in the tool set | none | NONE | | Out until a standard is served. |
 | built | HKDF (extract, expand) | TLS 1.3, HPKE, IKE-adjacent | RFC 5869 | ok | | `hkdf`. TLS labels stay in `tlskit`. |
@@ -208,7 +208,7 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | built | ML-DSA-44/65/87 and HashML-DSA | TLS 0x0904 to 0x0906, X.509 (RFC 9881), DNSSEC 18 | FIPS 204 | ok | | `mldsa`. |
 | built | SLH-DSA (12 parameter sets: SHA-2 and SHAKE, 128/192/256, s and f), pure and pre-hash | TLS 0x0911 to 0x091C (draft), X.509, CMS | FIPS 205 (`nist`, 45 sections); RFC 9909 | ok | | `slhdsa`; `docs/notes/slhdsa.md` (evidence: RFC 9909 for one set, an independent oracle for all). |
 | built | LMS/HSS, XMSS, XMSS^MT | CMS (RFC 9708 per search), COSE | RFC 8554, RFC 8391, SP 800-208 | ok | | `lms`, `xmss`. |
-| missing | FN-DSA (FIPS 206), composite ML-DSA, MTL-ML-DSA | X.509, DNSSEC 19 | not served (`nist_info` lists no FIPS 206; composite and MTL are drafts) | NONE | | |
+| partial (composite ML-DSA built for OpenPGP only, 2026-12-19) | FN-DSA (FIPS 206), composite ML-DSA, MTL-ML-DSA | X.509, DNSSEC 19 | not served (`nist_info` lists no FIPS 206; `draft-ietf-lamps-pq-composite-sigs` and MTL are not stored; RFC 9980 section 5 is, and is built) | NONE | | |
 
 ## Encodings a primitive consumer needs
 
@@ -262,7 +262,7 @@ crate it reuses, and (d) whether a Windows or SSH consumer is blocked on it (`PL
 2. **Windows and Kerberos assemblies** on the pieces from step 1: NTLM functions, RDP Standard Security derivation,
    Kerberos DK/n-fold/string-to-key for DES, 3DES, AES-SHA1, AES-SHA2, Camellia, RC4-HMAC. Medium and `ok`.
 3. **Curves and public key breadth.** X448 (with the Ed448 agent), P-224/P-192, Brainpool, DSA, RSA-OAEP and key
-   generation, Ed25519ctx/ph, ECDSA on the new curves, the RFC 10024 hybrids. secp256k1 waits for a source of its base
+   generation, Ed25519ctx/ph, ECDSA on the new curves, the RFC 10024 hybrids (built 2026-12-19). secp256k1 waits for a source of its base
    point and order (`partial`).
 4. **More AEAD and KDF.** OCB, AES-SIV, AES-GCM-SIV, KMAC/cSHAKE, BLAKE2, scrypt, Argon2, XTS, Ascon.
 5. **SLH-DSA.** Built 2026-12-19 (`slhdsa`).

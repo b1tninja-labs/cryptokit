@@ -62,6 +62,8 @@ pub mod cfb;
 pub mod chacha;
 #[cfg(feature = "cmac")]
 pub mod cmac;
+#[cfg(feature = "composite")]
+pub mod composite;
 #[cfg(feature = "crc32")]
 pub mod crc32;
 #[cfg(feature = "cshake")]
@@ -110,6 +112,8 @@ pub mod hash;
 pub mod hkdf;
 #[cfg(feature = "hmac")]
 pub mod hmac;
+#[cfg(feature = "hybrid")]
+pub mod hybrid;
 #[cfg(feature = "ikeprf")]
 pub mod ikeprf;
 #[cfg(feature = "kbkdf")]

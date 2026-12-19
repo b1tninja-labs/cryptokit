@@ -250,3 +250,7 @@ Wycheproof has no scrypt, Argon2, PKCS #12, SP 800-56C, Kerberos, NTLM or RDP fi
 | CNT counter, OMAC partial block, PRF, default iterations | `tests/gost28147.rs`, `tests/gostsym.rs`, `tests/kerberos_camellia.rs` | models | **Not published**: written from the specification text (`docs/notes/gost-symmetric.md`) |
 
 Wycheproof has no GOST or Camellia-Kerberos file.
+
+| OpenPGP composite KEM (ML-KEM-768+X25519, ML-KEM-1024+X448) | `tests/hybrid_rfc9980.rs`, `tests/data/rfc9980/` | 2 samples | RFC 9980 appendices A.3 and A.4: secret subkey, public key re-derived, PKESK decapsulated, `mlkemKeyShare`, `ecdhKeyShare`, KEK and session key as printed (extracted from the RFC text by script) |
+| OpenPGP composite signature (ML-DSA-65+Ed25519, ML-DSA-87+Ed448) | `tests/composite_rfc9980.rs`, `tests/data/rfc9980/` | 2 keys, 2 detached signatures | RFC 9980 appendices A.3 and A.4: the signatures verify, the secret keys expand to the published public keys |
+| TLS hybrid groups, SSH hybrid methods | `tests/hybrid.rs` | per group and method | **No published vector exists** (RFC 10024 has none; RFC 10042 has none). Recomputed from this crate's own ML-KEM, X25519, P-256, P-384 and hashes with a scripted random source: self-consistency only, not independent |

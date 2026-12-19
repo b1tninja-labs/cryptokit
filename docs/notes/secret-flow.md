@@ -785,6 +785,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/ofb.rs` | secret | 3 | 0 |
 | `src/siv.rs` | secret | 40 | 1 |
 | `src/xcbc.rs` | secret | 20 | 1 |
+| `src/composite.rs` | secret | 36 | 0 |
 | `src/cshake.rs` | secret | 17 | 1 |
 | `src/ct.rs` | secret | 14 | 0 |
 | `src/ctr.rs` | secret | 19 | 0 |
@@ -808,6 +809,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/selftest.rs` | public | - | 41 |
 | `src/hash.rs` | secret | 6 | 1 |
 | `src/hkdf.rs` | secret | 13 | 0 |
+| `src/hybrid.rs` | secret | 122 | 1 |
 | `src/hmac.rs` | secret | 10 | 2 |
 | `src/ikeprf.rs` | secret | 6 | 0 |
 | `src/kbkdf.rs` | secret | 35 | 0 |

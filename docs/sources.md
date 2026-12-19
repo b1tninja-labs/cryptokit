@@ -379,3 +379,18 @@ table, it is the RFC text as served; nothing is from memory. "Vector" means a va
 partial final block: no vector (model only). RFC 9367 records whose ciphertext the RFC prints only in part. RFC 9385
 rekeying and scenario 2 of its appendix A. A Kuznyechik or Magma vector for RFC 8645: none exists in the RFC, the A.1.2
 records of RFC 9189 stand in for them.
+
+## Hybrid and composite (2026-12-19, `docs/notes/hybrid.md`)
+
+| Source | Sections read | Used for |
+|---|---|---|
+| RFC 10024 | sections 3, 4.1 to 4.3, 5, 6 (the groups, share layout and order, the shared secret, the FIPS note; code points 4587, 4588, 4589); no test vectors, no errata | `hybrid::TlsGroup`, `TlsClientKey`, `tls_encapsulate` |
+| RFC 10042 | sections 2 to 4 and appendix B (methods, messages 30 and 31, `C_INIT`, `S_REPLY`, `K = HASH(K_PQ \|\| K_CL)`, the exchange hash, compressed points allowed, length checks); errata 9159 and 9160 (verified, not material) | `hybrid::SshMethod`, `SshClientKey`, `ssh_server_reply`, `ssh_exchange_hash` |
+| RFC 9980 | sections 4 (composite KEMs, algorithm IDs 35 and 36, `multiKeyCombine` with the domain separator `OpenPGPCompositeKDFv1`, key and PKESK formats) and 5 (composite signatures, algorithm IDs 30 and 31, both halves over the data digest, key and signature formats), appendices A.3 and A.4 (sample keys, messages, detached signatures, intermediate values) | `hybrid::OpenPgpKem*`, `composite::*`; `tests/hybrid_rfc9980.rs`, `tests/composite_rfc9980.rs` |
+| RFC 9580 | section 5.2.4 (the v6 signature digest) | the test helper that recomputes the data digest of the RFC 9980 samples |
+| SP 800-227 | section 4.6, 4.6.2 (a key-derivation over two shared secrets is approved when one comes from an approved scheme; equation 15) | the policy note: a hybrid still needs both components allowed, which is stricter |
+| RFC 3394 | read earlier for `keywrap`; used by the RFC 9980 test to unwrap the session key | `tests/hybrid_rfc9980.rs` |
+
+**Not read because not served (2026-12-19):** X-Wing (no C2SP document, no draft), `draft-ietf-lamps-pq-composite-sigs`, the SSH
+`sntrup761x25519-sha512` specification (RFC 9941 is cited by RFC 10042 and has no served sntrup761 text), the TLS drafts for
+`MLKEM512X25519`, `SecP256r1MLKEM512` and `MLKEM1024X448`, `curveSM2MLKEM768`, IKEv2 ML-KEM. Skipped, not built from memory.

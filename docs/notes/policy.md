@@ -153,3 +153,12 @@ anywhere. **Treat it as a documented stub to be completed from the advisory.**
 * The `FIPS` profile removes `Scrypt`, `Argon2`, `Kerberos`, `Ntlm`, `RdpStandardSecurity` and `Pkcs12Kdf` and keeps
   `Sp80056c`; `fips-mode` refuses all of them anyway because none has a self-test here.
 * No credential appears in a `Debug` or an error (`tests/noleak.rs`, `kdf_keys`).
+
+## Added 2026-12-19: hybrids and composites
+
+* The `Alg`, `HashSet` and `CurveSet` sets are `u128` now (`Alg` passed 64 variants). `Alg` gains `HybridKem` and `CompositeSig`.
+* A hybrid operation needs `Alg::HybridKem`, `Alg::MlKem` at its parameter floor and the classical half's own member (`X25519`, `X448`,
+  or `Ecdh` with the curve). `Policy::FIPS` therefore refuses the X25519 and X448 hybrids and allows the NIST-curve ones; SP 800-227
+  section 4.6.2 would allow more (one approved component), which is deliberately not taken. A composite signature needs
+  `Alg::CompositeSig`, `Alg::MlDsa` at its floor and `Ed25519` or `Ed448`; `Policy::FIPS` removes `CompositeSig`. `Policy::CNSA2` lists
+  neither new member (no CNSA 2.0 text read allows a hybrid or a composite).
