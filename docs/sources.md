@@ -329,6 +329,7 @@ Read for `src/scrypt.rs`, `argon2.rs`, `sp80056c.rs`, `pkcs12.rs`, `pbes.rs`, `k
 | MS-RDPBCGR | sections 5.3.5.1, 5.3.5.2, 5.3.6.1, 5.3.6.1.1, 5.3.6.2, 5.3.7.1, 5.3.7.2. The only numeric example is the 168-to-192-bit key expansion; every other value is oracle data | `rdpsec` |
 | SP 800-232 (Ascon) | searched: the text renders its mathematical symbols as replacement characters, the permutation and the padding rules could not be read, so nothing was built | open row `hash.ascon` |
 | Python `hashlib`, `zlib`, `cryptography`, OpenSSL CLI | oracle only: RDP key and MAC table, PKCS #12 table, PBES1 and PKCS #12 files made by OpenSSL, CRC-32 check values, Argon2id table, Kerberos des3 and AES-SHA1 encryptions and RC4-HMAC | tests named in `docs/vectors.md` |
+| OpenSSL 3.5.6 `libcrypto` through Python `ctypes` (default and legacy providers), `hashlib`, `zlib` | oracle only (round 11): `tests/data/ossl_sym_*.tsv`, made by `tests/data/ossl_sym_oracle.py`: ciphers and modes, hashes, MACs, KDFs, NTLM pieces and CRC-32, never a source of a constant or a layout | `tests/crosscheck_sym.rs`; `docs/notes/crosscheck-sym.md` |
 
 **Not read, or unverified.** `Uppercase (User)` of NTOWFv2 uses Unicode `to_uppercase`, not the Windows table. The PKCS #12
 `v` of a SHA-3 hash is unverified (the RFC names MD2, MD5, SHA-1 and the SHA-2 family; the block size of the hash is used).

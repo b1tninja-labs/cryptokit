@@ -145,7 +145,7 @@ Everything but the oracle set is a published value, read through `primarysource`
 | AES-CMAC, AES-CMAC-PRF-128 | `tests/cipher.rs::cmac` | 4 and 3 | RFC 4493 section 4; RFC 4615 section 4 |
 | AES-CCM | `tests/cipher.rs::ccm` | 4 and 4 | SP 800-38C appendix C.1 to C.4 (C.4 has 65 536 octets of additional data, built from the 256-octet pattern the document describes); RFC 3610 section 8, packet vectors 1 to 4 |
 | AES key wrap, with padding | `tests/cipher.rs::keywrap` | 6 and 2 | RFC 3394 section 4; RFC 5649 section 6 |
-| CBC-CS3 | `tests/cipher.rs::cts` | 6 | RFC 3962 appendix B (lengths 17, 31, 32, 47, 48, 64, with the IV carried on). CS1 and CS2 have no published vector here: they are checked against a construction from plain CBC that follows the text of the addendum |
+| CBC-CS3 | `tests/cipher.rs::cts` | 6 | RFC 3962 appendix B (lengths 17, 31, 32, 47, 48, 64, with the IV carried on). CS1 and CS2 have no published vector here: they are checked against a construction from plain CBC that follows the text of the addendum, **and (round 11) against OpenSSL 3.5.6 `cts_mode` CS1/CS2/CS3 for AES and Camellia, 294 rows** (`tests/crosscheck_sym.rs`) |
 
 The Wycheproof files `aes_ccm_test`, `aes_cmac_test`, `aes_kwp_test` and `aes_wrap_test` were moved from `excluded` to
 `run` in `tests/data/wycheproof/manifest/cipher.tsv`; they are the upstream bytes (their SHA-256 is the pin of
@@ -286,3 +286,20 @@ Wycheproof has no GOST or Camellia-Kerberos file.
 | `src/blake3.rs` unit tests | the single-block trace ("IETF": the compression output and the hash) and the keyed two-chunk trace (block chaining values, the root parent output, the final hash 34afab3d...) | C2SP BLAKE3 appendix traces |
 | `tests/data/blake3_oracle.tsv`, `tests/blake3.rs` | 28 lengths x {hash, keyed, derive-key} x 131 output octets (84 rows); the input is `i % 251`, the key `cryptokit BLAKE3 oracle key 0123`, the context `cryptokit BLAKE3 oracle context 2026` | **our own oracle**: python `blake3` 1.0.8 (the reference library); not a published vector |
 | `tests/xaes.rs` | the two single vectors of the C2SP text (K = 0x01..., K = 0x03... with the AAD `c2sp.org/XAES-256-GCM`), the accumulated hash after 10 000 iterations (e6b9edf2...1939) and after 1 000 000 (2163ae14...ab15), with SHAKE-128 as the random generator | C2SP XAES-256-GCM test vectors |
+
+## Cross-implementation tables against OpenSSL (round 11, 2026-12-19)
+
+**Oracle data, not published vectors.** `tests/data/ossl_sym_oracle.py` drives OpenSSL 3.5.6 (default and legacy providers, through
+`ctypes`) and writes the six tables below; the Rust tests read only the tables. A row holds a length and a seed (inputs are the
+xorshift32 expansion `pat`), keys and outputs in hex. The result, the parameters swept and the differences are in
+`docs/notes/crosscheck-sym.md`; every table agrees with this crate except one documented difference of behaviour (HKDF-Expand
+with a PRK shorter than the hash output, which this crate refuses, RFC 5869 2.3).
+
+| File | Rows | Content | Test |
+|---|---|---|---|
+| `tests/data/ossl_sym_cipher.tsv` | 3 308 | AES, Camellia, ARIA, SEED, DES, 3DES (2 and 3 key), RC2, RC5, CAST5, ChaCha20: ECB, CBC, CFB, CFB8, CFB1 and bit counts, OFB, CTR, CMAC, CBC-CS1/2/3, GCM, CCM, OCB3, SIV, key wrap, wrap with padding, ChaCha20-Poly1305, lengths 0 to 1000 | `crosscheck_sym::ciphers` |
+| `tests/data/ossl_sym_hash.tsv` | 3 059 | MD4, MD5, SHA-1, SHA-2 (incl. 512/224, 512/256), SHA-3, SHAKE, keyed and unkeyed BLAKE2b/2s of any output length, lengths 0 to 1 000 003, streamed | `crosscheck_sym::hashes` |
+| `tests/data/ossl_sym_mac.tsv` | 2 011 | HMAC over 13 hashes, KMAC128/256 (custom string, XOF), Poly1305, GMAC | `crosscheck_sym::macs` |
+| `tests/data/ossl_sym_kdf.tsv` | 1 158 | PBKDF2, HKDF (three modes), TLS 1.0 and 1.2 PRF, SP 800-56C one-step (hash, HMAC, KMAC), SP 800-108 (counter and feedback; HMAC and CMAC), SSH KDF, Kerberos DR and RFC 6803 KDF-FEEDBACK-CMAC, scrypt, Argon2d/i/id, PKCS #12 KDF | `crosscheck_sym::kdfs` |
+| `tests/data/ossl_sym_ntlm.tsv` | 226 | NT hash, NTOWFv2, LM hash, `des_7`, `desl` | `crosscheck_sym::ntlm_pieces_match_openssl` |
+| `tests/data/ossl_sym_crc.tsv` | 89 | CRC-32 against `zlib.crc32` (not OpenSSL) | `crosscheck_sym::crc32_matches_zlib_and_streams` |

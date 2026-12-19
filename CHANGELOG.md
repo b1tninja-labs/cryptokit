@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Cross-implementation tables against OpenSSL for the symmetric, hash, MAC and KDF code** (round 11, tests and data only). `tests/crosscheck_sym.rs` reads six tables under `tests/data/ossl_sym_*.tsv` (9 851 rows, 1.9 MB) made by `tests/data/ossl_sym_oracle.py` from OpenSSL 3.5.6 and, where the standard library has the algorithm, asserted equal to `hashlib`, `hmac`, `zlib`: Camellia, ARIA, SEED, DES, 3DES, RC2, RC5, CAST5, AES, ChaCha20 in ECB, CBC, CFB, CFB8, CFB1, OFB, CTR, CMAC, CBC-CS1/2/3, GCM, CCM, OCB3, SIV, key wrap; the hashes, SHAKE, BLAKE2, HMAC, KMAC, Poly1305, GMAC; PBKDF2, HKDF, the TLS PRFs, SP 800-56C, SP 800-108, SSH, Kerberos DR, scrypt, Argon2, PKCS #12; the NTLM pieces; CRC-32. No output disagreed; the one difference of behaviour is `hkdf::expand` refusing a PRK shorter than the hash (kept, RFC 5869 2.3). `docs/notes/crosscheck-sym.md` has the table, the commands and what OpenSSL cannot check (MD2, SEED/Camellia AEADs; cryptokit lacks the X9.63 KDF).
+
 - **FIPS mode: CASTs for the approved derivations, DSA verification and RSA-OAEP, and a panicking CAST latches** (round 10,
   `fips-mode`, no new feature). Seven new self-tests (`Pbkdf2`, `Kbkdf`, `KdfOneStep`, `KdfTwoStep`, `TlsPrf12`,
   `IkePrfPlus`, `DsaVerify`; 43 to 50 in a `full` build) and the gates that used to refuse now require them: `pbkdf2`
