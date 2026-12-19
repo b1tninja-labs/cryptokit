@@ -730,3 +730,82 @@ fn every_enctype_binds_every_octet() {
         assert_ne!(sum, checksum(et, &key, 4, b"datb").unwrap(), "{et:?}");
     }
 }
+
+fn gcd(x: usize, y: usize) -> usize {
+    if y == 0 { x } else { gcd(y, x % y) }
+}
+
+/// RFC 3961 section 5.1, written out again here with the exit-on-zero carry loop.
+fn nfold_reference(input: &[u8], width: usize) -> Vec<u8> {
+    let len = input.len();
+    let lcm = len / gcd(len, width) * width;
+    let mut acc = vec![0u64; width];
+    for pos in 0..lcm {
+        let (copy, off) = (pos / len, pos % len);
+        let rot = (13 * copy) % (8 * len);
+        let (shift_bytes, shift_bits) = (rot / 8, rot % 8);
+        let wide = (u16::from(input[(off + 2 * len - shift_bytes - 1) % len]) << 8)
+            | u16::from(input[(off + len - shift_bytes) % len]);
+        acc[pos % width] += u64::from((wide >> shift_bits).to_le_bytes()[0]);
+    }
+    loop {
+        let mut carry = 0u64;
+        for limb in acc.iter_mut().rev() {
+            let sum = *limb + carry;
+            *limb = sum & 0xff;
+            carry = sum >> 8;
+        }
+        if carry == 0 {
+            break;
+        }
+        acc[width - 1] += carry;
+    }
+    acc.iter().map(|limb| limb.to_le_bytes()[0]).collect()
+}
+
+/// `n-fold` of a password (`des3_string_to_key`) must not take a number of steps that depends on the password: the
+/// end-around carry is a fixed number of passes, not a `loop` that exits when the carry happens to be zero. The source
+/// scan fails if the data-dependent loop comes back; the reference below is that loop, and the fixed passes must give
+/// its value for inputs that make long carry chains (all `0xff`, runs of `0xff`, one-bit differences).
+#[test]
+fn nfold_has_a_fixed_number_of_carry_passes_and_equals_the_looping_reference() {
+    let src = include_str!("../src/kerberos.rs");
+    let code = src
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .take_while(|l| !l.contains("#[cfg(test)]"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !code.contains("loop {"),
+        "an unbounded, data-dependent loop"
+    );
+
+    let mut inputs: Vec<Vec<u8>> = Vec::new();
+    for m in [1usize, 2, 3, 7, 8, 13, 16, 21, 64, 200, 1000] {
+        inputs.push(vec![0xff; m]);
+        inputs.push(vec![0x00; m]);
+        inputs.push(
+            (0..m)
+                .map(|i| if i % 5 == 4 { 0x7f } else { 0xff })
+                .collect(),
+        );
+        inputs.push(
+            (0..m)
+                .map(|i| {
+                    u32::try_from(i)
+                        .unwrap()
+                        .wrapping_mul(2_654_435_761)
+                        .to_le_bytes()[0]
+                })
+                .collect(),
+        );
+    }
+    for input in &inputs {
+        for n in [1usize, 2, 5, 8, 16, 21, 24, 32] {
+            let mut out = vec![0u8; n];
+            nfold(input, &mut out).unwrap();
+            assert_eq!(out, nfold_reference(input, n), "m {} n {n}", input.len());
+        }
+    }
+}

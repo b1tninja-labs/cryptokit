@@ -26,3 +26,55 @@ fn check_values_and_streaming() {
     let part = update(update(0, b"hello world, "), b"this is a longer message");
     assert_eq!(part, whole);
 }
+
+/// `NTLMSSP` signs and seals with the CRC of the **plaintext** (`ntlm::mac_legacy`, `ntlm::seal_legacy`), so a table
+/// indexed by the message octets is a cache-timing channel on the message. The CRC is computed bit by bit with a mask,
+/// and the source has no table (`docs/notes/review-round9.md`). Timing cannot be asserted here; the source scan fails
+/// if a table indexed by the running value comes back, and the equivalence test below pins the value.
+#[test]
+fn the_crc_has_no_table_indexed_by_the_message() {
+    let src = include_str!("../src/crc32.rs");
+    let code = src
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!code.contains("TABLE"), "a lookup table indexed by data");
+    assert!(!code.contains("static "), "a table");
+}
+
+/// The bit-by-bit CRC equals a byte-table CRC of the same polynomial (RFC 1952 appendix 8) for every length around
+/// the places a loop could go wrong, over a message that is not periodic.
+#[test]
+fn equals_a_table_driven_reference() {
+    let mut table = [0u32; 256];
+    for (n, t) in table.iter_mut().enumerate() {
+        let mut c = u32::try_from(n).unwrap();
+        for _ in 0..8 {
+            c = if c & 1 == 1 {
+                0xedb8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+        }
+        *t = c;
+    }
+    let reference = |crc: u32, data: &[u8]| {
+        let mut c = crc ^ 0xffff_ffff;
+        for &b in data {
+            c = table[usize::from(c.to_le_bytes()[0] ^ b)] ^ (c >> 8);
+        }
+        c ^ 0xffff_ffff
+    };
+    let msg: Vec<u8> = (0..300u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13).to_le_bytes()[0])
+        .collect();
+    for len in [
+        0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 63, 64, 65, 255, 256, 300,
+    ] {
+        assert_eq!(crc32(&msg[..len]), reference(0, &msg[..len]), "len {len}");
+        for seed in [0u32, 1, 0xffff_ffff, 0x1234_5678] {
+            assert_eq!(update(seed, &msg[..len]), reference(seed, &msg[..len]));
+        }
+    }
+}

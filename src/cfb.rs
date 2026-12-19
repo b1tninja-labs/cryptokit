@@ -107,18 +107,32 @@ fn run<C: BlockCipher>(
     Ok(())
 }
 
+/// The number of bits of a buffer of `len` octets, for [`Segment::Bit`]: refused when `8 * len` does not fit a `usize`
+/// (a buffer of 512 MiB on a 32-bit target), where the product would wrap and fewer bits than the buffer holds would be
+/// processed with a success reported.
+fn bit_len(len: usize) -> Result<usize, Error> {
+    len.checked_mul(8).ok_or(Error::TooLong(
+        "CFB1 buffer holds more bits than a usize counts",
+    ))
+}
+
 /// CFB-encrypts `buf` in place with `segment`-sized feedback; [`Segment::Bit`] takes every bit of `buf`.
 ///
 /// # Errors
 ///
-/// [`Error::Fips`] when the cipher refuses (the FIPS mode).
+/// [`Error::Fips`] when the cipher refuses (the FIPS mode); [`Error::TooLong`] for [`Segment::Bit`] over a buffer whose
+/// bit count does not fit a `usize`.
 pub fn encrypt_in_place<C: BlockCipher>(
     cipher: &C,
     iv: &C::Block,
     buf: &mut [u8],
     segment: Segment,
 ) -> Result<(), Error> {
-    let nbits = buf.len() * 8;
+    let nbits = if segment == Segment::Bit {
+        bit_len(buf.len())?
+    } else {
+        0
+    };
     run(cipher, iv, buf, nbits, segment, false)
 }
 
@@ -133,7 +147,11 @@ pub fn decrypt_in_place<C: BlockCipher>(
     buf: &mut [u8],
     segment: Segment,
 ) -> Result<(), Error> {
-    let nbits = buf.len() * 8;
+    let nbits = if segment == Segment::Bit {
+        bit_len(buf.len())?
+    } else {
+        0
+    };
     run(cipher, iv, buf, nbits, segment, true)
 }
 
@@ -148,7 +166,7 @@ pub fn encrypt_bits_in_place<C: BlockCipher>(
     buf: &mut [u8],
     nbits: usize,
 ) -> Result<(), Error> {
-    if nbits > buf.len() * 8 {
+    if nbits > buf.len().saturating_mul(8) {
         return Err(Error::Invalid("CFB1 bit count exceeds the buffer"));
     }
     run(cipher, iv, buf, nbits, Segment::Bit, false)
@@ -165,7 +183,7 @@ pub fn decrypt_bits_in_place<C: BlockCipher>(
     buf: &mut [u8],
     nbits: usize,
 ) -> Result<(), Error> {
-    if nbits > buf.len() * 8 {
+    if nbits > buf.len().saturating_mul(8) {
         return Err(Error::Invalid("CFB1 bit count exceeds the buffer"));
     }
     run(cipher, iv, buf, nbits, Segment::Bit, true)
@@ -206,4 +224,24 @@ pub fn decrypt_in_place_under_policy(
 ) -> Result<(), Error> {
     check_policy(aes, policy)?;
     decrypt_in_place(aes, iv, buf, segment)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bit count of a buffer is `8 * len`: a length whose product does not fit a `usize` (a 512 MiB buffer on a
+    /// 32-bit target) is refused instead of wrapping, which would have encrypted fewer bits than the buffer holds and
+    /// reported success.
+    #[test]
+    fn the_bit_count_of_a_huge_buffer_does_not_wrap() {
+        assert_eq!(bit_len(5).unwrap(), 40);
+        assert_eq!(bit_len(0).unwrap(), 0);
+        assert!(matches!(bit_len(usize::MAX / 4), Err(Error::TooLong(_))));
+        assert!(matches!(
+            bit_len(usize::MAX / 8 + 1),
+            Err(Error::TooLong(_))
+        ));
+        assert_eq!(bit_len(usize::MAX / 8).unwrap(), usize::MAX - 7);
+    }
 }

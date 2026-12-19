@@ -263,8 +263,11 @@ impl Siv {
     }
 }
 
-/// The RFC 5116 form of AES-SIV (RFC 5297 section 6): the associated data and then the nonce are the strings that precede
-/// the plaintext in the S2V vector; the tag is the synthetic IV.
+/// The RFC 5116 form of AES-SIV (the registry entries of RFC 5297 section 6): the nonce is the final component, the string
+/// immediately preceding the plaintext in the S2V vector (section 3), and the single associated-data string comes before
+/// it; the tag is the synthetic IV. That the associated data is one component even when empty is this crate's reading of
+/// section 6, which only requires multiple inputs to be marshalled into one string; it is checked against the Wycheproof
+/// AEAD-AES-SIV-CMAC vectors, not stated by the RFC.
 pub struct AesSivAead {
     siv: Siv,
     key_len: usize,

@@ -59,7 +59,7 @@ RFC 4757 encryptions and checksum, CRC-32. Counts and the oracle of each are in 
 Wipe and leak checks: each module has a guard-count unit test (the temporaries and keys are `ct::Secret`), `tests/noleak.rs`
 has the new types in `INVENTORY` with a `Debug` check of every key type and every error they provoke, and the new files have
 rows in `docs/notes/secret-flow.md`. Honest limits: the memory-hard functions index memory by secret-dependent values by design
-(scrypt `Integerify`, Argon2d and the second half of Argon2id), and the CRC-32 table is indexed by plaintext; neither is hidden.
+(scrypt `Integerify`, Argon2d and the second half of Argon2id), and (until round 9) the CRC-32 table was indexed by plaintext; the CRC is now bit by bit.
 
 ## Mutation table
 

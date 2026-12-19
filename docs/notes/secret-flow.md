@@ -777,7 +777,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/ccm.rs` | secret | 46 | 1 |
 | `src/chacha.rs` | secret | 28 | 1 |
 | `src/cmac.rs` | secret | 21 | 1 |
-| `src/cfb.rs` | secret | 13 | 0 |
+| `src/cfb.rs` | secret | 17 | 0 |
 | `src/crc32.rs` | public | 3 | 0 |
 | `src/ecb.rs` | secret | 7 | 0 |
 | `src/gcmsiv.rs` | secret | 29 | 1 |
@@ -813,7 +813,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/hmac.rs` | secret | 10 | 2 |
 | `src/ikeprf.rs` | secret | 6 | 0 |
 | `src/kbkdf.rs` | secret | 35 | 0 |
-| `src/kerberos.rs` | secret | 115 | 4 |
+| `src/kerberos.rs` | secret | 112 | 4 |
 | `src/keywrap.rs` | secret | 33 | 2 |
 | `src/lib.rs` | plan | - | 0 |
 | `src/kuznyechik.rs` | secret | 18 | 0 |
@@ -906,10 +906,9 @@ branch site was read. What each does with a secret:
   and tag checks are `ct::eq` (`kimp15` and the Kerberos CMAC; the MGM tag is checked inside `mgm.rs`). Camellia and the
   Kuznyechik and Magma ciphers are the reviewed primitives. Every derived key is a `KeyBytes` or `Key`.
 - `ntlm`, `rdpsec`: key schedules and MACs by composition of reviewed primitives; branches are on mode flags and lengths.
-  The CRC-32 of NTLM signing is a table lookup indexed by the message octet: it runs over the plaintext of a sealed
-  message, so the table access is plaintext-dependent (a cache-timing channel on the plaintext, the same as the CRC-32
-  of the protocol itself); `crc32` is classed public for that reason and the note is here so nobody reads it as a
-  property of the key.
+  The CRC-32 of NTLM signing runs over the plaintext of a sealed message. Round 9 replaced the byte table indexed by the
+  message octet (a cache-timing channel on the plaintext) with the bit-by-bit form with a mask, so `crc32` has no table
+  and no branch on the data; it stays classed public only because the file has no key (`docs/notes/review-round9.md`).
 - `streamcipher` is a trait and holds no state.
 
 ## What `tests/timing.rs` and `tests/constant_time.rs` do and do not show

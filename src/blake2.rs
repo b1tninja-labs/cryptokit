@@ -171,8 +171,8 @@ macro_rules! blake2 {
                 crate::fips::forbid("FIPS mode: BLAKE2 is not an approved hash");
                 self.t += self.used as u128;
                 self.buf[self.used..].fill(0);
-                let block = self.buf;
-                $compress(&mut self.h, &block, self.t, true);
+                // borrowed in place: a copy of the block would carry the key of a keyed state onto the stack
+                $compress(&mut self.h, &self.buf, self.t, true);
                 let mut out = [0u8; $max_nn];
                 for (o, w) in out.chunks_exact_mut($wbytes).zip(self.h) {
                     o.copy_from_slice(&w.to_le_bytes());
@@ -215,8 +215,7 @@ macro_rules! blake2 {
                     if self.used == $bb {
                         // more input follows, so this block is not the last one
                         self.t += $bb as u128;
-                        let block = self.buf;
-                        $compress(&mut self.h, &block, self.t, false);
+                        $compress(&mut self.h, &self.buf, self.t, false);
                         self.used = 0;
                     }
                     let take = ($bb - self.used).min(data.len());

@@ -125,6 +125,10 @@ fn gcd(a: usize, b: usize) -> usize {
     if b == 0 { a } else { gcd(b, a % b) }
 }
 
+/// Passes of end-around carry in [`nfold`]: one to bring every limb under 256 and one more for each octet of the carry
+/// out of the top, then the ripple of the last carry; 8 passes cover inputs of up to `2^32` octets.
+const CARRY_PASSES: usize = 8;
+
 /// `n-fold` of RFC 3961 section 5.1 (Blumenthal 1996): `input` replicated to the least common multiple of its length and
 /// `out.len ()` octets, the input rotated right by 13 bits before each repetition, the `out.len ()`-octet pieces added
 /// with one's-complement (end-around carry) addition into `out`. Octets are big-endian numbers.
@@ -138,7 +142,7 @@ pub fn nfold(input: &[u8], out: &mut [u8]) -> Result<(), Error> {
         return Err(Error::Invalid("n-fold of nothing"));
     }
     let lcm = m / gcd(m, n) * n;
-    let mut acc = ct::Secret::new(vec![0u32; n]);
+    let mut acc = ct::Secret::new(vec![0u64; n]);
     for p in 0..lcm {
         let (copy, q) = (p / m, p % m);
         // copy `copy` is the input rotated right by 13 * copy bits
@@ -146,19 +150,19 @@ pub fn nfold(input: &[u8], out: &mut [u8]) -> Result<(), Error> {
         let (s, b) = (r / 8, r % 8);
         let wide =
             (u16::from(input[(q + 2 * m - s - 1) % m]) << 8) | u16::from(input[(q + m - s) % m]);
-        let byte = u32::from((wide >> b).to_le_bytes()[0]);
+        let byte = u64::from((wide >> b).to_le_bytes()[0]);
         acc[p % n] += byte;
     }
-    // end-around carry
-    loop {
-        let mut carry = 0u32;
+    // End-around carry, in a fixed number of passes: the input of `des3_string_to_key` is the password, so a loop that
+    // stops when the carry is zero would take a number of steps that depends on it. A limb holds at most `255 m`, each
+    // pass divides what is left to carry by 256 or more, and `CARRY_PASSES` is enough for an input of up to `2^32`
+    // octets; a pass with no carry changes nothing.
+    for _ in 0..CARRY_PASSES {
+        let mut carry = 0u64;
         for a in acc.iter_mut().rev() {
             let t = *a + carry;
             *a = t & 0xff;
             carry = t >> 8;
-        }
-        if carry == 0 {
-            break;
         }
         acc[n - 1] += carry;
     }
