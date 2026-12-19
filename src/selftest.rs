@@ -145,6 +145,62 @@ vector!(
     }
 );
 vector!(
+    #[cfg(all(feature = "pbkdf2", feature = "sha2"))]
+    Pbkdf2 {
+        password,
+        salt,
+        iterations,
+        dk
+    }
+);
+vector!(
+    #[cfg(all(feature = "kbkdf", feature = "sha2"))]
+    Kbkdf {
+        key,
+        label,
+        context,
+        okm
+    }
+);
+vector!(
+    #[cfg(all(feature = "sp80056c", feature = "sha2"))]
+    OneStep { z, info, okm }
+);
+vector!(
+    #[cfg(all(feature = "sp80056c", feature = "sha2"))]
+    TwoStep {
+        z,
+        salt,
+        label,
+        context,
+        okm
+    }
+);
+vector!(
+    #[cfg(all(feature = "tlsprf", feature = "sha2"))]
+    TlsPrf {
+        secret,
+        label,
+        seed,
+        okm
+    }
+);
+vector!(
+    #[cfg(all(feature = "ikeprf", feature = "sha2"))]
+    IkePrf { key, seed, okm }
+);
+vector!(
+    #[cfg(feature = "dsa")]
+    DsaVerifyKat {
+        p,
+        q,
+        g,
+        y,
+        digest,
+        signature
+    }
+);
+vector!(
     #[cfg(feature = "rsa")]
     RsaSign {
         n,
@@ -449,6 +505,90 @@ mod check {
         ct::eq(prk.as_bytes(), v.prk)
             && crate::hkdf::expand_unchecked::<MacHash>(prk.as_bytes(), v.info, &mut okm).is_ok()
             && ct::eq(&okm, v.okm)
+    }
+
+    #[cfg(all(feature = "pbkdf2", feature = "sha2"))]
+    pub(super) fn pbkdf2(v: &Pbkdf2<'_>) -> bool {
+        let Ok(iterations) = <[u8; 2]>::try_from(v.iterations) else {
+            return false;
+        };
+        let mut dk = alloc::vec![0u8; v.dk.len()];
+        crate::pbkdf2::pbkdf2_unchecked::<crate::sha2::Sha256>(
+            v.password,
+            v.salt,
+            u64::from(u16::from_be_bytes(iterations)),
+            &mut dk,
+        )
+        .is_ok()
+            && ct::eq(&dk, v.dk)
+    }
+
+    #[cfg(all(feature = "kbkdf", feature = "sha2"))]
+    pub(super) fn kbkdf(v: &Kbkdf<'_>) -> bool {
+        let prf = crate::prf::HmacPrf::<crate::sha2::Sha256>::new_unchecked(v.key);
+        let mut okm = alloc::vec![0u8; v.okm.len()];
+        crate::kbkdf::counter_mode_unchecked(
+            &prf,
+            &crate::kbkdf::Layout::SP800_108,
+            v.label,
+            v.context,
+            &mut okm,
+        )
+        .is_ok()
+            && ct::eq(&okm, v.okm)
+    }
+
+    #[cfg(all(feature = "sp80056c", feature = "sha2"))]
+    pub(super) fn kdf_one_step(v: &OneStep<'_>) -> bool {
+        let mut okm = alloc::vec![0u8; v.okm.len()];
+        crate::sp80056c::one_step_hash_unchecked::<crate::sha2::Sha256>(v.z, v.info, &mut okm)
+            .is_ok()
+            && ct::eq(&okm, v.okm)
+    }
+
+    #[cfg(all(feature = "sp80056c", feature = "sha2"))]
+    pub(super) fn kdf_two_step(v: &TwoStep<'_>) -> bool {
+        let mut okm = alloc::vec![0u8; v.okm.len()];
+        crate::sp80056c::two_step_hmac_unchecked::<crate::sha2::Sha256>(
+            v.z,
+            v.salt,
+            &crate::sp80056c::Expansion::Counter,
+            &crate::kbkdf::Layout::SP800_108,
+            v.label,
+            v.context,
+            &mut okm,
+        )
+        .is_ok()
+            && ct::eq(&okm, v.okm)
+    }
+
+    #[cfg(all(feature = "tlsprf", feature = "sha2"))]
+    pub(super) fn tls12_prf(v: &TlsPrf<'_>) -> bool {
+        let mut okm = alloc::vec![0u8; v.okm.len()];
+        crate::tlsprf::prf_tls12_unchecked::<crate::sha2::Sha256>(
+            v.secret,
+            v.label,
+            &[v.seed],
+            &mut okm,
+        );
+        ct::eq(&okm, v.okm)
+    }
+
+    #[cfg(all(feature = "ikeprf", feature = "sha2"))]
+    pub(super) fn ike_prf_plus(v: &IkePrf<'_>) -> bool {
+        let prf = crate::prf::HmacPrf::<crate::sha2::Sha256>::new_unchecked(v.key);
+        let mut okm = alloc::vec![0u8; v.okm.len()];
+        crate::ikeprf::prf_plus_unchecked(&prf, v.seed, &mut okm).is_ok() && ct::eq(&okm, v.okm)
+    }
+
+    #[cfg(feature = "dsa")]
+    pub(super) fn dsa_verify(v: &DsaVerifyKat<'_>) -> bool {
+        let Ok(params) = crate::dsa::Parameters::new(v.p, v.q, v.g) else {
+            return false;
+        };
+        crate::dsa::PublicKey::from_bytes(&params, v.y)
+            .and_then(|key| crate::dsa::verify_unchecked(&key, v.digest, v.signature))
+            .is_ok()
     }
 
     #[cfg(feature = "aes")]
@@ -921,6 +1061,34 @@ mod check {
     }
 }
 
+/// Fault injection for the tests of this crate: makes the next run of one test panic, as a bug in the code under test
+/// could.
+#[cfg(test)]
+mod fault {
+    use super::{AtomicU32, Ordering, TESTS, Test};
+
+    static ARMED: AtomicU32 = AtomicU32::new(0);
+
+    /// The next run of `test` panics.
+    pub(crate) fn arm(test: Test) {
+        if let Some((_, code)) = TESTS.iter().zip(1u32..).find(|&(&t, _)| t == test) {
+            ARMED.store(code, Ordering::SeqCst);
+        }
+    }
+
+    pub(super) fn take(test: Test) -> bool {
+        let code = ARMED.load(Ordering::SeqCst);
+        let hit = TESTS
+            .iter()
+            .zip(1u32..)
+            .any(|(&t, at)| t == test && at == code);
+        if hit {
+            ARMED.store(0, Ordering::SeqCst);
+        }
+        hit
+    }
+}
+
 /// Declares the tests once: the variant, its name, its function and its vector, all under one `cfg`.
 macro_rules! tests {
     ($($(#[doc = $doc:literal])+ #[cfg($cfg:meta)] $variant:ident, $function:ident, $name:literal, $vector:expr;)+) => {
@@ -941,6 +1109,8 @@ macro_rules! tests {
             }
 
             fn passes(self) -> bool {
+                #[cfg(test)]
+                assert!(!fault::take(self), "injected fault in {}", self.name());
                 match self {
                     $(#[cfg($cfg)] Self::$variant => check::$function(core::hint::black_box(&$vector)),)+
                 }
@@ -983,6 +1153,27 @@ tests! {
     /// HKDF (the SP 800-56C two-step derivation) known-answer test, over the hash of the HMAC test.
     #[cfg(all(feature = "hkdf", any(feature = "sha1", feature = "sha2")))]
     Hkdf, hkdf, "HKDF", HKDF;
+    /// PBKDF2 (SP 800-132 section 5.3) known-answer test with HMAC-SHA-256: the derivation of the master key.
+    #[cfg(all(feature = "pbkdf2", feature = "sha2"))]
+    Pbkdf2, pbkdf2, "PBKDF2-HMAC-SHA-256", vectors::PBKDF2_SHA256;
+    /// SP 800-108 key derivation, counter mode with HMAC-SHA-256, known-answer test.
+    #[cfg(all(feature = "kbkdf", feature = "sha2"))]
+    Kbkdf, kbkdf, "SP 800-108 KBKDF counter mode HMAC-SHA-256", vectors::KBKDF_COUNTER;
+    /// SP 800-56C one-step key derivation with a hash (the Concat KDF) over SHA-256, known-answer test.
+    #[cfg(all(feature = "sp80056c", feature = "sha2"))]
+    KdfOneStep, kdf_one_step, "SP 800-56C one-step KDF", vectors::KDF_ONE_STEP;
+    /// SP 800-56C two-step key derivation with HMAC-SHA-256 for extraction and counter-mode expansion, known-answer test.
+    #[cfg(all(feature = "sp80056c", feature = "sha2"))]
+    KdfTwoStep, kdf_two_step, "SP 800-56C two-step KDF", vectors::KDF_TWO_STEP;
+    /// The TLS 1.2 key derivation (the PRF with `P_SHA256`), known-answer test.
+    #[cfg(all(feature = "tlsprf", feature = "sha2"))]
+    TlsPrf12, tls12_prf, "TLS 1.2 PRF", vectors::TLS12_PRF;
+    /// `IKEv2` `prf+` over HMAC-SHA-256, known-answer test.
+    #[cfg(all(feature = "ikeprf", feature = "sha2"))]
+    IkePrfPlus, ike_prf_plus, "IKEv2 prf+", vectors::IKE_PRF_PLUS;
+    /// DSA (2048/256, SHA-256) verification of a known signature.
+    #[cfg(feature = "dsa")]
+    DsaVerify, dsa_verify, "DSA signature verification", vectors::DSA_VERIFY;
     /// AES-128 forward cipher known-answer test.
     #[cfg(feature = "aes")]
     AesEncrypt, aes_encrypt, "AES-128 encrypt", vectors::AES128;
@@ -1137,13 +1328,45 @@ impl ErrorState {
         }
     }
 
-    /// Runs `passes` unless a test has failed already, and latches `test` if it returns false.
+    /// Latches `test` as the failure.
+    fn latch(&self, test: Test) {
+        if let Some((_, code)) = TESTS.iter().zip(1u32..).find(|&(&t, _)| t == test) {
+            self.0.store(code, Ordering::SeqCst);
+        }
+    }
+
+    /// Runs `passes` unless a test has failed already, and latches `test` if it returns false **or does not return**:
+    /// a panic that unwinds out of the code under test drops the guard below, which latches the failure (a build with
+    /// `panic = "abort"` ends the process, which is no state to be in). ISO/IEC 19790 AS10.07 as quoted in IG 10.3.A
+    /// asks for the error state on a failed self-test; the IG says nothing of a test that panics, and treating the
+    /// panic as a failure is this crate's decision.
     fn run(&self, test: Test, passes: impl FnOnce() -> bool) -> Result<(), SelfTestError> {
-        self.status()?;
-        if !passes() {
-            if let Some((_, code)) = TESTS.iter().zip(1u32..).find(|&(&t, _)| t == test) {
-                self.0.store(code, Ordering::SeqCst);
+        /// Latches the test when dropped before `finished`.
+        struct Unfinished<'a> {
+            state: &'a ErrorState,
+            test: Test,
+            finished: bool,
+        }
+
+        impl Drop for Unfinished<'_> {
+            fn drop(&mut self) {
+                if !self.finished {
+                    self.state.latch(self.test);
+                }
             }
+        }
+
+        self.status()?;
+        let mut guard = Unfinished {
+            state: self,
+            test,
+            finished: false,
+        };
+        let ok = passes();
+        guard.finished = true;
+        drop(guard);
+        if !ok {
+            self.latch(test);
         }
         // another thread may have latched a failure while this test ran
         self.status()
@@ -1209,7 +1432,12 @@ mod tests {
                 let mut copy = bytes.to_vec();
                 // the implicit-rejection key depends on z, the last 32 octets of dk, and not on the rest of it
                 let octet = if name == "dk_reject" { copy.len() - 1 } else { 0 };
-                copy[octet] ^= 1;
+                if copy.is_empty() {
+                    // an empty field (a context) is corrupted by giving it a value
+                    copy.push(1);
+                } else {
+                    copy[octet] ^= 1;
+                }
                 let mut bad = good;
                 *bad.fields().swap_remove(at).1 = &copy;
                 let state = ErrorState::new();
@@ -1242,6 +1470,20 @@ mod tests {
             Test::Hmac => corrupt!(test, HMAC, check::hmac),
             #[cfg(all(feature = "hkdf", any(feature = "sha1", feature = "sha2")))]
             Test::Hkdf => corrupt!(test, HKDF, check::hkdf),
+            #[cfg(all(feature = "pbkdf2", feature = "sha2"))]
+            Test::Pbkdf2 => corrupt!(test, vectors::PBKDF2_SHA256, check::pbkdf2),
+            #[cfg(all(feature = "kbkdf", feature = "sha2"))]
+            Test::Kbkdf => corrupt!(test, vectors::KBKDF_COUNTER, check::kbkdf),
+            #[cfg(all(feature = "sp80056c", feature = "sha2"))]
+            Test::KdfOneStep => corrupt!(test, vectors::KDF_ONE_STEP, check::kdf_one_step),
+            #[cfg(all(feature = "sp80056c", feature = "sha2"))]
+            Test::KdfTwoStep => corrupt!(test, vectors::KDF_TWO_STEP, check::kdf_two_step),
+            #[cfg(all(feature = "tlsprf", feature = "sha2"))]
+            Test::TlsPrf12 => corrupt!(test, vectors::TLS12_PRF, check::tls12_prf),
+            #[cfg(all(feature = "ikeprf", feature = "sha2"))]
+            Test::IkePrfPlus => corrupt!(test, vectors::IKE_PRF_PLUS, check::ike_prf_plus),
+            #[cfg(feature = "dsa")]
+            Test::DsaVerify => corrupt!(test, vectors::DSA_VERIFY, check::dsa_verify),
             #[cfg(feature = "aes")]
             Test::AesEncrypt => corrupt!(test, vectors::AES128, check::aes_encrypt),
             #[cfg(feature = "aes")]
@@ -1362,6 +1604,30 @@ mod tests {
         for &test in TESTS.iter().filter(|&&t| !symmetric(t)) {
             corrupt_every_field(test);
         }
+    }
+
+    /// A test that panics instead of answering latches like one that answers wrongly.
+    #[test]
+    fn a_panicking_test_latches_the_error_state() {
+        extern crate std;
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let Some(&test) = TESTS.first() else {
+            return;
+        };
+        let state = ErrorState::new();
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            let _ = state.run(test, || panic!("a bug in the code under test"));
+        }));
+        assert!(panicked.is_err(), "the panic is not swallowed");
+        assert_eq!(state.status(), Err(SelfTestError { test }));
+        assert_eq!(
+            state.run(test, || unreachable!("no test runs in the error state")),
+            Err(SelfTestError { test })
+        );
+        // a test that returns does not latch
+        let fresh = ErrorState::new();
+        assert_eq!(fresh.run(test, || true), Ok(()));
+        assert_eq!(fresh.status(), Ok(()));
     }
 
     #[test]

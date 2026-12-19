@@ -416,3 +416,18 @@ curve, `[n]G` the identity, decimal and hex `n` equal) and, for `n`, against the
 | SEC 1 | not served | the `02`/`03` octet mapping for binary curves (`2 + t`) is SEC 1's and is **unverified** here; the compression bit `t` itself is SP 800-186 D.2.2 |
 | FIPS 186-4 | not served | K-163, B-163, sect193 and sect239 are not built |
 | Lopez and Dahab, "Improved algorithms for elliptic curve arithmetic in GF(2^n)" | **not served, not read**; the projective formulas in `gf2m` were derived from the affine law of SP 800-186 A.2.1 and are proved against an affine implementation of that law in `src/gf2m.rs`'s tests | `gf2m` |
+
+## Round 10 (2026-12-19): CASTs for the derivations, DSA verification and OAEP, and the panic latch
+
+| Document | Section read | Used for |
+|---|---|---|
+| CMVP IG 10.3.A (12/03/2026, the PDF read as text) | item 1 (AES), item 3 (one CAST on a FIPS 202 or SP 800-185 function when the Keccak-p permutation is shared; Note3), item 8 (KBKDF one mode and one PRF; PBKDF: CAST of the master-key derivation, iteration count 2 or more; KDA one-step and two-step each with at least one auxiliary function, auxiliary functions need no CAST of their own), item 10 (signature CASTs; verification only needs the verification CAST), item 11 Notes 18 to 20 (SSH KDF: the hash self-tests suffice; IKEv1 KDF; TLS 1.0/1.1, 1.2 and 1.3 KDFs each their own CAST), GeneralNote3 to 8, AS10.07 as quoted | which functions get a CAST of their own and what each covers (`docs/notes/fips-selftests.md`, "Round 10") |
+| CMVP IG D.G | RSA key transport: the OAEP CAST; the signature CAST suffices when the same implementation does the primitive and runs before first use of either | OAEP encrypt rides on `RsaVerify`, decrypt on `RsaSign` |
+| SP 800-132 | section 5 (master key at least 112 bits), 5.1 (salt random part at least 128 bits), 5.2 (1000 iterations only "recommended"), 5.3 (PBKDF2 over an approved HMAC) | PBKDF2 gate: salt 16 octets, key 14 octets, no iteration floor |
+| SP 800-135 Rev. 1 | 4.1.2 (IKEv2 KDFs), 4.2.2 (TLS 1.2 KDF with SHA-256, 384, 512), 5.2 (SSH KDF over a FIPS 180 hash) | gates of `ikeprf`, `tlsprf`, `sshkdf` |
+| SP 800-56B Rev. 2 | 5.1 and 7.2.2.1 (approved hash for H and MGF, which may differ), 6.3 (even-bit modulus of 112-bit strength) | the OAEP gate |
+| RFC 8009 | appendix A, Kc: key `3705d960...`, label `0000000299`, empty context | the KBKDF vector |
+| RFC 7518 | appendix C (Concat KDF, Z, OtherInfo, 16-octet key) | the one-step vector |
+| RFC 6979 | A.2.2 (DSA 2048/256, SHA-256 "sample", `tests/data/rfc6979_dsa.tsv`) | the DSA verification vector |
+| Project Wycheproof | `pbkdf2_hmacsha256_test.json` tcId 6; `kmac128_no_customization_test.json` tcId 2; `rsa_oaep_2048_sha256_mgf1sha256_test.json` | the PBKDF2 vector; the `fips_mode.rs` KMAC and OAEP tests |
+| RFC 5246 section 5, RFC 7296 section 2.13 | the TLS 1.2 PRF and IKEv2 `prf+` definitions | **no published vector found** (rfc_search); the `TlsPrf12` and `IkePrfPlus` vectors, and the `KdfTwoStep` one, are computed by an independent Python `hmac` implementation and are labelled so in `src/selftest/vectors.rs` |

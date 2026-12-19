@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **FIPS mode: CASTs for the approved derivations, DSA verification and RSA-OAEP, and a panicking CAST latches** (round 10,
+  `fips-mode`, no new feature). Seven new self-tests (`Pbkdf2`, `Kbkdf`, `KdfOneStep`, `KdfTwoStep`, `TlsPrf12`,
+  `IkePrfPlus`, `DsaVerify`; 43 to 50 in a `full` build) and the gates that used to refuse now require them: `pbkdf2`
+  (salt 16 octets, key 14), `kbkdf` (module PRFs only), `ikeprf::prf_plus`, `tlsprf` (TLS 1.2 PRF over SHA-256/384/512; TLS
+  1.0/1.1 still refused), `sshkdf` (hash tests only, IG 10.3.A Note18), `sp80056c` (one-step, two-step), `cshake`, KMAC and
+  TupleHash (on the SHAKE256 CAST, IG item 3; a KMAC key under 14 octets panics), `dsa::verify` (the four FIPS 186-4 sizes),
+  RSA-OAEP (`ModuleHasher`, 2048 bits or more; on the RSA sign and verify CASTs, IG D.G). Still refused: PBKDF1, MD4, MD2,
+  BLAKE2, scrypt, Argon2, GCM/GMAC generation with a caller's IV, DSA signing. `selftest::run` now latches the error state if a
+  test panics (a drop guard; the IG is silent, AS10.07 is the reading). Evidence: `docs/notes/fips-selftests.md` "Round 10"
+  (vectors, IG readings, mutation table). Not FIPS validated.
 - **GOST, the older generation, and the GOST symmetric protocols** (round 9; features `gost28147`, `gost341194` and `gostsym`,
   in `default` and `full`; `kerberos-camellia` in `full` only, as `kerberos`). `gost28147`: GOST 28147-89 (RFC 5830) as a
   `BlockCipher` with the eight S-box sets of RFC 4357 section 11 (constant time: `sbox::lookup_small` over the 4-bit boxes),

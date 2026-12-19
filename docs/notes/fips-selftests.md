@@ -17,8 +17,14 @@ Program*, last updated 3 December 2026 (`docs/sources.md`). "IG x" below is a se
 
 One function per test, `selftest::run(Test)`, `selftest::run_all()` (the on-demand test) and `selftest::status()`. The
 module compares each result itself (ISO/IEC 19790 AS10.01 and AS10.02 as quoted in IG 10.3.A). A failure latches: every
-later call returns the failed test and runs nothing, for the life of the program. A panic inside the code under test is
-not caught and does not latch.
+later call returns the failed test and runs nothing, for the life of the program. **A test whose code panics latches
+too** (2026-12-19): `run` holds a guard that records the test as failed if the comparison function unwinds, so a CAST that
+panics leaves the module in the error state and not merely with a dead thread. The IG says nothing about a panic;
+AS10.07 (a failed self-test puts the module in an error state in which no cryptographic service is offered) is the
+reading taken, because an unwinding CAST is a CAST that did not pass. Without `std` (no unwinding to catch) the guard is
+inert and costs nothing. Tests: `selftest::tests::a_panicking_test_latches_the_error_state` and, with a real CAST made to
+panic through the test-only fault hook (`selftest::fault::arm`),
+`selftest::fips_tests::a_self_test_that_panics_latches_the_error_state`.
 
 Every expected value comes from somewhere other than this crate; `src/selftest/vectors.rs` records the source beside
 each constant.
@@ -34,6 +40,13 @@ each constant.
 | 5: HSS key generation, signing, verification (HSS covers LMS) | `lms_keygen`, `lms_sign`, `lms_verify` | two levels, SHA-256/192, height 5 | key generation: the seed and `I` of RFC 9858 appendix A with two levels, computed by an independent implementation of RFC 8554 that reproduces the RFC 9858 signature; signing: the same implementation; verification: RFC 8554 appendix F test case 1 |
 | 5: XMSS^MT key generation, signing, verification (XMSS^MT covers XMSS) | `xmss_keygen`, `xmss_sign`, `xmss_verify` | XMSSMT-SHA2_20/4_256 for the first two, 20/2_256 for verification | key generation and signing: an independent implementation of RFC 8391 and SP 800-208, itself checked against an RFC 9802 certificate; verification: RFC 9802 appendix C |
 | 8 (KDA, two-step) | `hkdf` | extract and expand | RFC 5869 appendix A |
+| 8 (PBKDF; added 2026-12-19) | `pbkdf2` | PBKDF2-HMAC-SHA-256, 8-octet password, 16-octet salt, 4096 iterations, 16 octets | Wycheproof `pbkdf2_hmacsha256_test.json` tcId 6 |
+| 8 (KBKDF, one mode and one PRF) | `kbkdf` | counter mode, HMAC-SHA-256, 8-bit counter before the label | RFC 8009 appendix A, Kc |
+| 8 (KDA one-step, with a hash as the auxiliary function) | `kdf_one_step` | Concat KDF, SHA-256, 16 octets | RFC 7518 appendix C |
+| 8 (KDA two-step, HMAC as the auxiliary function) | `kdf_two_step` | extraction with HMAC-SHA-256, then counter-mode expansion | **independent computation** (no published vector found) |
+| 11 Note19 (TLS 1.2 KDF has its own) | `tls12_prf` | PRF with P_SHA256, 100 octets | **independent computation** (RFC 5246 has none) |
+| 11 (IKEv2 KDF, by analogy with Note19) | `ike_prf_plus` | `prf+` over HMAC-SHA-256, 100 octets (four blocks) | **independent computation** (RFC 7296 has none) |
+| 10 (DSA verification only) | `dsa_verify` | 2048/256, SHA-256 | RFC 6979 appendix A.2.2 |
 | 10: RSA generation and verification (Note13: `e` and `d` correspond) | `rsa_sign`, `rsa_verify` | RSASSA-PKCS1-v1_5, 2048 bits, SHA-256 | Wycheproof `rsa_pkcs1_2048_sig_gen_test.json` (Apache-2.0, `tests/data/wycheproof`) |
 | 10: ECDSA generation and verification (Note17: one NIST prime curve) | `ecdsa_sign`, `ecdsa_verify` | P-256, given nonce | RFC 6979 appendix A.2.5 |
 | 10, Note9, Note10: deterministic ECDSA has its own | `ecdsa_sign_deterministic` | P-256 with HMAC-SHA-256 | RFC 6979 appendix A.2.5 |
@@ -69,9 +82,9 @@ in the mode of the first use of each algorithm.
 | Ed25519 sign, verify (measured separately) | 0.13, 0.13 | XMSS^MT (keygen, sign, verify) | 50, 195, 1.4 |
 | Ed448 key from a seed, sign, verify (a 100-octet message; 2026-12-16, same kind of machine) | 0.28, 0.36, 0.71 | | |
 
-All 34 together: about 400 ms, of which the four HSS and XMSS^MT generation and signing tests are nearly all.
-
-All 38 together: about 400 ms, of which the four HSS and XMSS^MT generation and signing tests are nearly all.
+All 50 (`full` build) together: about 400 ms, of which the four HSS and XMSS^MT generation and signing tests are nearly
+all. The seven added 2026-12-19 are small: PBKDF2 (4096 iterations of HMAC-SHA-256) and the DSA verification (a 2048-bit
+modular exponentiation pair) are the two that are not microseconds; see "Round 10" below for the measured figures.
 
 ## The FIPS mode
 
@@ -229,7 +242,9 @@ keep it out of its interface.
 * **Error log** (IG 10.3.D) and **periodic self-tests** (IG 10.3.E): both are requirements of levels 3 and 4. The failed
   test is reported by `status`; `run_all` is an on-demand test, not a periodic one.
 * **CAVP testing** of the implementations.
-* **KDFs of protocols** (IG 10.3.A Note20: TLS 1.2 and 1.3 KDFs want their own tests): they are in `tlskit`.
+* **KDFs of protocols**: TLS 1.2 PRF and IKEv2 `prf+` have CASTs here (2026-12-19). The TLS 1.3 key schedule is HKDF
+  (covered by the HKDF CAST) and is in `tlskit`; IG 10.3.A Note20 wants a TLS 1.3 KDF test of its own and none exists
+  here. TLS 1.0 and 1.1 PRFs are refused.
 
 ## SP 800-208 and software
 
@@ -253,24 +268,32 @@ the mode; in the mode only verification is offered.
    `MlKemError` is not: with `fips-mode` on anywhere in a build (features are additive) an exhaustive match on it no
    longer compiles. `tlskit` converts it and does not match on it. Marking it `non_exhaustive` would be its own break.
 
-## Added 2026-12-18: hashes and derivations that the mode refuses
+## Added 2026-12-18: hashes and derivations that the mode refuses (rewritten 2026-12-19)
 
-The mode has no known-answer test (CAST) for the functions below, so it **refuses them with the reason in the error** (or the
-panic message) instead of running an approved algorithm untested. This is a decision to build the tests later, not a
-statement that the algorithm is disapproved.
+The first version of this section refused every function below because the mode had no known-answer test (CAST) for it.
+Round 10 (2026-12-19) built the tests for the approved ones; the table is what the mode does now. The moves from
+"refused" to "works after its CAST" are listed in "Round 10" below.
 
-| Function | Refusal | Why |
+| Function | In the mode | Why |
 |---|---|---|
 | `md4`, `md2`, `blake2` (`finalize`, `finalize_reset`, `Hmac` over them) | panic, always | not approved hashes, like MD5 |
-| `pbkdf2::pbkdf2` | `Error::Fips` | approved (SP 800-132 5.3) but no CAST here |
+| `pbkdf2::pbkdf2` | works over the module's SHA-1/SHA-2 hashes; salt 16 octets or more, key 14 octets or more | SP 800-132; CAST `Pbkdf2` |
 | `pbkdf2::pbkdf1` | `Error::Fips` | not approved |
-| `kbkdf::counter_mode`, `feedback_mode`, `double_pipeline_mode`; `ikeprf::prf_plus`; `tlsprf::*`; `sshkdf::derive` | `Error::Fips` | SP 800-108 is approved, the others are SP 800-135 style protocol KDFs; no CAST here |
-| `cshake::CShake*::new`, `Kmac*::new`, `TupleHash*::new` | panic, always | approved (SP 800-185) but no CAST of KMAC or cSHAKE here; only SHAKE256 has one |
+| `kbkdf::counter_mode`, `feedback_mode`, `double_pipeline_mode` | work over `HmacPrf` and AES-CMAC; any other `Prf` is refused | SP 800-108; CAST `Kbkdf` |
+| `ikeprf::prf_plus` | the same PRFs | SP 800-135 Rev. 1 4.1.2; CAST `IkePrfPlus` |
+| `tlsprf::prf_tls12`, `p_hash` | SHA-256, SHA-384, SHA-512; secret 14 octets or more | SP 800-135 Rev. 1 4.2.2; CAST `TlsPrf12` |
+| `tlsprf::prf_tls10` | `Error::Fips` | TLS 1.0 and 1.1 PRF (MD5 and SHA-1 combined) are not approved |
+| `sshkdf::derive` | SHA-1 and SHA-2 of the module | SP 800-135 Rev. 1 5.2; no CAST of its own (IG 10.3.A Note18: the hash tests are its tests) |
+| `sp80056c` one-step (hash, HMAC, KMAC), `concat_kdf`, two-step (`extract_hmac`, `two_step_hmac`, `two_step_aes_cmac`) | work over the module's hashes, HMAC, KMAC and AES-CMAC; shared secret 14 octets or more | SP 800-56C Rev. 2; CASTs `KdfOneStep`, `KdfTwoStep` |
+| `cshake::CShake*`, `Kmac*`, `TupleHash*` | work after the SHAKE256 CAST; a KMAC key under 14 octets panics | IG 10.3.A item 3: one CAST on a FIPS 202 or SP 800-185 function covers the rest that share the permutation |
+| `dsa::verify`, `verify_integer` | work for the four `(L, N)` pairs of FIPS 186-4 after CAST `DsaVerify`; `sign*`, key generation stay refused | IG 10.3.A item 10 |
+| `rsa` `encrypt_oaep`, `decrypt_oaep` | work with `ModuleHasher`, hashes SHA-1/224/256/384/512 for H and for MGF1, modulus even and 2048 bits or more | SP 800-56B Rev. 2; IG D.G: the signature CASTs cover it (encrypt rides on `RsaVerify`, decrypt on `RsaSign`) |
 | `sha2::Sha512T::new` for `t` other than 224 and 256 | `Error::Fips` | FIPS 180-4 approves only those two |
 | `Hmac` over `Sha3_*`, `sha2::sha512_t(224 or 256)` | works | the SHA-3 types are gated by the SHAKE256 CAST like `sha3_256`; SHA-512/t uses the SHA-512 one |
 
-`tests/fips_mode.rs::the_derivations_and_extra_hashes_in_the_mode` pins each row, and was broken once by hand (`restrict(false` to
-`restrict(true` in `kbkdf`), which it caught.
+`tests/fips_mode.rs::the_derivations_and_extra_hashes_in_the_mode`,
+`rsa_oaep_works_with_the_module_hasher_and_a_2048_bit_key` and `dsa_only_verifies` pin each row; the CAST gating is pinned
+by `selftest::fips_tests` (each service runs its test before first use; a failed test blocks every service listed).
 
 ## Block cipher modes in the mode (2026-12-18)
 
@@ -290,3 +313,75 @@ test: they are the AES forward and inverse cipher under XOR, gated by those test
 * **Key wrap output sizes and the KWP maximum** are the specification's (`2^32 - 1` octets).
 * The new tests are in the corrupted-vector sweep (`a_corrupted_symmetric_vector_is_detected_and_latched`): a bit flipped in
   every input and expected value of each of the five fails and latches.
+
+## Round 10 (2026-12-19): which functions needed a CAST, and what covers what
+
+Read from IG 10.3.A (12/03/2026) and IG D.G; `docs/sources.md` lists the sections. "Own CAST" means a test of its own in
+`selftest.rs`, run before first use; "rides" means the function is gated on tests that exist for another reason.
+
+| Function | Decision | IG reading |
+|---|---|---|
+| PBKDF2 | own CAST `Pbkdf2`, plus HMAC and SHA-256 | item 8: the CAST is of the master-key derivation, and the password, salt and key lengths the module accepts in the mode must be among those it supports (here: salt 16 octets or more, key 14 or more; no floor on the iteration count, SP 800-132 5.2 says "recommended"; the IG asks for 2 or more in the CAST, the vector has 4096) |
+| KBKDF (three modes) | own CAST `Kbkdf` for counter mode with HMAC-SHA-256 | item 8: one mode and one PRF; the other modes and PRFs ride on it. A `Prf` implemented outside the crate is refused (the mode cannot tell what it is) |
+| SP 800-56C one-step | own CAST `KdfOneStep` (hash); HMAC and KMAC as auxiliary functions ride on it | item 8: auxiliary function implementations need no separate CAST; KMAC additionally requires SHAKE256 |
+| SP 800-56C two-step | own CAST `KdfTwoStep` (HMAC extraction, counter expansion); AES-CMAC as the PRF requires the CMAC CAST | item 8 |
+| TLS 1.2 PRF | own CAST `TlsPrf12` | item 11 Note19; SP 800-135 Rev. 1 4.2.2 approves it with SHA-256, 384 and 512 only (SHA-1, SHA-224, SHA-3 and MD5 are refused) |
+| TLS 1.0 and 1.1 PRF | refused | MD5 inside; SP 800-135 Rev. 1 (this crate's reading: not approved) |
+| TLS 1.3 key schedule | not in this crate (HKDF is, with its CAST) | item 11 Note20 wants its own test; absent |
+| IKEv2 `prf+` | own CAST `IkePrfPlus` | SP 800-135 Rev. 1 4.1.2; the IG names IKEv1 only (Note19 in this crate's reading is by analogy, **the IKEv2 reading is unverified** against the IG) |
+| SSH KDF | no CAST of its own | item 11 Note18: the self-tests of the underlying hash suffice. SHA-1 and SHA-2 of the module only |
+| cSHAKE, KMAC, TupleHash | no CAST of their own; gated on the SHAKE256 CAST (`needs::SHA3`) | item 3 and Note3: one CAST on one FIPS 202 or SP 800-185 function covers the others when the Keccak-p permutation is shared (it is: `sha3::Sponge`). A KMAC key under 14 octets panics (SP 800-185 does not set a floor; this crate's 112-bit floor is the same as for HMAC) |
+| DSA verification | own CAST `DsaVerify` | item 10: a module that only verifies needs the verification CAST. Signing and key generation stay refused (FIPS 186-5 withdrew them) |
+| RSA OAEP | no CAST of its own: encryption needs `RsaVerify`, decryption `RsaSign` | IG D.G: the same implementation does the RSA primitive for signatures, so the signature CAST suffices provided it ran before first use of either. The modulus must be even and 2048 bits or more (SP 800-56B Rev. 2 6.3); H and the MGF1 hash each one of SHA-1, 224, 256, 384, 512 (5.1, 7.2.2.1), which are the hashes `ModuleHasher` makes. The seed is the caller's (the crate draws no randomness; the same category as `from_random_octets`) |
+| GMAC | unchanged: verification works after the GCM decrypt CAST; generation refused with a caller's IV | IG C.H |
+| GCM encrypt with a caller's nonce | unchanged, refused | IG C.H |
+| XTS | not built | |
+| P-224, AES-KW, CMAC, CCM | already had CASTs (`ec_small`, `kw_*`, `cmac_aes`, `ccm_*`) | |
+| SHA-3 derived functions, SHA-512/224 and /256 | already work (SHAKE256 and SHA-512 CASTs) | |
+| MD4, MD2, BLAKE2, Streebog, GOST, Kerberos DES/NTLM/RDP, DES, Brainpool, X448, scrypt, Argon2, PKCS#12 KDF, XCBC, OCB, SIV, GCM-SIV | still refused | not approved |
+
+### A CAST that panics latches the error state
+
+The owner's question. AS10.07 as quoted in the IG: a module in the error state offers no cryptographic service after a
+failed self-test. The IG does not say what a self-test that crashes is; a test that unwinds did not pass, and leaving the
+module serving other callers would be the one behaviour that cannot be defended. `ErrorState::run` therefore holds a drop
+guard (works in `no_std`: the guard runs on unwinding) that latches the test if the comparison function does not return.
+In a build with `panic = "abort"` the process ends, which is also not a service. Fault injection: `selftest::fault::arm`
+(test builds only) makes the next run of a named test panic. `selftest::fips_tests::a_self_test_that_panics_latches_the_error_state`
+arms SHA-256, catches the panic, and checks that `status()` reports `Sha256`, that SHA-256, SHA-1 and HKDF are refused and
+that `run(Sha1)` returns the error.
+
+### Mutation table
+
+Each row was made by hand in the source, the named test run, and the source restored (`git diff` read afterwards).
+All 15 were caught.
+
+| Mutation | Caught by |
+|---|---|
+| KBKDF counter starts at 0 | `selftest::tests` (the `Kbkdf` CAST) |
+| PBKDF2 one iteration too many | `selftest::tests` (the `Pbkdf2` CAST) |
+| TLS PRF `A(i)` hashes an extra octet | `selftest::tests` (`TlsPrf12`) |
+| `prf+` counter starts at 0 | `selftest::tests` (`IkePrfPlus`) |
+| one-step counter little-endian | `selftest::tests` (`KdfOneStep`) |
+| two-step expansion passes the label as the context | `selftest::tests` (`KdfTwoStep`) |
+| DSA gate accepts any size | `fips_mode::dsa_only_verifies` |
+| PBKDF2 salt floor 15 | `fips_mode::the_derivations_and_extra_hashes_in_the_mode` |
+| TLS PRF accepts SHA-1 | the same |
+| KBKDF accepts a `Prf` from outside | the same |
+| OAEP does not require the RSA tests | `fips_tests::each_service_runs_its_self_test_before_first_use` |
+| OAEP accepts 1024-bit moduli | `fips_mode::rsa_oaep_works_with_the_module_hasher_and_a_2048_bit_key` |
+| the panic guard does not latch | `selftest::tests::a_panicking_test_latches_the_error_state` and the child-process fault test |
+| cSHAKE does not require the SHAKE256 CAST | `fips_tests::a_failed_pair_wise_test_blocks_every_operation` |
+| SSH KDF does not require the hash tests | the same |
+
+The CAST vectors themselves: `selftest::tests::a_corrupted_public_key_vector_is_detected_and_latched` and its symmetric
+sibling flip a bit in every field of every vector (the new ones included) and require the failure and the latch; that is
+the "corrupting its vector blocks it" test, since the vectors are private. `fips_tests` then shows that a latched test
+blocks every service listed there, the new ones included.
+
+### Not verified
+
+* Whether a CMVP laboratory accepts a TLS 1.2 PRF, IKEv2 `prf+` or two-step vector computed independently where none is
+  published; the values were checked only against a second implementation written for the purpose.
+* The IKEv2 reading of Note19; the IG text names IKEv1.
+* No CAVP test of any of it.

@@ -5,7 +5,8 @@
 //! the first octets of `K1 || K2 || K3 || ...`; `X` is a letter, `A` to `F` for the six values of the section. `HASH` is
 //! the hash of the key exchange method, so it is a type parameter. `K` is hashed **as the exchange gives it**: RFC 4253
 //! says it is "encoded as mpint", so the caller passes the `mpint` encoding of RFC 4251 (this module does not encode it,
-//! and the sources for that encoding were not read here). Refused in the FIPS mode (no self-test yet).
+//! and the sources for that encoding were not read here). In the FIPS mode it takes a hash of this crate and runs the
+//! self-test of that hash, which is the whole of its self-test (IG 10.3.A Note18).
 
 #![allow(
     clippy::doc_markdown,
@@ -35,7 +36,7 @@ pub const INTEGRITY_KEY_SERVER_TO_CLIENT: u8 = b'F';
 ///
 /// # Errors
 ///
-/// [`Error::Fips`] in the FIPS mode.
+/// [`Error::Fips`] in the FIPS mode for a hash that is not an approved one of this crate, or a failed self-test.
 pub fn derive<H: Hash>(
     k: &[u8],
     exchange_hash: &[u8],
@@ -43,11 +44,16 @@ pub fn derive<H: Hash>(
     session_id: &[u8],
     out: &mut [u8],
 ) -> Result<(), Error> {
+    // SP 800-135 Rev. 1 section 5.2: approved in the SSH protocol with a hash of FIPS 180. IG 10.3.A Note18: the
+    // self-tests of the SHA functions are the self-test of the SSH KDF.
     #[cfg(feature = "fips-mode")]
-    crate::fips::restrict(
-        false,
-        "FIPS mode: the SSH key derivation has no self-test in this crate yet",
-    )?;
+    {
+        crate::fips::restrict(
+            H::MODULE_HASH.is_some() && matches!(H::BLOCK_LEN, 64 | 128),
+            "FIPS mode: the SSH key derivation needs a hash of FIPS 180 of this crate (SP 800-135 Rev. 1 section 5.2)",
+        )?;
+        crate::fips::require(H::MODULE_HASH.map_or(&[], |hash| hash.0))?;
+    }
     let h = H::OUTPUT_LEN;
     let blocks = out.len().div_ceil(h);
     // allocated at its final size, so that no earlier allocation is left unwiped by growth

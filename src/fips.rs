@@ -181,6 +181,22 @@ pub(crate) mod needs {
     pub(crate) const KW_WRAP: &[Test] = &[Test::AesEncrypt, Test::KwWrap];
     #[cfg(feature = "kw")]
     pub(crate) const KW_UNWRAP: &[Test] = &[Test::AesDecrypt, Test::KwUnwrap];
+    /// Key derivations (IG 10.3.A item 8): the hash and the HMAC under each, then the derivation's own test.
+    #[cfg(all(feature = "pbkdf2", feature = "sha2"))]
+    pub(crate) const PBKDF2: &[Test] = &[Test::Sha256, Test::Hmac, Test::Pbkdf2];
+    #[cfg(all(feature = "kbkdf", feature = "sha2"))]
+    pub(crate) const KBKDF: &[Test] = &[Test::Sha256, Test::Hmac, Test::Kbkdf];
+    #[cfg(all(feature = "sp80056c", feature = "sha2"))]
+    pub(crate) const KDF_ONE_STEP: &[Test] = &[Test::Sha256, Test::Hmac, Test::KdfOneStep];
+    #[cfg(all(feature = "sp80056c", feature = "sha2"))]
+    pub(crate) const KDF_TWO_STEP: &[Test] =
+        &[Test::Sha256, Test::Hmac, Test::Kbkdf, Test::KdfTwoStep];
+    #[cfg(all(feature = "tlsprf", feature = "sha2"))]
+    pub(crate) const TLS12_PRF: &[Test] = &[Test::Sha256, Test::Hmac, Test::TlsPrf12];
+    #[cfg(all(feature = "ikeprf", feature = "sha2"))]
+    pub(crate) const IKE_PRF_PLUS: &[Test] = &[Test::Sha256, Test::Hmac, Test::IkePrfPlus];
+    #[cfg(feature = "dsa")]
+    pub(crate) const DSA_VERIFY: &[Test] = &[Test::DsaVerify];
     #[cfg(feature = "rsa")]
     pub(crate) const RSA_SIGN: &[Test] = &[Test::RsaSign];
     #[cfg(feature = "rsa")]

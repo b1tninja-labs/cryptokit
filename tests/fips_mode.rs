@@ -7,6 +7,8 @@
 
 #[path = "common/public_key_support.rs"]
 mod common;
+#[path = "common/json.rs"]
+mod json;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Mutex, OnceLock};
@@ -913,19 +915,38 @@ fn the_fips_policy_agrees_with_the_mode_on_rsa_limits() {
     ));
 }
 
-/// The hashes and derivations added with `md4`, `md2`, `blake2`, `pbkdf2`, `kbkdf`, `ikeprf`, `tlsprf`, `sshkdf` and
-/// `cshake`: the hashes that are not approved are refused as MD5 is, and the approved derivations and SHA-3 based
-/// functions are refused too, because this crate has no self-test for them yet (each message says so). HMAC over SHA-3
-/// and SHA-512/224 and /256 are approved and work.
+/// A [`Prf`](cryptokit::prf::Prf) from outside the crate, which the mode cannot tell from any function and so refuses
+/// before it is called (the PRFs of the module are `HmacPrf` and AES-CMAC). If it were called it would give zeros.
+struct OutsidePrf;
+
+impl cryptokit::prf::Prf for OutsidePrf {
+    fn output_len(&self) -> usize {
+        32
+    }
+
+    fn compute(&self, _parts: &[&[u8]], out: &mut [u8]) {
+        out.fill(0);
+    }
+}
+
+/// The hashes and derivations added with `md4`, `md2`, `blake2`, `pbkdf2`, `kbkdf`, `ikeprf`, `tlsprf`, `sshkdf`, `sp80056c`
+/// and `cshake`: the hashes that are not approved are refused as MD5 is, PBKDF1 and the TLS 1.0 PRF are refused, and the
+/// approved derivations and the SHA-3 based functions work in the mode, each after its self-test, against the published
+/// vector where there is one. HMAC over SHA-3 and SHA-512/224 and /256 are approved and work.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass over every derivation, each with its refusals"
+)]
 fn the_derivations_and_extra_hashes_in_the_mode() {
     use cryptokit::blake2::{Blake2b512, Blake2s256};
     use cryptokit::cshake::{CShake128, Kmac128, TupleHash256};
-    use cryptokit::kbkdf::{Layout, counter_mode};
+    use cryptokit::kbkdf::{Layout, counter_mode, double_pipeline_mode, feedback_mode};
     use cryptokit::prf::HmacPrf;
     use cryptokit::sha1::Sha1;
     use cryptokit::sha2::{Sha512T, sha512_t};
     use cryptokit::sha3::Sha3_256;
+    use cryptokit::sp80056c::{self, Expansion};
     use cryptokit::{ikeprf, md2, md4, pbkdf2, sshkdf, tlsprf};
 
     let _ = enter();
@@ -936,36 +957,334 @@ fn the_derivations_and_extra_hashes_in_the_mode() {
     panics("HMAC-MD4", || Hmac::<md4::Md4>::new(&KEY));
     panics("HMAC-BLAKE2b", || Hmac::<Blake2b512>::new(&KEY));
     let mut out = [0u8; 32];
+
+    // PBKDF2: Wycheproof pbkdf2_hmacsha256_test.json case 6 (a 16-octet salt, 4096 iterations, a 16-octet key)
+    let (password, salt) = (
+        unhex("6b6f67583748447a"),
+        unhex("0a8fbd0232a3a7f6e60d6564c92ea35f"),
+    );
+    let mut dk = [0u8; 16];
+    pbkdf2::pbkdf2::<Sha256>(&password, &salt, 4096, &mut dk).unwrap();
+    assert_eq!(dk.to_vec(), unhex("c81676dbeb95582c66c3fc2636f1cb7f"));
+    // the iteration count is a deployment's choice (SP 800-132 5.2 only recommends 1000)
+    pbkdf2::pbkdf2::<Sha256>(&password, &salt, 1, &mut dk).unwrap();
+    // a salt under 128 bits, a key under 112, a hash that is not approved or not this crate's
     refused(pbkdf2::pbkdf2::<Sha256>(
-        &KEY,
-        b"salt salt salt!!",
-        1000,
-        &mut out,
+        &password,
+        &salt[..15],
+        4096,
+        &mut dk,
+    ));
+    refused(pbkdf2::pbkdf2::<Sha256>(
+        &password,
+        &salt,
+        4096,
+        &mut dk[..13],
+    ));
+    refused(pbkdf2::pbkdf2::<md5::Md5>(&password, &salt, 4096, &mut dk));
+    refused(pbkdf2::pbkdf2::<OutsideHash>(
+        &password, &salt, 4096, &mut dk,
     ));
     refused(pbkdf2::pbkdf1::<Sha1>(&KEY, b"salt", 1000, &mut out[..16]));
+
+    // SP 800-108: RFC 8009 appendix A, Kc, with the PRF of the module
+    let base = unhex("3705d96080c17728a0e800eab6e0d23c");
+    let prf = HmacPrf::<Sha256>::new(&base);
+    let mut kc = [0u8; 16];
+    counter_mode(&prf, &Layout::SP800_108, &unhex("0000000299"), b"", &mut kc).unwrap();
+    assert_eq!(kc.to_vec(), unhex("b31a018a48f54776f403e9a396325dc3"));
+    // the other two modes run the same self-test and the same PRF
+    feedback_mode(&prf, &Layout::SP800_108, b"", b"l", b"c", &mut out).unwrap();
+    double_pipeline_mode(&prf, &Layout::SP800_108, b"l", b"c", &mut out).unwrap();
+    // a PRF from outside the crate is not the module's
+    let outside = OutsidePrf;
     refused(counter_mode(
-        &HmacPrf::<Sha256>::new(&KEY),
+        &outside,
         &Layout::SP800_108,
         b"l",
         b"c",
         &mut out,
     ));
-    refused(ikeprf::prf_plus(
-        &HmacPrf::<Sha256>::new(&KEY),
-        b"s",
+    refused(feedback_mode(
+        &outside,
+        &Layout::SP800_108,
+        b"",
+        b"l",
+        b"c",
         &mut out,
     ));
-    refused(tlsprf::prf_tls12::<Sha256>(&KEY, b"l", &[b"s"], &mut out));
-    refused(sshkdf::derive::<Sha256>(&KEY, b"h", b'A', b"sid", &mut out));
-    panics("cSHAKE", || CShake128::new(b"N", b"S"));
-    panics("KMAC", || Kmac128::new(&KEY, b""));
-    panics("TupleHash", || TupleHash256::new(b""));
+    refused(double_pipeline_mode(
+        &outside,
+        &Layout::SP800_108,
+        b"l",
+        b"c",
+        &mut out,
+    ));
+    refused(ikeprf::prf_plus(&outside, b"s", &mut out));
+
+    // IKEv2 prf+ over the PRF of the module
+    ikeprf::prf_plus(&prf, b"seed", &mut out).unwrap();
+    let mut longer = [0u8; 100];
+    ikeprf::prf_plus(&prf, b"seed", &mut longer).unwrap();
+    assert_eq!(longer[..32], out, "prf+ is a prefix-consistent stream");
+
+    // the TLS 1.2 PRF: SHA-256, SHA-384 and SHA-512 only (SP 800-135 Rev. 1 4.2.2), a secret of 112 bits or more
+    tlsprf::prf_tls12::<Sha256>(&KEY, b"key expansion", &[b"s"], &mut out).unwrap();
+    tlsprf::prf_tls12::<Sha384>(&KEY, b"key expansion", &[b"s"], &mut out).unwrap();
+    tlsprf::p_hash::<Sha256>(&KEY, &[b"key expansion", b"s"], &mut longer).unwrap();
+    assert_eq!(
+        longer[..32],
+        out_sha256_of_tls12(&KEY),
+        "p_hash is the PRF with the label in the seed"
+    );
+    refused(tlsprf::prf_tls12::<Sha1>(&KEY, b"l", &[b"s"], &mut out));
+    refused(tlsprf::prf_tls12::<cryptokit::sha2::Sha224>(
+        &KEY,
+        b"l",
+        &[b"s"],
+        &mut out,
+    ));
+    refused(tlsprf::prf_tls12::<Sha3_256>(&KEY, b"l", &[b"s"], &mut out));
+    refused(tlsprf::prf_tls12::<md5::Md5>(&KEY, b"l", &[b"s"], &mut out));
+    refused(tlsprf::prf_tls12::<Sha256>(
+        &KEY[..13],
+        b"l",
+        &[b"s"],
+        &mut out,
+    ));
+    refused(tlsprf::prf_tls10::<md5::Md5, Sha1>(
+        &KEY,
+        b"l",
+        &[b"s"],
+        &mut out,
+    ));
+
+    // the SSH key derivation: a hash of FIPS 180 of the module (IG 10.3.A Note18: the hash tests are its tests)
+    sshkdf::derive::<Sha256>(&KEY, b"h", b'A', b"sid", &mut out).unwrap();
+    sshkdf::derive::<Sha1>(&KEY, b"h", b'A', b"sid", &mut out).unwrap();
+    refused(sshkdf::derive::<md5::Md5>(
+        &KEY, b"h", b'A', b"sid", &mut out,
+    ));
+    refused(sshkdf::derive::<Sha3_256>(
+        &KEY, b"h", b'A', b"sid", &mut out,
+    ));
+    refused(sshkdf::derive::<OutsideHash>(
+        &KEY, b"h", b'A', b"sid", &mut out,
+    ));
+
+    // SP 800-56C: the Concat KDF of RFC 7518 appendix C (one-step, hash), then the other forms
+    let z = [
+        158, 86, 217, 29, 129, 113, 53, 211, 114, 131, 66, 131, 191, 132, 38, 156, 251, 49, 110,
+        163, 218, 128, 106, 72, 246, 218, 167, 121, 140, 254, 144, 196,
+    ];
+    let info = sp80056c::jwa_concat_fixed_info(b"A128GCM", b"Alice", b"Bob", 16).unwrap();
+    let mut okm = [0u8; 16];
+    sp80056c::concat_kdf::<Sha256>(&z, &info, &mut okm).unwrap();
+    assert_eq!(okm.to_vec(), unhex("56aa8deaf8236d205c2228cd71a7101a"));
+    sp80056c::one_step_hmac::<Sha256>(&z, b"", &info, &mut okm).unwrap();
+    sp80056c::one_step_kmac(sp80056c::KmacVariant::Kmac128, &z, b"", &info, 16, &mut okm).unwrap();
+    let kdk = sp80056c::extract_hmac::<Sha256>(b"", &z).unwrap();
+    assert_eq!(kdk.len(), 32);
+    sp80056c::two_step_hmac::<Sha256>(
+        &z,
+        b"",
+        &Expansion::Counter,
+        &Layout::SP800_108,
+        b"label",
+        b"context",
+        &mut okm,
+    )
+    .unwrap();
+    sp80056c::two_step_hmac::<Sha256>(
+        &z,
+        &KEY,
+        &Expansion::Feedback { iv: b"" },
+        &Layout::SP800_108,
+        b"label",
+        b"context",
+        &mut okm,
+    )
+    .unwrap();
+    sp80056c::two_step_aes_cmac(
+        &z,
+        &KEY[..16],
+        &Expansion::DoublePipeline,
+        &Layout::SP800_108,
+        b"label",
+        b"context",
+        &mut okm,
+    )
+    .unwrap();
+    // a shared secret or a salt under 112 bits, a hash that is not approved
+    refused(sp80056c::concat_kdf::<Sha256>(&z[..13], &info, &mut okm));
+    refused(sp80056c::one_step_hmac::<Sha256>(
+        &z,
+        &KEY[..13],
+        &info,
+        &mut okm,
+    ));
+    refused(sp80056c::concat_kdf::<md5::Md5>(&z, &info, &mut okm));
+    refused(sp80056c::concat_kdf::<OutsideHash>(&z, &info, &mut okm));
+    refused(sp80056c::extract_hmac::<md5::Md5>(b"", &z));
+    refused(sp80056c::two_step_hmac::<md5::Md5>(
+        &z,
+        b"",
+        &Expansion::Counter,
+        &Layout::SP800_108,
+        b"l",
+        b"c",
+        &mut okm,
+    ));
+
+    // SP 800-185 rests on the SHAKE256 test (IG 10.3.A item 3): cSHAKE with no name and no customization is SHAKE
+    let mut shake = [0u8; 32];
+    cryptokit::sha3::shake128(b"abc", &mut shake);
+    let mut cshake = [0u8; 32];
+    cryptokit::cshake::cshake128(b"abc", b"", b"", &mut cshake);
+    assert_eq!(shake, cshake);
+    cryptokit::cshake::cshake128(b"abc", b"N", b"S", &mut cshake);
+    assert_ne!(shake, cshake);
+    drop(CShake128::new(b"N", b"S"));
+    // KMAC128: Wycheproof kmac128_no_customization_test.json case 2 (a 256-bit key, L = 128)
+    let mut tag = [0u8; 16];
+    let mut kmac = Kmac128::new(
+        &unhex("e754076ceab3fdaf4f9bcab7d4f0df0cbbafbc87731b8f9b7cd2166472e8eebc"),
+        b"",
+    );
+    kmac.update(&[0x40]);
+    kmac.finalize_into(&mut tag);
+    assert_eq!(tag.to_vec(), unhex("a4a86a652420378ae002bf0a5fed089a"));
+    // a KMAC key under 112 bits is not a key
+    panics("a short KMAC key", || Kmac128::new(&KEY[..13], b""));
+    let mut tuple = TupleHash256::new(b"");
+    tuple.push(b"a");
+    tuple.push(b"b");
+    let mut tuple_out = [0u8; 32];
+    tuple.finalize_into(&mut tuple_out);
+    assert_ne!(tuple_out, [0u8; 32]);
+
     // approved, and with their own self-tests
     assert_eq!(Hmac::<Sha3_256>::mac(&KEY, b"abc").len(), 32);
     assert!(sha512_t(224, b"abc").is_ok());
     assert!(sha512_t(256, b"abc").is_ok());
     assert!(matches!(Sha512T::new(160).err(), Some(Error::Fips(_))));
     assert!(matches!(Sha512T::new(384).err(), Some(Error::Invalid(_))));
+}
+
+/// The TLS 1.2 PRF with the label `"key expansion"` and the seed `"s"`, 32 octets, written out with the HMAC of the module:
+/// `A(1) = HMAC (secret, label + seed)`, `HMAC (secret, A(1) + label + seed)`.
+fn out_sha256_of_tls12(secret: &[u8]) -> Vec<u8> {
+    let seed = b"key expansions";
+    let a1 = Hmac::<Sha256>::mac(secret, seed);
+    let mut m = Hmac::<Sha256>::new(secret);
+    m.update(a1.as_bytes());
+    m.update(seed);
+    m.finalize().as_bytes().to_vec()
+}
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
+}
+
+/// RSAES-OAEP in the mode (SP 800-56B Rev. 2, IG D.G): Wycheproof `rsa_oaep_2048_sha256_mgf1sha256_test.json` decrypts, a
+/// message encrypted with the key's public part decrypts again, and what is refused is refused: a hasher from outside the
+/// crate, a hash that the module hasher does not make (SHA-3, MD5), a modulus under 2048 bits.
+#[test]
+fn rsa_oaep_works_with_the_module_hasher_and_a_2048_bit_key() {
+    let _ = enter();
+    let file = json::parse_file("tests/data/wycheproof/rsa_oaep_2048_sha256_mgf1sha256_test.json");
+    let group = &file.field("testGroups").arr()[0];
+    let key = group.field("privateKey");
+    let key = RsaPrivateKey::from_be_bytes(
+        &key.hex("modulus"),
+        &key.hex("publicExponent"),
+        &key.hex("privateExponent"),
+    )
+    .unwrap();
+    let (mut valid, mut invalid) = (0, 0);
+    for case in group.field("tests").arr() {
+        let (label, ct) = (case.hex("label"), case.hex("ct"));
+        let plain = key.decrypt_oaep(&ModuleHasher, HashAlg::Sha256, HashAlg::Sha256, &label, &ct);
+        if case.field("result").str() == "valid" {
+            assert_eq!(
+                plain.unwrap(),
+                case.hex("msg"),
+                "tcId {}",
+                case.field("tcId").int()
+            );
+            valid += 1;
+        } else {
+            // an invalid ciphertext is the one decryption error, not an `Error::Fips`
+            assert!(matches!(plain, Err(Error::Invalid(_))));
+            invalid += 1;
+        }
+    }
+    assert_eq!((valid, invalid), (18, 19));
+    let public = key.public_key();
+    for (alg, mgf) in [
+        (HashAlg::Sha256, HashAlg::Sha256),
+        (HashAlg::Sha1, HashAlg::Sha256),
+        (HashAlg::Sha384, HashAlg::Sha512),
+    ] {
+        let seed = vec![0x5a; alg.digest_len()];
+        let ct = public
+            .encrypt_oaep(
+                &ModuleHasher,
+                alg,
+                mgf,
+                b"label",
+                b"a key to transport",
+                &seed,
+            )
+            .unwrap();
+        assert_eq!(
+            key.decrypt_oaep(&ModuleHasher, alg, mgf, b"label", &ct)
+                .unwrap(),
+            b"a key to transport"
+        );
+    }
+    // not the hasher of the module, not a hash of it
+    let outside = common::TestHasher;
+    refused(public.encrypt_oaep(
+        &outside,
+        HashAlg::Sha256,
+        HashAlg::Sha256,
+        b"",
+        b"m",
+        &[0; 32],
+    ));
+    refused(key.decrypt_oaep(&outside, HashAlg::Sha256, HashAlg::Sha256, b"", &[0; 256]));
+    for weak in [HashAlg::Md5, HashAlg::Sha3_256, HashAlg::Sha512_256] {
+        let seed = vec![0; weak.digest_len()];
+        refused(public.encrypt_oaep(&ModuleHasher, weak, HashAlg::Sha256, b"", b"m", &seed));
+        refused(public.encrypt_oaep(&ModuleHasher, HashAlg::Sha256, weak, b"", b"m", &[0; 32]));
+        refused(key.decrypt_oaep(&ModuleHasher, weak, HashAlg::Sha256, b"", &[0; 256]));
+    }
+    // a 1024-bit modulus is no key transport key (it still verifies: legacy use)
+    let small = json::parse_file("tests/data/wycheproof/rsa_pkcs1_1024_sig_gen_test.json");
+    let small = small.field("testGroups").arr()[0]
+        .field("privateKey")
+        .clone();
+    let small = RsaPrivateKey::from_be_bytes(
+        &small.hex("modulus"),
+        &small.hex("publicExponent"),
+        &small.hex("privateExponent"),
+    )
+    .unwrap();
+    refused(small.public_key().encrypt_oaep(
+        &ModuleHasher,
+        HashAlg::Sha1,
+        HashAlg::Sha1,
+        b"",
+        b"m",
+        &[0; 20],
+    ));
+    refused(small.decrypt_oaep(&ModuleHasher, HashAlg::Sha1, HashAlg::Sha1, b"", &[0; 128]));
+    // RSAES-PKCS1-v1_5 and the bare primitives stay refused
+    refused(public.encrypt_raw(&[1]));
+    refused(key.decrypt_raw(&[1]));
 }
 
 /// Generic finite-field DH in the mode: only the safe-prime groups of SP 800-56A appendix D (the RFC 7919 groups, MODP 2048
@@ -1009,8 +1328,8 @@ fn generic_ffdh_is_refused_outside_the_approved_groups() {
 }
 
 /// DSA in the mode: verification only (FIPS 186-5 4). Signing with a nonce, deterministic signing and key generation are refused;
-/// the RFC 6979 A.2.1 signature still verifies, and a wrong one does not. No known-answer test gates the verification
-/// (`src/dsa.rs`): only the error state is looked at.
+/// the RFC 6979 A.2.1 signature still verifies (1024/160 is legacy use), and a wrong one does not. The verification runs the
+/// DSA self-test first (RFC 6979 A.2.2) and takes the four `(L, N)` pairs of FIPS 186-4 only.
 #[cfg(feature = "dsa")]
 #[test]
 fn dsa_only_verifies() {
@@ -1048,6 +1367,11 @@ fn dsa_only_verifies() {
     let mut bad = sig.clone();
     bad[3] ^= 1;
     assert!(cryptokit::dsa::verify(&public, &digest, &bad).is_err());
+    // parameters of a size that FIPS 186-4 does not have: p = 23, q = 11, g = 4, y = g^3 = 18
+    let tiny = Parameters::new(&[23], &[11], &[4]).unwrap();
+    let tiny_public = PublicKey::from_bytes(&tiny, &[18]).unwrap();
+    refused(cryptokit::dsa::verify(&tiny_public, &digest, &[1, 1]));
+    refused(cryptokit::dsa::verify_integer(&tiny_public, &[1], &[1, 1]));
     refused(cryptokit::dsa::sign_with_nonce(&key, &digest, &[1; 20]));
     refused(cryptokit::dsa::sign_integer_with_nonce(
         &key, &[1; 20], &[1; 20],
@@ -1213,13 +1537,11 @@ fn scrypt_argon2_sp80056c_pkcs12_pbes_and_the_legacy_protocols_in_the_mode() {
 }
 
 #[test]
-fn rsa_oaep_and_unpadded_rsa_are_refused_in_the_mode() {
+fn unpadded_rsa_is_refused_in_the_mode() {
+    // RSAES-OAEP is not: `rsa_oaep_works_with_the_module_hasher_and_a_2048_bit_key`
     enter();
     let k = key_2048();
     let (public, private) = (public(k), private(k));
-    let sha256 = HashAlg::Sha256;
-    refused(public.encrypt_oaep(&ModuleHasher, sha256, sha256, b"", b"m", &[0; 32]));
-    refused(private.decrypt_oaep(&ModuleHasher, sha256, sha256, b"", &[0; 256]));
     refused(public.encrypt_raw(&[1]));
     refused(private.decrypt_raw(&[1]));
     // MD5 and MD2 do not make signatures either (the digest is the caller's, so the algorithm name is what is checked)

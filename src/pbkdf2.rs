@@ -10,8 +10,9 @@
 //!
 //! The password goes into one HMAC keying (hashed first when longer than the block) and the intermediate values `U_j` and
 //! `T_i` are held in guards that are wiped, as is every hash state (`hmac`). The time depends on the iteration
-//! count, the lengths and nothing else. In the FIPS mode PBKDF2 and PBKDF1 are refused: this crate has no self-test
-//! for them yet (SP 800-132 approves PBKDF2 over an approved hash).
+//! count, the lengths and nothing else. In the FIPS mode PBKDF2 runs its self-test first (SP 800-132 approves it over an
+//! approved hash) and refuses a salt under 128 bits and a key under 112 (SP 800-132 sections 5.1 and 5), or a hash that
+//! is not this crate's own approved one; PBKDF1 is refused (not approved).
 
 #![allow(
     clippy::doc_markdown,
@@ -28,7 +29,8 @@ use crate::hmac::Hmac;
 /// # Errors
 ///
 /// [`Error::Invalid`] for 0 iterations, [`Error::TooLong`] when `out` is longer than `(2^32 - 1)` hash outputs,
-/// [`Error::Fips`] in the FIPS mode.
+/// [`Error::Fips`] in the FIPS mode for a salt under 16 octets, a key under 14, a hash that is not an approved one of
+/// this crate, or a failed self-test.
 pub fn pbkdf2<H: Hash>(
     password: &[u8],
     salt: &[u8],
@@ -36,10 +38,44 @@ pub fn pbkdf2<H: Hash>(
     out: &mut [u8],
 ) -> Result<(), Error> {
     #[cfg(feature = "fips-mode")]
+    gate::<H>(salt, out.len())?;
+    pbkdf2_unchecked::<H>(password, salt, iterations, out)
+}
+
+/// The refusals and self-tests of the FIPS mode for PBKDF2 (SP 800-132, IG 10.3.A item 8). The iteration count is a
+/// deployment's choice (section 5.2 only recommends 1000), as is the password's length.
+#[cfg(feature = "fips-mode")]
+fn gate<H: Hash>(salt: &[u8], out_len: usize) -> Result<(), Error> {
+    crate::fips::restrict(
+        H::MODULE_HASH.is_some(),
+        "FIPS mode: PBKDF2 needs an approved hash of this crate",
+    )?;
+    crate::fips::restrict(
+        salt.len() >= 16,
+        "FIPS mode: a PBKDF2 salt is at least 128 bits (SP 800-132 section 5.1)",
+    )?;
+    crate::fips::restrict(
+        out_len >= 14,
+        "FIPS mode: a PBKDF2 master key is at least 112 bits (SP 800-132 section 5)",
+    )?;
+    crate::fips::require(H::MODULE_HASH.map_or(&[], |hash| hash.0))?;
+    #[cfg(feature = "sha2")]
+    crate::fips::require(crate::fips::needs::PBKDF2)?;
+    #[cfg(not(feature = "sha2"))]
     crate::fips::restrict(
         false,
-        "FIPS mode: PBKDF2 has no self-test in this crate yet",
+        "FIPS mode: this build has no self-test of PBKDF2 (it needs `sha2`)",
     )?;
+    Ok(())
+}
+
+/// [`pbkdf2`] without the gate of the FIPS mode: for that mode's own self-test.
+pub(crate) fn pbkdf2_unchecked<H: Hash>(
+    password: &[u8],
+    salt: &[u8],
+    iterations: u64,
+    out: &mut [u8],
+) -> Result<(), Error> {
     if iterations == 0 {
         return Err(Error::Invalid("PBKDF2 needs at least one iteration"));
     }

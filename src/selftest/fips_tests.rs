@@ -22,14 +22,17 @@ use super::{TESTS, Test, vectors};
 use crate::aead::Aead;
 use crate::error::Error;
 use crate::fips::{self, HmacSha256, ModuleHasher};
+use crate::kbkdf::{self, Layout};
 use crate::mldsa::{MlDsaKey, PreHash};
 use crate::mlkem::{MlKemError, ParameterSet};
+use crate::prf::HmacPrf;
 use crate::random::{Random, RandomError};
 use crate::rsa::{HashAlg, RsaPrivateKey};
 use crate::sha2::Sha256;
+use crate::sp80056c::{self, Expansion};
 use crate::{
-    aes, cbc, ccm, cmac, ctr, ecdsa, ed448, ed25519, ffdhe, gcm, hkdf, hmac, keywrap, lms, mldsa,
-    mlkem, p224, p256, sha1, sha2, sha3, slhdsa, xmss,
+    aes, cbc, ccm, cmac, cshake, ctr, dsa, ecdsa, ed448, ed25519, ffdhe, gcm, hkdf, hmac, ikeprf,
+    keywrap, lms, mldsa, mlkem, p224, p256, pbkdf2, sha1, sha2, sha3, slhdsa, sshkdf, tlsprf, xmss,
 };
 use slhdsa::SlhDsaKey;
 
@@ -105,6 +108,39 @@ fn each_service_runs_its_self_test_before_first_use() {
         first(&[Test::Hkdf], &|| {
             let _ = hkdf::extract::<Sha256>(b"", &[1; 32]);
         });
+        let prf = HmacPrf::<Sha256>::new(&[1; 32]);
+        first(&[Test::Pbkdf2], &|| {
+            pbkdf2::pbkdf2::<Sha256>(b"password", &[2; 16], 2, &mut [0; 16]).unwrap();
+        });
+        first(&[Test::Kbkdf], &|| {
+            kbkdf::counter_mode(&prf, &Layout::SP800_108, b"l", b"c", &mut [0; 16]).unwrap();
+        });
+        first(&[Test::KdfOneStep], &|| {
+            sp80056c::one_step_hash::<Sha256>(&[1; 32], b"info", &mut [0; 16]).unwrap();
+        });
+        first(&[Test::KdfTwoStep], &|| {
+            let args = (&Expansion::Counter, &Layout::SP800_108);
+            sp80056c::two_step_hmac::<Sha256>(
+                &[1; 32],
+                b"",
+                args.0,
+                args.1,
+                b"l",
+                b"c",
+                &mut [0; 16],
+            )
+            .unwrap();
+        });
+        first(&[Test::TlsPrf12], &|| {
+            tlsprf::prf_tls12::<Sha256>(&[1; 48], b"label", &[b"seed"], &mut [0; 16]).unwrap();
+        });
+        first(&[Test::IkePrfPlus], &|| {
+            ikeprf::prf_plus(&prf, b"seed", &mut [0; 16]).unwrap();
+        });
+        // the SSH KDF and SP 800-185 have no test of their own (IG 10.3.A Note18 and item 3): SHA-1 and SHAKE256 are
+        // theirs, and ran before
+        sshkdf::derive::<Sha256>(&[1; 32], b"h", b'A', b"sid", &mut [0; 16]).unwrap();
+        cshake::cshake128(b"data", b"N", b"S", &mut [0; 16]);
         let ed = &vectors::ED25519;
         let public = ed.public.try_into().unwrap();
         let signature = ed.signature.try_into().unwrap();
@@ -159,13 +195,52 @@ fn each_service_runs_its_self_test_before_first_use() {
             let kek = aes::Aes::new(w.kek).unwrap();
             let _ = keywrap::unwrap(&kek, w.wrapped).unwrap();
         });
-        first(&[Test::RsaSign, Test::RsaVerify], &|| {
+        // RSAES-OAEP rests on the signature tests (IG D.G): encryption on verification, decryption on generation
+        let rsa_key = {
+            let v = &vectors::RSA2048;
+            RsaPrivateKey::from_be_bytes(v.n, v.e, v.d).unwrap()
+        };
+        let oaep = std::cell::RefCell::new(Vec::new());
+        first(&[Test::RsaVerify], &|| {
+            let seed = [3; 32];
+            let c = rsa_key
+                .public_key()
+                .encrypt_oaep(
+                    &ModuleHasher,
+                    HashAlg::Sha256,
+                    HashAlg::Sha256,
+                    b"",
+                    b"m",
+                    &seed,
+                )
+                .unwrap();
+            *oaep.borrow_mut() = c;
+        });
+        first(&[Test::RsaSign], &|| {
+            let m = rsa_key
+                .decrypt_oaep(
+                    &ModuleHasher,
+                    HashAlg::Sha256,
+                    HashAlg::Sha256,
+                    b"",
+                    &oaep.borrow(),
+                )
+                .unwrap();
+            assert_eq!(m, b"m");
+        });
+        first(&[], &|| {
             let v = &vectors::RSA2048;
             let key = RsaPrivateKey::from_be_bytes(v.n, v.e, v.d).unwrap();
             let signature = key.sign_pkcs1_v15(HashAlg::Sha256, v.digest).unwrap();
             key.public_key()
                 .verify_pkcs1_v15(HashAlg::Sha256, v.digest, &signature)
                 .unwrap();
+        });
+        first(&[Test::DsaVerify], &|| {
+            let v = &vectors::DSA_VERIFY;
+            let params = dsa::Parameters::new(v.p, v.q, v.g).unwrap();
+            let key = dsa::PublicKey::from_bytes(&params, v.y).unwrap();
+            dsa::verify(&key, v.digest, v.signature).unwrap();
         });
         first(&[Test::Ecdh], &|| {
             let _ = p256::SecretKey::from_random_octets(&[1; 32]).unwrap();
@@ -298,6 +373,12 @@ fn a_failed_pair_wise_test_blocks_every_operation() {
     alone("a_failed_pair_wise_test_blocks_every_operation", || {
         // made with the mode off, so that what is refused afterwards is the use and not the making
         let aes = aes::Aes::new(&[1; 16]).unwrap();
+        let prf = HmacPrf::<Sha256>::new(&[1; 32]);
+        let mut kmac_started = cshake::Kmac128::new(&[1; 32], b"");
+        kmac_started.update(b"data");
+        let dv = &vectors::DSA_VERIFY;
+        let dsa_params = dsa::Parameters::new(dv.p, dv.q, dv.g).unwrap();
+        let dsa_key = dsa::PublicKey::from_bytes(&dsa_params, dv.y).unwrap();
         let mut started_hmac = hmac::Hmac::<Sha256>::new(&[1; 32]);
         started_hmac.update(b"data");
         let mut xof_input = sha3::Shake128::new();
@@ -379,6 +460,111 @@ fn a_failed_pair_wise_test_blocks_every_operation() {
         );
         assert_eq!(data, g.ciphertext, "no plaintext");
         refused("GCM key setup", gcm::Aes128Gcm::new(g.key));
+        refused(
+            "PBKDF2",
+            pbkdf2::pbkdf2::<Sha256>(b"password", &[2; 16], 2, &mut [0; 16]),
+        );
+        let layout = &Layout::SP800_108;
+        refused(
+            "KBKDF counter mode",
+            kbkdf::counter_mode(&prf, layout, b"l", b"c", &mut [0; 16]),
+        );
+        refused(
+            "KBKDF feedback mode",
+            kbkdf::feedback_mode(&prf, layout, b"", b"l", b"c", &mut [0; 16]),
+        );
+        refused(
+            "KBKDF double pipeline",
+            kbkdf::double_pipeline_mode(&prf, layout, b"l", b"c", &mut [0; 16]),
+        );
+        refused("IKEv2 prf+", ikeprf::prf_plus(&prf, b"seed", &mut [0; 16]));
+        refused(
+            "TLS 1.2 PRF",
+            tlsprf::prf_tls12::<Sha256>(&[1; 48], b"label", &[b"seed"], &mut [0; 16]),
+        );
+        refused(
+            "P_hash",
+            tlsprf::p_hash::<Sha256>(&[1; 48], &[b"seed"], &mut [0; 16]),
+        );
+        refused(
+            "SSH KDF",
+            sshkdf::derive::<Sha256>(&[1; 32], b"h", b'A', b"sid", &mut [0; 16]),
+        );
+        refused(
+            "one-step hash",
+            sp80056c::one_step_hash::<Sha256>(&[1; 32], b"i", &mut [0; 16]),
+        );
+        refused(
+            "one-step HMAC",
+            sp80056c::one_step_hmac::<Sha256>(&[1; 32], b"", b"i", &mut [0; 16]),
+        );
+        refused(
+            "one-step KMAC",
+            sp80056c::one_step_kmac(
+                sp80056c::KmacVariant::Kmac128,
+                &[1; 32],
+                b"",
+                b"i",
+                16,
+                &mut [0; 16],
+            ),
+        );
+        refused(
+            "two-step extraction",
+            sp80056c::extract_hmac::<Sha256>(b"", &[1; 32]),
+        );
+        refused(
+            "two-step with HMAC",
+            sp80056c::two_step_hmac::<Sha256>(
+                &[1; 32],
+                b"",
+                &Expansion::Counter,
+                layout,
+                b"l",
+                b"c",
+                &mut [0; 16],
+            ),
+        );
+        refused(
+            "two-step with AES-CMAC",
+            sp80056c::two_step_aes_cmac(
+                &[1; 32],
+                b"",
+                &Expansion::Counter,
+                layout,
+                b"l",
+                b"c",
+                &mut [0; 16],
+            ),
+        );
+        panics("cSHAKE", || cshake::CShake128::new(b"N", b"S"));
+        panics("KMAC", || cshake::Kmac128::new(&[1; 32], b""));
+        panics("a KMAC already started", || {
+            kmac_started.finalize_into(&mut [0; 16]);
+        });
+        panics("TupleHash", || cshake::TupleHash128::new(b""));
+        refused("DSA verify", dsa::verify(&dsa_key, dv.digest, dv.signature));
+        refused(
+            "RSA-OAEP encrypt",
+            rsa.public_key().encrypt_oaep(
+                &ModuleHasher,
+                HashAlg::Sha256,
+                HashAlg::Sha256,
+                b"",
+                b"m",
+                &[0; 32],
+            ),
+        );
+        refused(
+            "RSA-OAEP decrypt",
+            rsa.decrypt_oaep(
+                &ModuleHasher,
+                HashAlg::Sha256,
+                HashAlg::Sha256,
+                b"",
+                &[0; 256],
+            ),
+        );
         refused("CMAC key setup", cmac::Cmac::new(&aes));
         let ccm_key = ccm::Ccm::new(&aes);
         refused(
@@ -568,6 +754,43 @@ fn a_failed_pair_wise_test_blocks_every_operation() {
             after.iter().all(|&failed| failed),
             "the state does not clear"
         );
+    });
+}
+
+/// A self-test that panics (a bug, or a fault, in the code under test) is a failed self-test: the guard in
+/// `ErrorState::run` latches it while the panic unwinds, so the module ends in the error state and not outside it.
+#[test]
+#[cfg_attr(miri, ignore = "starts a process")]
+fn a_self_test_that_panics_latches_the_error_state() {
+    alone("a_self_test_that_panics_latches_the_error_state", || {
+        fips::enable();
+        super::fault::arm(Test::Sha256);
+        // the first use of SHA-256 runs its test, which panics
+        let Err(panic) = catch_unwind(|| sha2::sha256(b"")) else {
+            panic!("the injected fault did not panic");
+        };
+        let message = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or_default();
+        assert!(message.contains("injected fault"), "{message}");
+        // the test did not pass, and the state is the failure of that test
+        assert!(!fips::passed(Test::Sha256));
+        assert_eq!(
+            super::status().map_err(super::SelfTestError::test),
+            Err(Test::Sha256)
+        );
+        assert_eq!(
+            fips::status().map_err(super::SelfTestError::test),
+            Err(Test::Sha256)
+        );
+        // nothing is produced from here on, by this or by any other algorithm, and no test runs
+        panics("SHA-256 again", || sha2::sha256(b""));
+        panics("SHA-1", || sha1::sha1(b""));
+        refused("HKDF", hkdf::expand::<Sha256>(&[1; 32], b"", &mut [0; 16]));
+        assert!(!fips::passed(Test::Sha1));
+        assert!(super::run(Test::Sha1).is_err());
     });
 }
 

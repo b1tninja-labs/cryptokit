@@ -4,7 +4,8 @@
 //! single octet, and the function "not defined beyond 255 times the size of the prf function output". The key `K` is
 //! the one the [`Prf`] was keyed with. Which PRF IKEv2 takes (`PRF_HMAC_SHA2_256` is [`crate::prf::HmacPrf`] over
 //! SHA-256; `PRF_AES128_CMAC` when CMAC implements [`Prf`]) is the caller's choice. The IKEv1 PRF and the use of `prf+`
-//! to make `SKEYSEED` and the keys of an IKE SA are the protocol's. Refused in the FIPS mode (no self-test yet).
+//! to make `SKEYSEED` and the keys of an IKE SA are the protocol's. In the FIPS mode it needs a PRF of this crate and runs its
+//! self-test first (SP 800-135 Rev. 1 section 4.1.2 approves the IKEv2 KDFs with an approved HMAC).
 
 #![allow(
     clippy::doc_markdown,
@@ -25,10 +26,26 @@ use crate::prf::{Prf, block};
 /// When the PRF reports an output length of 0 or over 64 octets.
 pub fn prf_plus(prf: &impl Prf, seed: &[u8], out: &mut [u8]) -> Result<(), Error> {
     #[cfg(feature = "fips-mode")]
-    crate::fips::restrict(
-        false,
-        "FIPS mode: IKEv2 prf+ has no self-test in this crate yet",
-    )?;
+    {
+        // SP 800-135 Rev. 1 section 4.1.2: approved with an approved HMAC, so a PRF of this crate
+        crate::fips::restrict(
+            prf.module_prf().is_some(),
+            "FIPS mode: IKEv2 prf+ needs a PRF of this crate (prf::HmacPrf over an approved hash, or AES-CMAC)",
+        )?;
+        crate::fips::require(prf.module_prf().map_or(&[], |prf| prf.0))?;
+        #[cfg(feature = "sha2")]
+        crate::fips::require(crate::fips::needs::IKE_PRF_PLUS)?;
+        #[cfg(not(feature = "sha2"))]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: this build has no self-test of IKEv2 prf+ (it needs `sha2`)",
+        )?;
+    }
+    prf_plus_unchecked(prf, seed, out)
+}
+
+/// [`prf_plus`] without the gate of the FIPS mode: for that mode's own self-test.
+pub(crate) fn prf_plus_unchecked(prf: &impl Prf, seed: &[u8], out: &mut [u8]) -> Result<(), Error> {
     let h = prf.output_len();
     assert!(
         h > 0 && h <= crate::hash::MAX_OUTPUT_LEN,

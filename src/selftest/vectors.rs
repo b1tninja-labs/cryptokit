@@ -997,3 +997,108 @@ pub(super) const SLHDSA_SHAKE_128S_VERIFY: SlhVerify<'static> = SlhVerify {
     message: hx!("616263"),
     signature: include_bytes!("slhdsa_shake_128s_oracle.sig"),
 };
+
+#[cfg(all(feature = "pbkdf2", feature = "sha2"))]
+/// PBKDF2-HMAC-SHA-256, a 16-octet salt, 4096 iterations, a 16-octet key: case 6 of Wycheproof `pbkdf2_hmacsha256_test.json`
+/// (Apache-2.0; `tests/data/wycheproof`). The salt is at least 128 bits and the key at least 112 (SP 800-132 5.1, 5), as the
+/// module takes in the mode (IG 10.3.A item 8); the iteration count is not under test (at least two, IG).
+pub(super) const PBKDF2_SHA256: Pbkdf2<'static> = Pbkdf2 {
+    password: hx!("6b6f67583748447a"),
+    salt: hx!("0a8fbd0232a3a7f6e60d6564c92ea35f"),
+    iterations: hx!("1000"),
+    dk: hx!("c81676dbeb95582c66c3fc2636f1cb7f"),
+};
+
+#[cfg(all(feature = "kbkdf", feature = "sha2"))]
+/// SP 800-108 counter mode with HMAC-SHA-256, a 32-bit counter and `[L]2`: Kc of RFC 8009 appendix A (the AES-128
+/// base key, usage label `00 00 00 02 99`, an empty context). RFC 8009 section 3 defines `KDF-HMAC-SHA2` as that mode.
+pub(super) const KBKDF_COUNTER: Kbkdf<'static> = Kbkdf {
+    key: hx!("3705d96080c17728a0e800eab6e0d23c"),
+    label: hx!("0000000299"),
+    context: hx!(""),
+    okm: hx!("b31a018a48f54776f403e9a396325dc3"),
+};
+
+#[cfg(all(feature = "sp80056c", feature = "sha2"))]
+/// The one-step KDF with the hash option (the Concat KDF of SP 800-56A, SP 800-56C Rev. 2 section 4.1) over SHA-256:
+/// RFC 7518 appendix C, `Z` of paragraph 9, `OtherInfo` of paragraph 16 and the derived key of paragraph 18.
+pub(super) const KDF_ONE_STEP: OneStep<'static> = OneStep {
+    z: hx!("9e56d91d817135d372834283bf84269cfb316ea3da806a48f6daa7798cfe90c4"),
+    info: hx!("000000074131323847434d00000005416c69636500000003426f6200000080"),
+    okm: hx!("56aa8deaf8236d205c2228cd71a7101a"),
+};
+
+#[cfg(all(feature = "sp80056c", feature = "sha2"))]
+/// The two-step KDF of SP 800-56C Rev. 2 section 5.1 with HMAC-SHA-256 for both steps (counter-mode expansion, 32-bit counter
+/// and `[L]2`, `Label || 0x00 || Context`). **No published vector**: the expected value is Python `hmac` and `hashlib`
+/// following section 5.1 and SP 800-108 section 4.1 (`docs/notes/fips-selftests.md`).
+pub(super) const KDF_TWO_STEP: TwoStep<'static> = TwoStep {
+    z: hx!("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"),
+    salt: hx!("202122232425262728292a2b2c2d2e2f30313233"),
+    label: hx!("63727970746f6b69742073656c662d74657374"),
+    context: hx!("74776f2d73746570"),
+    okm: hx!("cb4019486c19b3420ed9eefbc193377122dcecad5c189fad8ee98eb556a46594b2f360cce05b324f"),
+};
+
+#[cfg(all(feature = "tlsprf", feature = "sha2"))]
+/// The TLS 1.2 PRF with `P_SHA256` (RFC 5246 section 5), a 48-octet secret, the label "key expansion" and a 64-octet seed, 100
+/// octets out. **No published vector** (no RFC prints one): the expected value is Python `hmac` following section 5.
+pub(super) const TLS12_PRF: TlsPrf<'static> = TlsPrf {
+    secret: hx!(
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"
+    ),
+    label: hx!("6b657920657870616e73696f6e"),
+    seed: hx!(
+        "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"
+    ),
+    okm: hx!(
+        "25b8932c0824c8f2962638ec1c6ec99e1b07457bc265278c23064c1d63c61e0417053567ed3a0d6c431f60219bcc5357c4451e2e158a5edb30d23cd1f2e3b267fed87da243fe882ab7ab42deead4eb57d29451d294f6b4d21a6195e8326431c15cab7648"
+    ),
+};
+
+#[cfg(all(feature = "ikeprf", feature = "sha2"))]
+/// `IKEv2` `prf+` (RFC 7296 section 2.13) over `PRF_HMAC_SHA2_256`, a 32-octet key, a 40-octet seed, 100 octets out (four
+/// blocks, the last partial). **No published vector** was found: the expected value is Python `hmac` following section 2.13.
+pub(super) const IKE_PRF_PLUS: IkePrf<'static> = IkePrf {
+    key: hx!("101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"),
+    seed: hx!("404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f6061626364656667"),
+    okm: hx!(
+        "2ebb02edd73e4064c2c803c43a00e53cc20c27ba2e2eaa264d65cbe68e191daf898678ca53d0955e50595ea7cf1d46a1d6c12115904158c98d30bd5f39fb7224d09f103a9e8e5737afbde0421ce8bd8950cb0012a9b8381f5b497c182829afa75c16568b"
+    ),
+};
+
+#[cfg(feature = "dsa")]
+/// DSA verification, 2048/256, SHA-256 of "sample": RFC 6979 appendix A.2.2 (`tests/data/rfc6979_dsa.tsv`), `r || s` of the
+/// RFC, `(p, q, g)` and `y` of the RFC; the digest is Python `hashlib`.
+pub(super) const DSA_VERIFY: DsaVerifyKat<'static> = DsaVerifyKat {
+    p: hx!(
+        "9db6fb5951b66bb6fe1e140f1d2ce5502374161fd6538df1648218642f0b5c48c8f7a41aadfa187324b87674fa1822b0\
+         0f1ecf8136943d7c55757264e5a1a44ffe012e9936e00c1d3e9310b01c7d179805d3058b2a9f4bb6f9716bfe6117c6b5\
+         b3cc4d9be341104ad4a80ad6c94e005f4b993e14f091eb51743bf33050c38de235567e1b34c3d6a5c0ceaa1a0f368213\
+         c3d19843d0b4b09dcb9fc72d39c8de41f1bf14d4bb4563ca28371621cad3324b6a2d392145bebfac748805236f5ca2fe\
+         92b871cd8f9c36d3292b5509ca8caa77a2adfc7bfd77dda6f71125a7456fea153e433256a2261c6a06ed3693797e7995\
+         fad5aabbcfbe3eda2741e375404ae25b"
+    ),
+    q: hx!("f2c3119374ce76c9356990b465374a17f23f9ed35089bd969f61c6dde9998c1f"),
+    g: hx!(
+        "5c7ff6b06f8f143fe8288433493e4769c4d988ace5be25a0e24809670716c613d7b0cee6932f8faa7c44d2cb24523da5\
+         3fbe4f6ec3595892d1aa58c4328a06c46a15662e7eaa703a1decf8bbb2d05dbe2eb956c142a338661d10461c0d135472\
+         085057f3494309ffa73c611f78b32adbb5740c361c9f35be90997db2014e2ef5aa61782f52abeb8bd6432c4dd097bc54\
+         23b285dafb60dc364e8161f4a2a35aca3a10b1c4d203cc76a470a33afdcbdd92959859abd8b56e1725252d78eac66e71\
+         ba9ae3f1dd2487199874393cd4d832186800654760e1e34c09e4d155179f9ec0dc4473f996bdce6eed1cabed8b6f116f\
+         7ad9cf505df0f998e34ab27514b0ffe7"
+    ),
+    y: hx!(
+        "667098c654426c78d7f8201eac6c203ef030d43605032c2f1fa937e5237dbd949f34a0a2564fe126dc8b715c5141802c\
+         e0979c8246463c40e6b6bdaa2513fa611728716c2e4fd53bc95b89e69949d96512e873b9c8f8dfd499cc312882561ade\
+         cb31f658e934c0c197f2c4d96b05cbad67381e7b768891e4da3843d24d94cdfb5126e9b8bf21e8358ee0e0a30ef13fd6\
+         a664c0dce3731f7fb49a4845a4fd8254687972a2d382599c9bac4e0ed7998193078913032558134976410b89d2c171d1\
+         23ac35fd977219597aa7d15c1a9a428e59194f75c721ebcbcfae44696a499afa74e04299f132026601638cb87ab79190\
+         d4a0986315da8eec6561c938996beadf"
+    ),
+    digest: hx!("af2bdbe1aa9b6ec1e2ade1d694f41fc71a831d0268e9891562113d8a62add1bf"),
+    signature: hx!(
+        "eace8bdbbe353c432a795d9ec556c6d021f7a03f42c36e9bc87e4ac7932cc8097081e175455f9247b812b74583e9e94f\
+         9ea79bd640dc962533b0680793a38d53"
+    ),
+};

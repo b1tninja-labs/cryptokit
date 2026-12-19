@@ -8,7 +8,8 @@
 //! `HkdfLabel` structure and `"tls13 "` prefix. RFC 4346 (TLS 1.1) section 5 was not read: the 1.1 function is taken to
 //! be the 1.0 one, which is what its text says in the sources the crate's notes carry, and is unverified here.
 //!
-//! In the FIPS mode these are refused: no self-test for them yet.
+//! In the FIPS mode `prf_tls12` runs its self-test first and takes SHA-256, SHA-384 and SHA-512 only (SP 800-135 Rev. 1
+//! section 4.2.2); `p_hash`, the same function, is gated alike; the TLS 1.0 and 1.1 PRF is refused.
 
 #![allow(
     clippy::doc_markdown,
@@ -20,6 +21,38 @@ use crate::error::Error;
 use crate::hash::Hash;
 use crate::hmac::Hmac;
 
+/// The TLS 1.2 PRF in the FIPS mode: SP 800-135 Rev. 1 section 4.2.2 approves it with HMAC over SHA-256, SHA-384 or
+/// SHA-512, in the context of TLS; IG 10.3.A Note20 asks for its own self-test. The TLS 1.0 and 1.1 PRF (`P_MD5` and
+/// `P_SHA-1`) and any other hash are refused.
+#[allow(
+    clippy::unnecessary_wraps,
+    unused_variables,
+    reason = "without the `fips-mode` feature there is nothing to refuse"
+)]
+fn gate<H: Hash>(secret_len: usize) -> Result<(), Error> {
+    #[cfg(feature = "fips-mode")]
+    {
+        crate::fips::restrict(
+            H::MODULE_HASH.is_some()
+                && matches!((H::OUTPUT_LEN, H::BLOCK_LEN), (32, 64) | (48 | 64, 128)),
+            "FIPS mode: the TLS 1.2 PRF is approved with SHA-256, SHA-384 or SHA-512 (SP 800-135 Rev. 1 section 4.2.2)",
+        )?;
+        crate::fips::restrict(
+            secret_len >= 14,
+            "FIPS mode: the TLS secret is the key of an HMAC, at least 112 bits (SP 800-131A r2 section 10)",
+        )?;
+        crate::fips::require(H::MODULE_HASH.map_or(&[], |hash| hash.0))?;
+        #[cfg(feature = "sha2")]
+        crate::fips::require(crate::fips::needs::TLS12_PRF)?;
+        #[cfg(not(feature = "sha2"))]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: this build has no self-test of the TLS PRF (it needs `sha2`)",
+        )?;
+    }
+    Ok(())
+}
+
 #[allow(
     clippy::unnecessary_wraps,
     reason = "without the `fips-mode` feature there is nothing to refuse"
@@ -28,7 +61,7 @@ fn refuse_in_fips_mode() -> Result<(), Error> {
     #[cfg(feature = "fips-mode")]
     crate::fips::restrict(
         false,
-        "FIPS mode: the TLS PRF has no self-test in this crate yet",
+        "FIPS mode: the TLS 1.0 and 1.1 PRF and P_hash alone are not approved (SP 800-135 Rev. 1 section 4.2)",
     )?;
     Ok(())
 }
@@ -39,9 +72,9 @@ fn refuse_in_fips_mode() -> Result<(), Error> {
 ///
 /// # Errors
 ///
-/// [`Error::Fips`] in the FIPS mode.
+/// [`Error::Fips`] in the FIPS mode, as for [`prf_tls12`].
 pub fn p_hash<H: Hash>(secret: &[u8], seed: &[&[u8]], out: &mut [u8]) -> Result<(), Error> {
-    refuse_in_fips_mode()?;
+    gate::<H>(secret.len())?;
     p_hash_unchecked::<H>(secret, seed, out);
     Ok(())
 }
@@ -73,19 +106,30 @@ fn p_hash_unchecked<H: Hash>(secret: &[u8], seed: &[&[u8]], out: &mut [u8]) {
 ///
 /// # Errors
 ///
-/// [`Error::Fips`] in the FIPS mode.
+/// [`Error::Fips`] in the FIPS mode for a hash other than SHA-256, SHA-384 and SHA-512 of this crate, a secret under 14
+/// octets, or a failed self-test.
 pub fn prf_tls12<H: Hash>(
     secret: &[u8],
     label: &[u8],
     seed: &[&[u8]],
     out: &mut [u8],
 ) -> Result<(), Error> {
-    refuse_in_fips_mode()?;
+    gate::<H>(secret.len())?;
+    prf_tls12_unchecked::<H>(secret, label, seed, out);
+    Ok(())
+}
+
+/// [`prf_tls12`] without the gate of the FIPS mode: for that mode's own self-test.
+pub(crate) fn prf_tls12_unchecked<H: Hash>(
+    secret: &[u8],
+    label: &[u8],
+    seed: &[&[u8]],
+    out: &mut [u8],
+) {
     let mut parts: alloc::vec::Vec<&[u8]> = alloc::vec::Vec::with_capacity(seed.len() + 1);
     parts.push(label);
     parts.extend_from_slice(seed);
     p_hash_unchecked::<H>(secret, &parts, out);
-    Ok(())
 }
 
 /// The TLS 1.0 and 1.1 `PRF (secret, label, seed) = P_MD5 (S1, label + seed) XOR P_SHA-1 (S2, label + seed)` (RFC 2246

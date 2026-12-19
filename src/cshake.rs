@@ -17,8 +17,10 @@
 //! The key goes into the sponge and is wiped with it: the state is overwritten when dropped (best effort, see
 //! [`crate::ct`]) and `finalize_into` wipes it where it is. SP 800-185 section 8.4.1 asks for a KMAC key of at least the
 //! security strength; **the primitive accepts any length** and [`Kmac128::new_under_policy`] applies a policy's
-//! `mac_min_key_len`. In the FIPS mode these types refuse construction (panic), since this crate has no self-test of
-//! them yet (only of SHAKE256).
+//! `mac_min_key_len`. In the FIPS mode these types need no self-test of their own: IG 10.3.A item 3 takes one function of
+//! FIPS 202 or SP 800-185 on the shared Keccak-p permutation as the test of all of them, and that is the SHAKE256 test,
+//! run before the first use and again checked (the error state) when an output is made. KMAC refuses a key under 112 bits
+//! (panics: SP 800-185 section 8.4.1 asks for the security strength; SP 800-131A Rev. 2 section 10 for HMAC).
 
 #![allow(
     clippy::doc_markdown,
@@ -75,10 +77,9 @@ fn pad_to_rate(sponge: &mut Sponge, absorbed: usize, rate: usize) {
 
 /// A sponge started as cSHAKE: the prefix `bytepad (encode_string (N) || encode_string (S), rate)` absorbed.
 fn start(rate: usize, name: &[u8], custom: &[u8]) -> (Sponge, u8) {
+    // IG 10.3.A item 3: one function of FIPS 202 or SP 800-185 on the shared Keccak-p is the self-test of all of them
     #[cfg(feature = "fips-mode")]
-    crate::fips::forbid(
-        "FIPS mode: cSHAKE, KMAC and TupleHash have no self-test in this crate yet",
-    );
+    crate::fips::assert(crate::fips::needs::SHA3);
     let mut sponge = Sponge::new(rate);
     if name.is_empty() && custom.is_empty() {
         return (sponge, SUFFIX_SHAKE);
@@ -94,6 +95,8 @@ fn start(rate: usize, name: &[u8], custom: &[u8]) -> (Sponge, u8) {
 
 /// Pad, permute and fill `out` from `sponge`, then wipe it.
 fn finish_into(sponge: &mut Sponge, suffix: u8, out: &mut [u8]) {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::assert(crate::fips::needs::SHA3);
     sponge.finish(suffix);
     sponge.squeeze(out);
     sponge.wipe();
@@ -160,6 +163,11 @@ macro_rules! cshake_family {
             /// Key a KMAC with `key` (any length, see the module documentation) and the customization string `custom`.
             #[must_use]
             pub fn new(key: &[u8], custom: &[u8]) -> Self {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::forbid_unless(
+                    key.len() >= 14,
+                    "FIPS mode: a KMAC key is at least 112 bits",
+                );
                 let (mut sponge, suffix) = start($rate, b"KMAC", custom);
                 // KMAC always has a name, so it is cSHAKE proper
                 debug_assert_eq!(suffix, SUFFIX_CSHAKE);

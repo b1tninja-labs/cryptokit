@@ -13,7 +13,9 @@
 //! ("Alternative orders for the input data fields may be used"), and the CMAC key-control guard of the notes under each
 //! mode (`K(0)`, `IV = PRF(...)`), which a caller builds from [`Prf`] itself.
 //!
-//! In the FIPS mode every function here is refused: this crate has no self-test for these derivations yet.
+//! In the FIPS mode these run the self-test of SP 800-108 (counter mode, HMAC-SHA-256) first, and take only a PRF of this crate
+//! ([`crate::prf::HmacPrf`] over an approved hash, AES-CMAC): a [`Prf`] from outside is refused (IG 10.3.A item 8 asks for
+//! one mode with one PRF to be tested).
 
 #![allow(
     clippy::doc_markdown,
@@ -47,16 +49,29 @@ impl Layout {
     };
 }
 
+/// In the FIPS mode: only a PRF of this crate (HMAC over an approved hash, AES-CMAC), after its self-tests and that of
+/// the derivation (IG 10.3.A item 8: one mode with one PRF covers the KBKDF).
 #[allow(
     clippy::unnecessary_wraps,
+    unused_variables,
     reason = "without the `fips-mode` feature there is nothing to refuse"
 )]
-fn refuse_in_fips_mode() -> Result<(), Error> {
+pub(crate) fn gate(prf: &impl Prf) -> Result<(), Error> {
     #[cfg(feature = "fips-mode")]
-    crate::fips::restrict(
-        false,
-        "FIPS mode: the SP 800-108 KDFs have no self-test in this crate yet",
-    )?;
+    {
+        crate::fips::restrict(
+            prf.module_prf().is_some(),
+            "FIPS mode: the SP 800-108 KDFs need a PRF of this crate (prf::HmacPrf over an approved hash, or AES-CMAC)",
+        )?;
+        crate::fips::require(prf.module_prf().map_or(&[], |prf| prf.0))?;
+        #[cfg(feature = "sha2")]
+        crate::fips::require(crate::fips::needs::KBKDF)?;
+        #[cfg(not(feature = "sha2"))]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: this build has no self-test of the SP 800-108 KDFs (they need `sha2`)",
+        )?;
+    }
     Ok(())
 }
 
@@ -119,7 +134,18 @@ pub fn counter_mode(
     context: &[u8],
     out: &mut [u8],
 ) -> Result<(), Error> {
-    refuse_in_fips_mode()?;
+    gate(prf)?;
+    counter_mode_unchecked(prf, layout, label, context, out)
+}
+
+/// [`counter_mode`] without the gate of the FIPS mode.
+pub(crate) fn counter_mode_unchecked(
+    prf: &impl Prf,
+    layout: &Layout,
+    label: &[u8],
+    context: &[u8],
+    out: &mut [u8],
+) -> Result<(), Error> {
     if layout.counter_len == 0 {
         return Err(Error::Invalid("counter mode needs a counter"));
     }
@@ -156,7 +182,19 @@ pub fn feedback_mode(
     context: &[u8],
     out: &mut [u8],
 ) -> Result<(), Error> {
-    refuse_in_fips_mode()?;
+    gate(prf)?;
+    feedback_mode_unchecked(prf, layout, iv, label, context, out)
+}
+
+/// [`feedback_mode`] without the gate of the FIPS mode.
+pub(crate) fn feedback_mode_unchecked(
+    prf: &impl Prf,
+    layout: &Layout,
+    iv: &[u8],
+    label: &[u8],
+    context: &[u8],
+    out: &mut [u8],
+) -> Result<(), Error> {
     let h = check(prf);
     if out.len().div_ceil(h) as u64 > u64::from(u32::MAX) {
         return Err(Error::TooLong("KDF output exceeds 2^32 - 1 blocks"));
@@ -200,7 +238,18 @@ pub fn double_pipeline_mode(
     context: &[u8],
     out: &mut [u8],
 ) -> Result<(), Error> {
-    refuse_in_fips_mode()?;
+    gate(prf)?;
+    double_pipeline_mode_unchecked(prf, layout, label, context, out)
+}
+
+/// [`double_pipeline_mode`] without the gate of the FIPS mode.
+pub(crate) fn double_pipeline_mode_unchecked(
+    prf: &impl Prf,
+    layout: &Layout,
+    label: &[u8],
+    context: &[u8],
+    out: &mut [u8],
+) -> Result<(), Error> {
     let h = check(prf);
     if out.len().div_ceil(h) as u64 > u64::from(u32::MAX) {
         return Err(Error::TooLong("KDF output exceeds 2^32 - 1 blocks"));

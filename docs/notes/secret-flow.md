@@ -806,7 +806,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/cts.rs` | secret | 15 | 0 |
 | `src/des.rs` | secret | 14 | 0 |
 | `src/dh.rs` | secret | 102 | 3 |
-| `src/dsa.rs` | secret | 199 | 0 |
+| `src/dsa.rs` | secret | 200 | 0 |
 | `src/ecdsa.rs` | secret | 52 | 0 |
 | `src/ecdsa_binary.rs` | secret | 90 | 0 |
 | `src/gf2m.rs` | secret | 67 | 0 |
@@ -831,13 +831,13 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/gost341194.rs` | secret | 4 | 0 |
 | `src/gostsym.rs` | secret | 101 | 2 |
 | `src/kerberos_camellia.rs` | secret | 50 | 1 |
-| `src/selftest.rs` | public | - | 41 |
+| `src/selftest.rs` | public | - | 47 |
 | `src/hash.rs` | secret | 6 | 1 |
 | `src/hkdf.rs` | secret | 13 | 0 |
 | `src/hybrid.rs` | secret | 122 | 1 |
 | `src/hmac.rs` | secret | 10 | 2 |
-| `src/ikeprf.rs` | secret | 6 | 0 |
-| `src/kbkdf.rs` | secret | 35 | 0 |
+| `src/ikeprf.rs` | secret | 9 | 0 |
+| `src/kbkdf.rs` | secret | 38 | 0 |
 | `src/kerberos.rs` | secret | 112 | 4 |
 | `src/keywrap.rs` | secret | 33 | 2 |
 | `src/lib.rs` | plan | - | 0 |
@@ -859,7 +859,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/p384.rs` | secret | 0 | 0 |
 | `src/p521.rs` | secret | 0 | 0 |
 | `src/pbes.rs` | secret | 19 | 1 |
-| `src/pbkdf2.rs` | secret | 12 | 0 |
+| `src/pbkdf2.rs` | secret | 18 | 0 |
 | `src/pkcs12.rs` | secret | 14 | 0 |
 | `src/policy.rs` | public | - | 0 |
 | `src/prf.rs` | secret | 0 | 0 |
@@ -871,17 +871,17 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/sbox.rs` | secret | 0 | 0 |
 | `src/scrypt.rs` | secret | 32 | 0 |
 | `src/seed.rs` | secret | 6 | 0 |
-| `src/selftest.rs` | public | - | 41 |
+| `src/selftest.rs` | public | - | 47 |
 | `src/sha1.rs` | secret | 1 | 0 |
 | `src/sha2.rs` | secret | 10 | 0 |
 | `src/sha3.rs` | secret | 17 | 0 |
 | `src/slhdsa.rs` | secret | 78 | 2 |
-| `src/sp80056c.rs` | secret | 32 | 0 |
-| `src/sshkdf.rs` | secret | 4 | 0 |
+| `src/sp80056c.rs` | secret | 46 | 0 |
+| `src/sshkdf.rs` | secret | 6 | 0 |
 | `src/streamcipher.rs` | public | - | 0 |
 | `src/streebog.rs` | secret | 10 | 0 |
 | `src/streebog_tables.rs` | public | - | 0 |
-| `src/tlsprf.rs` | secret | 6 | 0 |
+| `src/tlsprf.rs` | secret | 12 | 0 |
 | `src/weier.rs` | secret | 75 | 1 |
 | `src/x25519.rs` | secret | 4 | 0 |
 | `src/x448.rs` | secret | 4 | 0 |
@@ -1196,3 +1196,5 @@ the cache-timing leak of table AES. Each one scans the whole table with masks th
 (`lookup8`, `lookup32`, `lookup_small`), and the linear layer of Kuznyechik is a 128 by 128 bit matrix applied by masks, not
 the log table of the RFC. The justification per cipher is in `docs/notes/constant-time.md` (Block ciphers of round 8). The
 cost is speed, which is listed there. No disassembly was read, so what the optimiser did with the masks is unverified.
+
+Round 10 (2026-12-19), re-read: the branches added to `dsa.rs`, `ikeprf.rs`, `kbkdf.rs`, `pbkdf2.rs`, `sp80056c.rs`, `sshkdf.rs` and `tlsprf.rs` are the FIPS-mode gates (`cfg(fips-mode)`): they test public lengths (salt, key, Z), the identity of the hash or PRF type, and whether a derivation is one-step or two-step; none tests a secret value. The six added `ct::eq` sites of `selftest.rs` compare public test vectors.

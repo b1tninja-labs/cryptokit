@@ -757,8 +757,9 @@ pub fn sign_with_nonce_under_policy(
 
 /// Verifies a raw `r || s` signature over `digest` (RFC 6955 5.3 steps 4 to 9, which is FIPS 186 verification).
 ///
-/// In the FIPS mode this verifies (FIPS 186-5 4 allows it for earlier signatures) after the error-state check only:
-/// no known-answer test gates it, because no DSA test was added to the self-test table.
+/// In the FIPS mode this verifies (FIPS 186-5 4 allows it for earlier signatures) after the DSA verification self-test
+/// (`selftest::Test::DsaVerify`, RFC 6979 appendix A.2.2), and only for the four `(L, N)` pairs of FIPS 186-4 (SP 800-131A
+/// Rev. 2 table 2: 1024/160 is legacy use).
 ///
 /// # Errors
 ///
@@ -766,9 +767,24 @@ pub fn sign_with_nonce_under_policy(
 /// outside `[1, q - 1]` or the signature does not verify.
 pub fn verify(key: &PublicKey, digest: &[u8], signature: &[u8]) -> Result<()> {
     #[cfg(feature = "fips-mode")]
-    crate::fips::require(&[])?;
+    gate(&key.params)?;
+    verify_unchecked(key, digest, signature)
+}
+
+/// [`verify`] without the gate of the FIPS mode: for that mode's own self-test.
+pub(crate) fn verify_unchecked(key: &PublicKey, digest: &[u8], signature: &[u8]) -> Result<()> {
     let h = key.params.digest_to_scalar(digest)?;
     verify_scalar(key, &h, signature)
+}
+
+/// The FIPS mode's checks of a verification: the self-test, and the parameter sizes of FIPS 186-4.
+#[cfg(feature = "fips-mode")]
+fn gate(params: &Parameters) -> Result<()> {
+    crate::fips::restrict(
+        params.is_fips_186_4_size(),
+        "FIPS mode: DSA verifies only the (L, N) pairs of FIPS 186-4 (SP 800-131A Rev. 2 table 2)",
+    )?;
+    crate::fips::require(crate::fips::needs::DSA_VERIFY)
 }
 
 /// [`verify`] for the integer `m < q` itself; see [`sign_integer_with_nonce`].
@@ -778,7 +794,7 @@ pub fn verify(key: &PublicKey, digest: &[u8], signature: &[u8]) -> Result<()> {
 /// As [`verify`]; [`Error::Invalid`] also for `m >= q`.
 pub fn verify_integer(key: &PublicKey, m: &[u8], signature: &[u8]) -> Result<()> {
     #[cfg(feature = "fips-mode")]
-    crate::fips::require(&[])?;
+    gate(&key.params)?;
     let h = Uint::from_be_bytes(m)?;
     if h >= key.params.q {
         return Err(Error::Invalid("dsa message integer is not below q"));

@@ -18,6 +18,14 @@ use crate::hmac::Hmac;
 /// An implementation overwrites what it holds of the key when dropped (best effort, see [`ct`]) and must not leak the
 /// key or the data in an error or a `Debug`.
 pub trait Prf {
+    /// Set by this crate's own PRFs, for the FIPS mode, with the self-tests the PRF rests on; an implementation outside
+    /// the crate cannot set it.
+    #[cfg(feature = "fips-mode")]
+    #[doc(hidden)]
+    fn module_prf(&self) -> Option<crate::fips::ModuleHash> {
+        None
+    }
+
     /// The output size in octets, at most [`MAX_OUTPUT_LEN`].
     fn output_len(&self) -> usize;
 
@@ -41,7 +49,21 @@ impl<H: Hash> HmacPrf<H> {
     }
 }
 
+impl<H: Hash> HmacPrf<H> {
+    /// [`HmacPrf::new`] without the gate of the FIPS mode: for that mode's own self-tests and derivations.
+    pub(crate) fn new_unchecked(key: &[u8]) -> Self {
+        Self {
+            keyed: Hmac::new_unchecked(key),
+        }
+    }
+}
+
 impl<H: Hash> Prf for HmacPrf<H> {
+    #[cfg(feature = "fips-mode")]
+    fn module_prf(&self) -> Option<crate::fips::ModuleHash> {
+        H::MODULE_HASH
+    }
+
     fn output_len(&self) -> usize {
         H::OUTPUT_LEN
     }

@@ -264,3 +264,13 @@ Wycheproof has no GOST or Camellia-Kerberos file.
 | `tests/data/secp256k1_oracle.tsv` | `param`, 28 scalar multiples, 35 ECDH and 35 ECDSA signatures with a given nonce | **our own oracle** (`secp256k1_oracle.py`, same layout as `ec_curves_oracle.tsv`); `G` from `secp256k1_derive_g.py` (RFC 9380, RFC 9591) |
 | RFC 9591 appendix E.5 | five (scalar, compressed point) pairs, held in `tests/ec_curves.rs` | the independent check of `G`: the crate's public key of each scalar is the RFC's point |
 | Project Wycheproof `ecdh_secp256k1*`, `ecdsa_secp256k1_*`, `ecdh_sect283k1` to `ecdh_sect571r1` | **not vendored, not run**: they are in the pin (`UPSTREAM.tsv`) but no copy was available offline, and fetching needs the owner's permission. `manifest/*.tsv` keeps them `excluded` | C2SP/wycheproof `c0cfeee` |
+
+## Round 10 CAST vectors (2026-12-19)
+
+| Constant in `src/selftest/vectors.rs` | Source | Kind |
+|---|---|---|
+| `PBKDF2_SHA256` | Wycheproof `pbkdf2_hmacsha256_test.json` tcId 6 (checked with Python `hashlib.pbkdf2_hmac`) | published |
+| `KBKDF_COUNTER` | RFC 8009 appendix A, Kc | published |
+| `KDF_ONE_STEP` | RFC 7518 appendix C | published |
+| `KDF_TWO_STEP`, `TLS12_PRF`, `IKE_PRF_PLUS` | no published vector found; computed with Python `hmac`/`hashlib` from the specifications (SP 800-56C 5.1 with SP 800-108 4.1; RFC 5246 section 5; RFC 7296 section 2.13) | **independent computation, not a published vector** |
+| `DSA_VERIFY` | RFC 6979 appendix A.2.2 (2048/256, SHA-256, "sample") | published |

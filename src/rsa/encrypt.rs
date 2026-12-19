@@ -38,6 +38,49 @@ fn label_hash<H: RsaHasher>(hasher: &H, alg: HashAlg, label: &[u8]) -> Result<Ve
     }
 }
 
+/// The FIPS mode's rules for RSAES-OAEP (SP 800-56B Rev. 2 sections 6.3, 7.2.2.1 and 5.1; IG D.G, IG 10.3.A `GeneralNote3`
+/// and IG D.G "SP 800-56Brev2 Self-Tests"): the hashes of this crate for `H` and for the MGF, both approved ones, a modulus
+/// of an even number of bits, 2048 or more, and the self-test of the RSA primitive that the operation uses: the public one
+/// (RSA signature verification) to encrypt, the private one (RSA signature generation) to decrypt. IG D.G lets the
+/// signature tests stand for the key transport tests where the same code does the exponentiation, as it does here
+/// (`public_op` and `private_block`), provided they run before the first use of either.
+#[cfg(feature = "fips-mode")]
+fn gate_oaep<H: RsaHasher>(
+    hasher: &H,
+    alg: HashAlg,
+    mgf_alg: HashAlg,
+    modulus_bits: usize,
+    decrypt: bool,
+) -> Result<()> {
+    use crate::fips;
+    fips::restrict(
+        hasher.module_hash().is_some(),
+        "FIPS mode: RSAES-OAEP needs the hashes of this crate (fips::ModuleHasher)",
+    )?;
+    let approved = |alg: HashAlg| {
+        matches!(
+            alg,
+            HashAlg::Sha1 | HashAlg::Sha224 | HashAlg::Sha256 | HashAlg::Sha384 | HashAlg::Sha512
+        )
+    };
+    fips::restrict(
+        approved(alg) && approved(mgf_alg),
+        "FIPS mode: RSAES-OAEP takes SHA-1, SHA-224, SHA-256, SHA-384 or SHA-512 (the hashes of this crate's module hasher)",
+    )?;
+    fips::restrict(
+        modulus_bits >= 2048 && modulus_bits % 2 == 0,
+        "FIPS mode: RSAES-OAEP needs a modulus of an even number of bits, 2048 or more (SP 800-56B Rev. 2 section 6.3)",
+    )?;
+    fips::require(hasher.module_hash().map_or(&[], |hash| hash.0))?;
+    #[cfg(feature = "rsa")]
+    fips::require(if decrypt {
+        fips::needs::RSA_SIGN
+    } else {
+        fips::needs::RSA_VERIFY
+    })?;
+    Ok(())
+}
+
 impl RsaPublicKey {
     /// The longest message [`RsaPublicKey::encrypt_oaep`] takes with the hash `alg`: `k - 2 hLen - 2` (RFC 8017 section
     /// 7.1.1), or `None` when the modulus is too short for that hash.
@@ -62,12 +105,9 @@ impl RsaPublicKey {
         msg: &[u8],
         seed: &[u8],
     ) -> Result<Vec<u8>> {
-        #[cfg(feature = "fips-mode")]
-        crate::fips::restrict(
-            false,
-            "FIPS mode: RSAES-OAEP has no self-test in this crate and is refused",
-        )?;
         check_oaep_hashes(alg, mgf_alg)?;
+        #[cfg(feature = "fips-mode")]
+        gate_oaep(hasher, alg, mgf_alg, self.n.bits(), false)?;
         let hlen = alg.digest_len();
         let Some(max) = self.oaep_max_message_len(alg) else {
             return Err(Error::TooLong(
@@ -171,12 +211,9 @@ impl RsaPrivateKey {
         label: &[u8],
         ct_octets: &[u8],
     ) -> Result<Vec<u8>> {
-        #[cfg(feature = "fips-mode")]
-        crate::fips::restrict(
-            false,
-            "FIPS mode: RSAES-OAEP has no self-test in this crate and is refused",
-        )?;
         check_oaep_hashes(alg, mgf_alg)?;
+        #[cfg(feature = "fips-mode")]
+        gate_oaep(hasher, alg, mgf_alg, self.public.n.bits(), true)?;
         let k = self.public.k;
         let hlen = alg.digest_len();
         if ct_octets.len() != k || k < 2 * hlen + 2 {

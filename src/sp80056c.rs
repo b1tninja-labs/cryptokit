@@ -19,8 +19,11 @@
 //! octets: pass `out.len ()` for the form the standard calls the most efficient (one block of `L` bits).
 //!
 //! Secrets: `Z`, every block `K(i)`, the key-derivation key and the extracted salt block are held in guards that are
-//! wiped on every exit. In the FIPS mode these functions are refused: they are approved functions, but this crate has no
-//! known-answer self-test for them yet.
+//! wiped on every exit. In the FIPS mode these functions run the self-test of their kind first (one-step with a hash, from RFC
+//! 7518 appendix C; two-step with HMAC-SHA-256 and counter-mode expansion, **no published vector**: an independent
+//! computation), after the hash, HMAC or CMAC and SP 800-108 tests under them (IG 10.3.A item 8); they refuse a shared
+//! secret or a salt under 112 bits, and a hash that is not an approved one of this crate. KMAC rests on the SHAKE256
+//! test (IG 10.3.A item 3).
 
 #![allow(
     clippy::doc_markdown,
@@ -41,16 +44,75 @@ use alloc::vec::Vec;
 /// The customization string of the KMAC option, "KDF" (section 4.1, option 3).
 const KMAC_CUSTOM: &[u8] = b"KDF";
 
+/// The inputs the mode takes: the shared secret `Z` and a salt that is an HMAC or KMAC key (empty for the default salt)
+/// of at least 112 bits (SP 800-131A Rev. 2 sections 8 and 10, as for [`crate::hkdf`] and [`crate::hmac`]).
+#[cfg(feature = "fips-mode")]
+fn gate_inputs(z: &[u8], salt: &[u8]) -> Result<(), Error> {
+    crate::fips::restrict(
+        z.len() >= 14,
+        "FIPS mode: the shared secret Z of an SP 800-56C KDF is at least 112 bits",
+    )?;
+    crate::fips::restrict(
+        salt.is_empty() || salt.len() >= 14,
+        "FIPS mode: the salt of an SP 800-56C KDF is a key, at least 112 bits (or empty, the default salt)",
+    )
+}
+
+/// In the FIPS mode, a one-step or two-step derivation (`two_step`) whose hash is `H`: IG 10.3.A item 8 asks for a CAST of
+/// each step's kind, after the hash and HMAC under it.
 #[allow(
     clippy::unnecessary_wraps,
+    unused_variables,
     reason = "without the `fips-mode` feature there is nothing to refuse"
 )]
-fn refuse_in_fips_mode() -> Result<(), Error> {
+fn gate_hash<H: Hash>(z: &[u8], salt: &[u8], two_step: bool) -> Result<(), Error> {
     #[cfg(feature = "fips-mode")]
-    crate::fips::restrict(
-        false,
-        "FIPS mode: the SP 800-56C KDFs have no self-test in this crate yet",
-    )?;
+    {
+        crate::fips::restrict(
+            H::MODULE_HASH.is_some(),
+            "FIPS mode: the SP 800-56C KDFs need an approved hash of this crate",
+        )?;
+        gate_inputs(z, salt)?;
+        crate::fips::require(H::MODULE_HASH.map_or(&[], |hash| hash.0))?;
+        crate::fips::require(if two_step {
+            crate::fips::needs::KDF_TWO_STEP
+        } else {
+            crate::fips::needs::KDF_ONE_STEP
+        })?;
+    }
+    Ok(())
+}
+
+/// [`gate_hash`] for KMAC: the SHA-3 sponge under it has its self-test (IG 10.3.A item 3: one function of FIPS 202 or
+/// SP 800-185 covers the permutation), then the one-step test.
+#[allow(
+    clippy::unnecessary_wraps,
+    unused_variables,
+    reason = "without the `fips-mode` feature there is nothing to refuse"
+)]
+fn gate_kmac(z: &[u8], salt: &[u8]) -> Result<(), Error> {
+    #[cfg(feature = "fips-mode")]
+    {
+        gate_inputs(z, salt)?;
+        crate::fips::require(crate::fips::needs::SHA3)?;
+        crate::fips::require(crate::fips::needs::KDF_ONE_STEP)?;
+    }
+    Ok(())
+}
+
+/// [`gate_hash`] for the two-step form with AES-CMAC.
+#[allow(
+    clippy::unnecessary_wraps,
+    unused_variables,
+    reason = "without the `fips-mode` feature there is nothing to refuse"
+)]
+fn gate_cmac(z: &[u8], salt: &[u8]) -> Result<(), Error> {
+    #[cfg(feature = "fips-mode")]
+    {
+        gate_inputs(z, salt)?;
+        crate::fips::require(crate::fips::needs::CMAC)?;
+        crate::fips::require(crate::fips::needs::KDF_TWO_STEP)?;
+    }
     Ok(())
 }
 
@@ -63,7 +125,6 @@ fn one_step(
     out: &mut [u8],
     mut h: impl FnMut(&[u8; 4], &[u8], &[u8], &mut [u8]),
 ) -> Result<(), Error> {
-    refuse_in_fips_mode()?;
     if out.is_empty() {
         return Err(Error::Invalid(
             "SP 800-56C derives at least one octet (L > 0)",
@@ -91,6 +152,16 @@ fn one_step(
 ///
 /// [`Error::Invalid`] for an empty `out`; [`Error::TooLong`] over `2^32 - 1` blocks; [`Error::Fips`] in the FIPS mode.
 pub fn one_step_hash<H: Hash>(z: &[u8], fixed_info: &[u8], out: &mut [u8]) -> Result<(), Error> {
+    gate_hash::<H>(z, &[], false)?;
+    one_step_hash_unchecked::<H>(z, fixed_info, out)
+}
+
+/// [`one_step_hash`] without the gate of the FIPS mode: for that mode's own self-test.
+pub(crate) fn one_step_hash_unchecked<H: Hash>(
+    z: &[u8],
+    fixed_info: &[u8],
+    out: &mut [u8],
+) -> Result<(), Error> {
     one_step(
         z,
         fixed_info,
@@ -119,6 +190,7 @@ pub fn one_step_hmac<H: Hash>(
     fixed_info: &[u8],
     out: &mut [u8],
 ) -> Result<(), Error> {
+    gate_hash::<H>(z, salt, false)?;
     let zeros = [0u8; MAX_BLOCK_LEN];
     let key = if salt.is_empty() {
         &zeros[..H::BLOCK_LEN]
@@ -165,6 +237,7 @@ pub fn one_step_kmac(
     block_len: usize,
     out: &mut [u8],
 ) -> Result<(), Error> {
+    gate_kmac(z, salt)?;
     let zeros = [0u8; 164];
     let default_len = match variant {
         KmacVariant::Kmac128 => 164,
@@ -260,9 +333,13 @@ fn expand(
     out: &mut [u8],
 ) -> Result<(), Error> {
     match expansion {
-        Expansion::Counter => kbkdf::counter_mode(prf, layout, label, context, out),
-        Expansion::Feedback { iv } => kbkdf::feedback_mode(prf, layout, iv, label, context, out),
-        Expansion::DoublePipeline => kbkdf::double_pipeline_mode(prf, layout, label, context, out),
+        Expansion::Counter => kbkdf::counter_mode_unchecked(prf, layout, label, context, out),
+        Expansion::Feedback { iv } => {
+            kbkdf::feedback_mode_unchecked(prf, layout, iv, label, context, out)
+        }
+        Expansion::DoublePipeline => {
+            kbkdf::double_pipeline_mode_unchecked(prf, layout, label, context, out)
+        }
     }
 }
 
@@ -273,7 +350,12 @@ fn expand(
 ///
 /// [`Error::Fips`] in the FIPS mode.
 pub fn extract_hmac<H: Hash>(salt: &[u8], z: &[u8]) -> Result<crate::hash::Digest, Error> {
-    refuse_in_fips_mode()?;
+    gate_hash::<H>(z, salt, true)?;
+    Ok(extract_hmac_unchecked::<H>(salt, z))
+}
+
+/// [`extract_hmac`] without the gate of the FIPS mode.
+pub(crate) fn extract_hmac_unchecked<H: Hash>(salt: &[u8], z: &[u8]) -> crate::hash::Digest {
     let zeros = [0u8; MAX_BLOCK_LEN];
     let key = if salt.is_empty() {
         &zeros[..H::BLOCK_LEN]
@@ -282,7 +364,7 @@ pub fn extract_hmac<H: Hash>(salt: &[u8], z: &[u8]) -> Result<crate::hash::Diges
     };
     let mut m = Hmac::<H>::new_unchecked(key);
     m.update(z);
-    Ok(m.finalize_wiping_unchecked())
+    m.finalize_wiping_unchecked()
 }
 
 /// The two-step procedure with HMAC for both steps: `KDK = HMAC-hash (salt, Z)`, then the SP 800-108 KDF `expansion` with
@@ -300,8 +382,22 @@ pub fn two_step_hmac<H: Hash>(
     context: &[u8],
     out: &mut [u8],
 ) -> Result<(), Error> {
-    let kdk = extract_hmac::<H>(salt, z)?;
-    let prf = HmacPrf::<H>::new(kdk.as_bytes());
+    gate_hash::<H>(z, salt, true)?;
+    two_step_hmac_unchecked::<H>(z, salt, expansion, layout, label, context, out)
+}
+
+/// [`two_step_hmac`] without the gate of the FIPS mode: for that mode's own self-test.
+pub(crate) fn two_step_hmac_unchecked<H: Hash>(
+    z: &[u8],
+    salt: &[u8],
+    expansion: &Expansion<'_>,
+    layout: &Layout,
+    label: &[u8],
+    context: &[u8],
+    out: &mut [u8],
+) -> Result<(), Error> {
+    let kdk = extract_hmac_unchecked::<H>(salt, z);
+    let prf = HmacPrf::<H>::new_unchecked(kdk.as_bytes());
     drop(kdk);
     expand(&prf, expansion, layout, label, context, out)
 }
@@ -331,6 +427,11 @@ impl core::fmt::Debug for AesCmacPrf {
 }
 
 impl Prf for AesCmacPrf {
+    #[cfg(feature = "fips-mode")]
+    fn module_prf(&self) -> Option<crate::fips::ModuleHash> {
+        Some(crate::fips::ModuleHash(crate::fips::needs::CMAC))
+    }
+
     fn output_len(&self) -> usize {
         16
     }
@@ -358,7 +459,7 @@ pub fn two_step_aes_cmac(
     context: &[u8],
     out: &mut [u8],
 ) -> Result<(), Error> {
-    refuse_in_fips_mode()?;
+    gate_cmac(z, salt)?;
     let zeros = [0u8; 16];
     let key = if salt.is_empty() { &zeros[..] } else { salt };
     let kdk = ct::Secret::new(Cmac::new(crate::aes::Aes::new(key)?)?.mac(z));
