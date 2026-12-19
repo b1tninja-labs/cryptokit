@@ -223,6 +223,16 @@ impl Wipe for alloc::vec::Vec<u64> {
     }
 }
 
+impl Wipe for alloc::vec::Vec<u32> {
+    fn wipe(&mut self) {
+        zeroize_u32(self);
+    }
+    #[cfg(test)]
+    fn is_zero(&self) -> bool {
+        self.iter().all(|&b| b == 0)
+    }
+}
+
 /// Counts, per thread, how many [`Secret`] guards were dropped and how many of those held a non-zero value
 /// when they dropped (an all-zero guard proves nothing about the wipe). Unit tests read the deltas.
 #[cfg(test)]

@@ -141,3 +141,15 @@ anywhere. **Treat it as a documented stub to be completed from the advisory.**
   `Hash::IDENTITY` (hidden), so `Policy::mac_hashes` that allows SHA-256 does not allow BLAKE2s-256. A BLAKE2 size with no
   `HashId` (BLAKE2b-224 shares SHA-512/224's lengths) is "unlisted": allowed only by a policy that allows every hash.
   `tests/policy.rs::a_hash_with_the_lengths_of_another_is_not_taken_for_it` was broken twice by hand; the second mutation (`Unlisted` read as by lengths) survived until the BLAKE2b-224 case was added, and is caught now.
+
+## Added 2026-12-19: memory-hard and legacy-protocol derivations
+
+* The `Alg` and `HashId` sets are `u64` now (the 32-bit set was full). `Alg` gains `Scrypt`, `Argon2`, `Sp80056c`, `Kerberos`,
+  `Ntlm`, `RdpStandardSecurity` and `Pkcs12Kdf`.
+* `Policy::kdf_min_memory_bytes` and `kdf_max_memory_bytes` bound the working memory of scrypt and Argon2; `PERMISSIVE`,
+  `FIPS` and `CNSA2` set 0 and `usize::MAX` (no floor, no ceiling: a deployment sets them). `check_memory_kdf` checks them after
+  `check_kdf`. The primitives set no floor, and `scrypt_bounded` and `argon2_bounded` take a ceiling of their own so that a
+  hostile parameter set is refused before the allocation.
+* The `FIPS` profile removes `Scrypt`, `Argon2`, `Kerberos`, `Ntlm`, `RdpStandardSecurity` and `Pkcs12Kdf` and keeps
+  `Sp80056c`; `fips-mode` refuses all of them anyway because none has a self-test here.
+* No credential appears in a `Debug` or an error (`tests/noleak.rs`, `kdf_keys`).

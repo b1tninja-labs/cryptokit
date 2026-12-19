@@ -743,9 +743,10 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 |---|---|---|---|
 | `src/aead.rs` | public | - | 0 |
 | `src/aes.rs` | secret | 13 | 0 |
+| `src/argon2.rs` | secret | 43 | 0 |
 | `src/aria.rs` | secret | 7 | 0 |
 | `src/bignum.rs` | secret | 148 | 2 |
-| `src/blake2.rs` | secret | 11 | 0 |
+| `src/blake2.rs` | secret | 12 | 0 |
 | `src/blockcipher.rs` | secret | 3 | 0 |
 | `src/bp224r1.rs` | secret | 0 | 0 |
 | `src/bp256r1.rs` | secret | 0 | 0 |
@@ -759,6 +760,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/chacha.rs` | secret | 28 | 1 |
 | `src/cmac.rs` | secret | 21 | 1 |
 | `src/cfb.rs` | secret | 13 | 0 |
+| `src/crc32.rs` | public | 3 | 0 |
 | `src/ecb.rs` | secret | 7 | 0 |
 | `src/gcmsiv.rs` | secret | 29 | 1 |
 | `src/ocb.rs` | secret | 35 | 1 |
@@ -766,7 +768,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/siv.rs` | secret | 40 | 1 |
 | `src/xcbc.rs` | secret | 20 | 1 |
 | `src/cshake.rs` | secret | 17 | 1 |
-| `src/ct.rs` | secret | 13 | 0 |
+| `src/ct.rs` | secret | 14 | 0 |
 | `src/ctr.rs` | secret | 19 | 0 |
 | `src/cts.rs` | secret | 15 | 0 |
 | `src/des.rs` | secret | 14 | 0 |
@@ -787,6 +789,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/hmac.rs` | secret | 10 | 2 |
 | `src/ikeprf.rs` | secret | 6 | 0 |
 | `src/kbkdf.rs` | secret | 35 | 0 |
+| `src/kerberos.rs` | secret | 115 | 4 |
 | `src/keywrap.rs` | secret | 33 | 2 |
 | `src/lib.rs` | plan | - | 0 |
 | `src/kuznyechik.rs` | secret | 18 | 0 |
@@ -800,26 +803,33 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/mlkem.rs` | secret | 54 | 4 |
 | `src/modp.rs` | public | - | 0 |
 | `src/mont.rs` | secret | 21 | 0 |
+| `src/ntlm.rs` | secret | 28 | 0 |
 | `src/p192.rs` | secret | 0 | 0 |
 | `src/p224.rs` | secret | 0 | 0 |
 | `src/p256.rs` | secret | 0 | 0 |
 | `src/p384.rs` | secret | 0 | 0 |
 | `src/p521.rs` | secret | 0 | 0 |
+| `src/pbes.rs` | secret | 19 | 1 |
 | `src/pbkdf2.rs` | secret | 12 | 0 |
+| `src/pkcs12.rs` | secret | 14 | 0 |
 | `src/policy.rs` | public | - | 0 |
 | `src/prf.rs` | secret | 0 | 0 |
 | `src/random.rs` | public | - | 0 |
 | `src/rc2.rs` | secret | 13 | 0 |
 | `src/rc5.rs` | secret | 9 | 0 |
+| `src/rdpsec.rs` | secret | 16 | 0 |
 | `src/rsa.rs` | secret | 159 | 4 |
 | `src/sbox.rs` | secret | 0 | 0 |
+| `src/scrypt.rs` | secret | 32 | 0 |
 | `src/seed.rs` | secret | 6 | 0 |
 | `src/selftest.rs` | public | - | 41 |
 | `src/sha1.rs` | secret | 1 | 0 |
 | `src/sha2.rs` | secret | 10 | 0 |
 | `src/sha3.rs` | secret | 17 | 0 |
 | `src/slhdsa.rs` | secret | 78 | 2 |
+| `src/sp80056c.rs` | secret | 32 | 0 |
 | `src/sshkdf.rs` | secret | 4 | 0 |
+| `src/streamcipher.rs` | public | - | 0 |
 | `src/streebog.rs` | secret | 10 | 0 |
 | `src/streebog_tables.rs` | public | - | 0 |
 | `src/tlsprf.rs` | secret | 6 | 0 |
@@ -839,6 +849,37 @@ the tag comparison is still one `ct::eq`, now over the first `tag.len()` octets 
 public. `J0` for a non-96-bit IV is a function of the public IV and the secret hash subkey: it is overwritten with
 `ct::zeroize` before each return, and the mask `E(K, J0)` stays in a `Secret`. `Hmac::verify_truncated` branches on the
 length of the expected tag (public) and compares with `ct::eq`. `src/policy.rs` holds no secret.
+
+### Review of the key-derivation and legacy-protocol modules (round 8)
+
+`scrypt`, `argon2`, `sp80056c`, `pkcs12`, `pbes`, `kerberos`, `ntlm`, `rdpsec`, `crc32` and `streamcipher` are new; every
+branch site was read. What each does with a secret:
+
+- `scrypt`: the password and salt go only into PBKDF2-HMAC-SHA-256 (already reviewed). `Integerify` reads a word of the
+  working block to pick the next `V[j]`: that index is secret-dependent by design in scrypt (the RFC 7914 construction is
+  a memory-hard function, not a constant-time one); the code does not hide it, and the Salsa20/8 core has no branch or
+  table. The branches are on `N`, `r`, `p` and the output length (public).
+- `argon2`: the same holds for the reference-block index of Argon2d, and for the second half of Argon2id (section 3.4
+  of the RFC chooses data-independent addressing only for the first half of the first two slices, which the code
+  follows); Argon2i has data-independent addressing. The G permutation is add, rotate, xor with no branch or table.
+  The branches are on public parameters, the lane and slice position, and lengths. `Inputs` borrows the caller's
+  password, salt, secret and associated data and has a Debug that prints lengths only.
+- `sp80056c`: the shared secret goes into a hash, HMAC, KMAC or CMAC and into the counter-mode expansion; branches are on
+  the option, the lengths and the counter overflow, all public.
+- `pkcs12`: the password is a `BmpPassword` (wiped, Debug redacted); the diversifier, salt and `I` are repeated into a
+  buffer by length only; the carry in the `+1` addition over `v`-octet blocks is arithmetic, not a branch on a secret
+  octet (`(x + y + c) >> 8`).
+- `pbes`: `pbmac1_pkcs12_verify` compares with one `ct::eq`; the other branches select the PRF by name and check lengths.
+- `kerberos`: n-fold and DR branch on lengths only; the key correction of DES3 `random-to-key` and the weak-key check
+  compare a derived DES key against the 16 weak and semi-weak keys with `ct::eq` over all 16 and OR the results (no early
+  exit), so the other sites counted above are `?` and length checks; the MAC of `decrypt` and `rc4_hmac_decrypt` and the
+  checksum verify are `ct::eq` (the 4 sites counted). The DES and AES primitives are the reviewed ones.
+- `ntlm`, `rdpsec`: key schedules and MACs by composition of reviewed primitives; branches are on mode flags and lengths.
+  The CRC-32 of NTLM signing is a table lookup indexed by the message octet: it runs over the plaintext of a sealed
+  message, so the table access is plaintext-dependent (a cache-timing channel on the plaintext, the same as the CRC-32
+  of the protocol itself); `crc32` is classed public for that reason and the note is here so nobody reads it as a
+  property of the key.
+- `streamcipher` is a trait and holds no state.
 
 ## What `tests/timing.rs` and `tests/constant_time.rs` do and do not show
 

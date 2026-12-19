@@ -299,3 +299,35 @@ first checked against the same library's AES-GCM and AES-CCM. They are different
 **Not read, so not built.** The KTREE and external re-keying of RFC 9189 and RFC 9367 (the section was not read in this
 change). Twofish, Serpent, IDEA, Blowfish and SM4 (GB/T 32907) are not in any served corpus. RC5 with 64-bit words and 16-bit
 words (no vector is served, the RFC defines `w` = 32 only for the algorithm it specifies in detail), and RC4 (above).
+
+## Key derivation and legacy protocol functions (2026-12-19)
+
+Read for `src/scrypt.rs`, `argon2.rs`, `sp80056c.rs`, `pkcs12.rs`, `pbes.rs`, `kerberos.rs`, `ntlm.rs`, `rdpsec.rs`,
+`crc32.rs`, `streamcipher.rs` and `docs/notes/kdf-round8.md`. "Read" means returned by `rfc_read`, `rfc_grep`, `nist_read` or
+`openspecs_read` on that day. "Oracle" means a value computed by an independent Python script (`hashlib`, `zlib`,
+`cryptography`, the OpenSSL command line) from the same text, used only as a differential check and labelled in the tests.
+
+| Document | Read | Used for |
+|---|---|---|
+| RFC 7914 | sections 2 to 8, 11, 12 (the four vectors), 13 | `scrypt` |
+| RFC 9106 | sections 3.1 to 3.4 (H0, H', G, indexing), 5.1 to 5.3 (the three vectors). The order of the reference set `W` is not spelled out in the text; it was confirmed only by the three vectors passing | `argon2` |
+| SP 800-56C rev 2 | sections 4 (one-step) and 5 (two-step); RFC 7518 appendix C (Concat KDF vector) | `sp80056c` |
+| RFC 7292 | appendix B.1 to B.3 and erratum 4356 | `pkcs12` |
+| RFC 8018 | sections 5.1, 5.2, 6.1, 6.2, 7.1, appendix A.2 (PRF names) | `pbes` |
+| RFC 9579, RFC 9879 | RFC 9579 is OBSOLETE (RFC 9879 supersedes it). RFC 9879 section 6 and appendix A.1: the password is UTF-8, not BMPString; the A.1 file verifies and decrypts only that way | `pbes` |
+| SP 800-132 | section 5 (salt 128 bits "shall", iteration count "recommended", key length) | `policy` floors, `docs/notes/kdf-round8.md` |
+| RFC 3961 | sections 5.1 (n-fold, DR, DK), 5.3 (simplified profile), 5.4, 6.3.1 (des3 random-to-key, string-to-key), appendix A.1 (n-fold), A.3 (DR and DK), A.4 (des3 string-to-key) | `kerberos` |
+| RFC 3961 appendix A.4 | the fifth vector writes the G clef as U+1011E; the printed key is reproduced only by U+1D11E (UTF-8 f0 9d 84 9e), as RFC 3962 appendix B does. No verified erratum covers it (`rfc_errata`) | `tests/kerberos.rs::rfc3961_a4_des3_string_to_key` |
+| RFC 3962 | sections 4 to 6 and appendix B (the PBKDF2 and AES key vectors) | `kerberos` |
+| RFC 8009 | sections 3 to 6, appendix A (string-to-key with `saltp`, Kc/Ke/Ki, the encryptions (four per type are in the tests), two checksums, two PRF values) | `kerberos` |
+| RFC 4757 | sections 2 to 5, erratum 2628 (the checksum is over `confounder || data`) and erratum 1646 (`memset (K1 + 7, 0xAB, 9)`); the `"foo"` string-to-key. The RFC's message type `T` is not the key usage number | `kerberos` |
+| SP 800-67 rev 2 | section 3.3.2 (the DES weak and semi-weak keys): the DES specification itself is not served | `kerberos::WEAK_KEYS` |
+| MS-NLMP | sections 3.3.1, 3.3.2, 3.4.3 to 3.4.5, 4.2.1 to 4.2.4. **Not read:** 2.2.2.9.1. Two discrepancies: the 3.4.4.1 pseudocode zeroes `RandomPad` while the 4.2.2.4 example keeps the RC4-encrypted pad (`45 c8 44 e5`), and the code follows the example; the 4.2.3.4 example prints the signing key as derived from `RandomSessionKey` but the printed value derives from the key exchange key (`sign_key (&kk, ..)`) | `ntlm` |
+| RFC 1952 appendix 8 | the CRC-32 (reflected polynomial 0xedb88320); MS-NLMP 4.2.2.4 for the signature | `crc32` |
+| MS-RDPBCGR | sections 5.3.5.1, 5.3.5.2, 5.3.6.1, 5.3.6.1.1, 5.3.6.2, 5.3.7.1, 5.3.7.2. The only numeric example is the 168-to-192-bit key expansion; every other value is oracle data | `rdpsec` |
+| SP 800-232 (Ascon) | searched: the text renders its mathematical symbols as replacement characters, the permutation and the padding rules could not be read, so nothing was built | open row `hash.ascon` |
+| Python `hashlib`, `zlib`, `cryptography`, OpenSSL CLI | oracle only: RDP key and MAC table, PKCS #12 table, PBES1 and PKCS #12 files made by OpenSSL, CRC-32 check values, Argon2id table, Kerberos des3 and AES-SHA1 encryptions and RC4-HMAC | tests named in `docs/vectors.md` |
+
+**Not read, or unverified.** `Uppercase (User)` of NTOWFv2 uses Unicode `to_uppercase`, not the Windows table. The PKCS #12
+`v` of a SHA-3 hash is unverified (the RFC names MD2, MD5, SHA-1 and the SHA-2 family; the block size of the hash is used).
+RFC 6803 (Camellia) and the PRF of the des3 and AES-SHA1 types were not read or built.

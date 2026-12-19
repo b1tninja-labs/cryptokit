@@ -179,6 +179,20 @@ pub enum Alg {
     Magma,
     /// Multilinear Galois Mode (RFC 9058), the AEAD, over any cipher.
     Mgm,
+    /// scrypt (RFC 7914).
+    Scrypt,
+    /// Argon2d, Argon2i and Argon2id (RFC 9106).
+    Argon2,
+    /// The one-step, two-step and Concat key-derivation functions of SP 800-56C and SP 800-56A.
+    Sp80056c,
+    /// The Kerberos encryption and checksum types (RFC 3961, RFC 3962, RFC 4757, RFC 8009): legacy.
+    Kerberos,
+    /// NTLM (MS-NLMP) hashes, responses and session keys: legacy.
+    Ntlm,
+    /// RDP Standard Security key derivation and MAC (MS-RDPBCGR section 5.3): legacy.
+    RdpStandardSecurity,
+    /// The PKCS #12 key and MAC derivation (RFC 7292 appendix B).
+    Pkcs12Kdf,
 }
 
 bit_set! {
@@ -406,6 +420,10 @@ pub struct Policy {
     pub kdf_min_iterations: u64,
     /// The shortest derived key of a password-based derivation, in bytes.
     pub kdf_min_output_len: usize,
+    /// The least working memory of a memory-hard derivation (scrypt, Argon2), in bytes.
+    pub kdf_min_memory_bytes: usize,
+    /// The most working memory of a memory-hard derivation, in bytes: the bound a hostile parameter set meets.
+    pub kdf_max_memory_bytes: usize,
 }
 
 const SHA2_LONG: HashSet = HashSet::of(&[HashId::Sha384, HashId::Sha512]);
@@ -457,6 +475,8 @@ impl Policy {
         kdf_min_salt_len: 0,
         kdf_min_iterations: 0,
         kdf_min_output_len: 0,
+        kdf_min_memory_bytes: 0,
+        kdf_max_memory_bytes: usize::MAX,
     };
 
     /// The input limits that the `fips-mode` feature applies, as data. It mirrors, for the operations that take a
@@ -494,7 +514,13 @@ impl Policy {
             .without(Alg::Rc5)
             .without(Alg::Kuznyechik)
             .without(Alg::Magma)
-            .without(Alg::Mgm),
+            .without(Alg::Mgm)
+            .without(Alg::Scrypt)
+            .without(Alg::Argon2)
+            .without(Alg::Kerberos)
+            .without(Alg::Ntlm)
+            .without(Alg::RdpStandardSecurity)
+            .without(Alg::Pkcs12Kdf),
         sign_hashes: FIPS_SIGN_HASHES,
         verify_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
         mac_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
@@ -522,6 +548,8 @@ impl Policy {
         kdf_min_salt_len: 16,
         kdf_min_iterations: 1000,
         kdf_min_output_len: 14,
+        kdf_min_memory_bytes: 0,
+        kdf_max_memory_bytes: usize::MAX,
     };
 
     /// The CNSA 2.0 algorithm set, **read second-hand and partial**.
@@ -576,6 +604,8 @@ impl Policy {
         kdf_min_salt_len: 0,
         kdf_min_iterations: 0,
         kdf_min_output_len: 0,
+        kdf_min_memory_bytes: 0,
+        kdf_max_memory_bytes: usize::MAX,
     };
 
     /// Whether the algorithm family is allowed at all.
@@ -661,6 +691,32 @@ impl Policy {
         }
         if out_len < self.kdf_min_output_len {
             return Err(Error::Policy("derived key under the policy minimum"));
+        }
+        Ok(())
+    }
+
+    /// [`Policy::check_kdf`] and then the working memory of a memory-hard derivation (scrypt, Argon2): `memory_bytes`
+    /// at least `kdf_min_memory_bytes` and at most `kdf_max_memory_bytes`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] naming the first rule broken.
+    pub const fn check_memory_kdf(
+        &self,
+        alg: Alg,
+        salt_len: usize,
+        iterations: u64,
+        out_len: usize,
+        memory_bytes: usize,
+    ) -> Result<()> {
+        if let Err(e) = self.check_kdf(alg, salt_len, iterations, out_len) {
+            return Err(e);
+        }
+        if memory_bytes < self.kdf_min_memory_bytes {
+            return Err(Error::Policy("working memory under the policy minimum"));
+        }
+        if memory_bytes > self.kdf_max_memory_bytes {
+            return Err(Error::Policy("working memory over the policy maximum"));
         }
         Ok(())
     }

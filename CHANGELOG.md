@@ -57,6 +57,18 @@
 - `policy`: `Alg::{Camellia, Aria, Seed, Rc2, Cast128, Rc5, Kuznyechik, Magma, Mgm}` (refused by `Policy::FIPS`), and the
   `AlgSet` bitset is now 64 bits wide (it was full at 32). Each new cipher has `new_under_policy`. `fips-mode` refuses all nine.
 
+- **Key derivation and legacy protocol functions** (round 8, `docs/notes/kdf-round8.md`): `scrypt` (RFC 7914), `argon2`
+  (RFC 9106), `sp80056c` (one-step, two-step, Concat KDF), `pkcs12` (RFC 7292 appendix B), `pbes` (PBES1, PBES2 and PBMAC1
+  helpers without ASN.1, RFC 8018 and RFC 9879), `crc32`; the legacy `kerberos` (RFC 3961, 3962, 8009, 4757), `ntlm`
+  (MS-NLMP) and `rdpsec` (MS-RDPBCGR 5.3), which are in `full` only. RC4 is not in the crate: `streamcipher::StreamCipher` is
+  the trait the caller implements. Each module has its feature, its `tests/<name>.rs` and ROADMAP rows; Ascon, Camellia
+  for Kerberos and the des3 and AES-SHA1 PRF are open rows.
+- `policy`: the bit sets are `u64`; `Alg::{Scrypt, Argon2, Sp80056c, Kerberos, Ntlm, RdpStandardSecurity, Pkcs12Kdf}`,
+  `Policy::{kdf_min_memory_bytes, kdf_max_memory_bytes}` and `check_memory_kdf`. The `FIPS` profile refuses all of them but
+  `Sp80056c`. `fips-mode` refuses every new function (none has a self-test).
+- `ct`: `Wipe for Vec<u32>` moved from `scrypt` to `ct`; `blake2::Blake2b<64>::new_with_runtime_output_len` (crate-private)
+  for the Argon2 hash H'.
+
 - **Hashes and derivations protocols use** (owner rule of 2026-12-16, each its own feature, on by default except the legacy
   two): `md4` and `md2` (legacy, in `full` only; RFC 1320 and RFC 1319 with its erratum 555); `blake2` (RFC 7693,
   `Blake2b<NN>` and `Blake2s<NN>` for any output length, keyed, implementing `Hash`); `pbkdf2` (PBKDF2 over any `Hash`

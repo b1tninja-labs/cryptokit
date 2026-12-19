@@ -18,8 +18,8 @@ include = ["/src/**/*", "/README.md", "/LICENSE", "/Cargo.toml"]
 # `--all-features`: without the legacy features their tests are not built.
 [features]
 # SHA-1 and MD5 are legacy and never on by default (AGENTS.md invariant 9).
-default = ["sha2", "sha3", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "ctr", "camellia", "aria", "seed", "kuznyechik", "magma", "mgm", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "slhdsa", "streebog", "gost3410"]
-full = ["sha1", "sha2", "sha3", "md5", "md4", "md2", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "des", "camellia", "aria", "seed", "rc2", "cast128", "rc5", "kuznyechik", "magma", "mgm", "ctr", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "bignum", "rsa", "ffdh", "dsa", "x25519", "ed25519", "ed448", "ecc", "ecc-p192", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "slhdsa", "streebog", "gost3410", "selftest"]
+default = ["sha2", "sha3", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "ctr", "camellia", "aria", "seed", "kuznyechik", "magma", "mgm", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "sp80056c", "pbes", "pkcs12", "slhdsa", "streebog", "gost3410"]
+full = ["sha1", "sha2", "sha3", "md5", "md4", "md2", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "des", "camellia", "aria", "seed", "rc2", "cast128", "rc5", "kuznyechik", "magma", "mgm", "ctr", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "bignum", "rsa", "ffdh", "dsa", "x25519", "ed25519", "ed448", "ecc", "ecc-p192", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "sp80056c", "pbes", "pkcs12", "kerberos", "ntlm", "rdpsec", "slhdsa", "streebog", "gost3410", "selftest"]
 sha1 = []
 sha2 = []
 sha3 = []
@@ -102,6 +102,18 @@ streebog = []
 gost3410 = ["ecc", "streebog", "hmac"]
 # SLH-DSA (FIPS 205): the SHA-2 sets need HMAC for PRF_msg.
 slhdsa = ["hmac", "sha2", "sha3"]
+# Round 8 (KDFs and Windows/Kerberos legacy): scrypt (RFC 7914) over PBKDF2-HMAC-SHA-256, Argon2 (RFC 9106) over BLAKE2b, CRC-32 (the one
+# MS-NLMP signing uses), SP 800-56C and Concat KDFs, PBES1/PBES2/PBMAC1 parameter helpers, the PKCS #12 derivation. Kerberos
+# (RFC 3961 ff.), NTLM (MS-NLMP) and RDP Standard Security (MS-RDPBCGR 5.3) are legacy: in `full`, never in `default`.
+scrypt = ["pbkdf2", "sha2"]
+argon2 = ["blake2"]
+crc32 = []
+sp80056c = ["kbkdf", "cshake", "cmac", "sha2"]
+pbes = ["pbkdf2", "sha2"]
+pkcs12 = ["hmac", "sha2"]
+kerberos = ["hmac", "sha1", "sha2", "md4", "md5", "aes", "des", "cts", "cmac", "pbkdf2"]
+ntlm = ["hmac", "md4", "md5", "des", "crc32"]
+rdpsec = ["sha1", "md5", "hmac"]
 # Known-answer self-tests of the enabled algorithms and a latched error state. Not on by default.
 selftest = []
 # Opt-in gating on those self-tests, entered at run time with `cryptokit::fips::enable`. It is NOT a FIPS 140-3

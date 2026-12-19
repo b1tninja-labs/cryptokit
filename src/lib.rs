@@ -17,6 +17,8 @@ extern crate alloc;
 pub mod aead;
 #[cfg(feature = "aes")]
 pub mod aes;
+#[cfg(feature = "argon2")]
+pub mod argon2;
 #[cfg(feature = "aria")]
 pub mod aria;
 #[cfg(feature = "bignum")]
@@ -59,6 +61,8 @@ pub mod cfb;
 pub mod chacha;
 #[cfg(feature = "cmac")]
 pub mod cmac;
+#[cfg(feature = "crc32")]
+pub mod crc32;
 #[cfg(feature = "cshake")]
 pub mod cshake;
 pub mod ct;
@@ -103,6 +107,8 @@ pub mod hmac;
 pub mod ikeprf;
 #[cfg(feature = "kbkdf")]
 pub mod kbkdf;
+#[cfg(feature = "kerberos")]
+pub mod kerberos;
 #[cfg(feature = "kw")]
 pub mod keywrap;
 #[cfg(feature = "kuznyechik")]
@@ -134,6 +140,8 @@ pub mod modp;
     feature = "ed448"
 ))]
 mod mont;
+#[cfg(feature = "ntlm")]
+pub mod ntlm;
 #[cfg(feature = "ocb")]
 pub mod ocb;
 #[cfg(feature = "ofb")]
@@ -148,8 +156,12 @@ pub mod p256;
 pub mod p384;
 #[cfg(feature = "ecc")]
 pub mod p521;
+#[cfg(feature = "pbes")]
+pub mod pbes;
 #[cfg(feature = "pbkdf2")]
 pub mod pbkdf2;
+#[cfg(feature = "pkcs12")]
+pub mod pkcs12;
 pub mod policy;
 #[cfg(feature = "prf")]
 pub mod prf;
@@ -158,6 +170,8 @@ pub mod random;
 pub mod rc2;
 #[cfg(feature = "rc5")]
 pub mod rc5;
+#[cfg(feature = "rdpsec")]
+pub mod rdpsec;
 #[cfg(feature = "rsa")]
 pub mod rsa;
 #[cfg(any(
@@ -170,6 +184,8 @@ pub mod rsa;
     feature = "rc2"
 ))]
 mod sbox;
+#[cfg(feature = "scrypt")]
+pub mod scrypt;
 #[cfg(feature = "seed")]
 pub mod seed;
 #[cfg(feature = "selftest")]
@@ -191,6 +207,10 @@ pub mod streebog;
 #[cfg(feature = "streebog")]
 #[rustfmt::skip]
 mod streebog_tables;
+#[cfg(feature = "sp80056c")]
+pub mod sp80056c;
+#[cfg(any(feature = "kerberos", feature = "ntlm", feature = "rdpsec"))]
+pub mod streamcipher;
 #[cfg(feature = "tlsprf")]
 pub mod tlsprf;
 #[cfg(feature = "ecc")]

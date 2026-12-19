@@ -381,6 +381,96 @@ enum Class {
 /// `the_inventory_covers_every_public_type_that_holds_octets` until it is added here with a class.
 const INVENTORY: &[(&str, &str, Class, &str)] = &[
     (
+        "argon2.rs",
+        "Inputs",
+        Class::Public,
+        "borrows the caller's password, salt, secret and associated data and owns none of them; its Debug prints the lengths only (tests/argon2.rs)",
+    ),
+    (
+        "kerberos.rs",
+        "Key",
+        Class::Secret,
+        "a Kerberos base key, derived key, DR or DK output or an rc4-hmac key",
+    ),
+    (
+        "kerberos.rs",
+        "UsageKeys",
+        Class::Secret,
+        "the Kc, Ke and Ki of one key usage",
+    ),
+    (
+        "ntlm.rs",
+        "Key",
+        Class::Secret,
+        "an NT hash, response key, session base key, key exchange key, signing or sealing key",
+    ),
+    (
+        "ntlm.rs",
+        "ResponseV2",
+        Class::Secret,
+        "the NTLMv2 responses and the session base key, which is a key",
+    ),
+    (
+        "pbes.rs",
+        "Pbes1KeyIv",
+        Class::Secret,
+        "the DES or RC2 key and the IV of a password-based encryption",
+    ),
+    (
+        "pbes.rs",
+        "Pbkdf2Params",
+        Class::Public,
+        "the PBKDF2-params of an AlgorithmIdentifier, which are in the file: a borrowed salt, a count, a length and a PRF name",
+    ),
+    (
+        "pbes.rs",
+        "Prf",
+        Class::Public,
+        "the name of a PBKDF2 pseudorandom function",
+    ),
+    (
+        "pkcs12.rs",
+        "BmpPassword",
+        Class::Secret,
+        "a password in the PKCS #12 encoding",
+    ),
+    (
+        "rdpsec.rs",
+        "FipsKeys",
+        Class::Secret,
+        "the Triple DES keys and the HMAC key of the FIPS variant of RDP Standard Security",
+    ),
+    (
+        "rdpsec.rs",
+        "Key",
+        Class::Secret,
+        "a session, MAC or HMAC key of RDP Standard Security",
+    ),
+    (
+        "rdpsec.rs",
+        "KeyStrength",
+        Class::Public,
+        "the negotiated key strength, 40, 56 or 128 bits",
+    ),
+    (
+        "rdpsec.rs",
+        "SessionKeys",
+        Class::Secret,
+        "the MAC key and the two RC4 keys of RDP Standard Security",
+    ),
+    (
+        "sp80056c.rs",
+        "AesCmacPrf",
+        Class::Secret,
+        "the keyed AES-CMAC of the SP 800-56C two-step expansion",
+    ),
+    (
+        "sp80056c.rs",
+        "KmacVariant",
+        Class::Public,
+        "the name of KMAC128 or KMAC256",
+    ),
+    (
         "dh.rs",
         "SecretKey",
         Class::Secret,
@@ -1554,6 +1644,7 @@ fn no_secret_in_debug_or_error() {
     mldsa_keys(&mut cov);
     gost_keys(&mut cov);
     slhdsa_keys(&mut cov);
+    kdf_keys(&mut cov);
 
     // Every entry that holds a secret was built and looked at.
     let mut unexercised = Vec::new();
@@ -1566,6 +1657,82 @@ fn no_secret_in_debug_or_error() {
         unexercised.is_empty(),
         "classified Secret but never exercised: {unexercised:?}"
     );
+}
+
+/// The key-derivation and legacy-protocol modules: every key they return is built from marked inputs and its
+/// `Debug` is looked at, and so is every error they provoke.
+fn kdf_keys(cov: &mut Coverage) {
+    use cryptokit::sha1::Sha1;
+    use cryptokit::{kerberos, ntlm, pbes, pkcs12, rdpsec};
+    let k16: [u8; 16] = arr(150);
+    let k24 = marked(151, 24);
+    let cr: [u8; 32] = arr(152);
+    let sr: [u8; 32] = arr(153);
+    let marks: Marks = vec![
+        ("k16", &k16),
+        ("k24", &k24),
+        ("client random", &cr),
+        ("server random", &sr),
+    ];
+    // Kerberos
+    let key = kerberos::Key::new(&k16);
+    assert_debug_clean("kerberos::Key", &key, &marks);
+    let u = kerberos::usage_keys(kerberos::Enctype::Aes128CtsSha1, &key, 3).unwrap();
+    assert_debug_clean("kerberos::UsageKeys", &u, &marks);
+    assert_debug_clean("kerberos derived key", &u.ke, &marks);
+    cov.hit("kerberos.rs", "Key");
+    cov.hit("kerberos.rs", "UsageKeys");
+    for e in [
+        kerberos::usage_keys(kerberos::Enctype::Aes256CtsSha1, &key, 3).unwrap_err(),
+        kerberos::decrypt(
+            kerberos::Enctype::Aes128CtsSha1,
+            &key,
+            3,
+            &[0u8; 40],
+            &[0u8; 16],
+        )
+        .unwrap_err(),
+        kerberos::aes_dk(&kerberos::Key::new(&k24), &k16).unwrap_err(),
+    ] {
+        assert_error_clean("kerberos error", &e, &marks);
+    }
+    // NTLM
+    let nt = ntlm::ntowf_v1("zq7-Xv#Lm2kdQ");
+    assert_debug_clean("ntlm::Key", &nt, &marks);
+    let r = ntlm::response_v2(&nt, &nt, &[1; 8], &[2; 8], &[0; 8], &k16);
+    assert_debug_clean("ntlm::ResponseV2", &r, &marks);
+    cov.hit("ntlm.rs", "Key");
+    cov.hit("ntlm.rs", "ResponseV2");
+    let e = ntlm::lmowf_v1(&k24).unwrap_err();
+    assert_error_clean("ntlm lmowf", &e, &marks);
+    // RDP Standard Security
+    let s =
+        rdpsec::session_keys(rdpsec::Side::Client, &cr, &sr, rdpsec::KeyStrength::Bits128).unwrap();
+    assert_debug_clean("rdpsec::SessionKeys", &s, &marks);
+    assert_debug_clean("rdpsec::Key", &s.mac_key, &marks);
+    let f = rdpsec::fips_keys(rdpsec::Side::Server, &cr, &sr).unwrap();
+    assert_debug_clean("rdpsec::FipsKeys", &f, &marks);
+    cov.hit("rdpsec.rs", "SessionKeys");
+    cov.hit("rdpsec.rs", "Key");
+    cov.hit("rdpsec.rs", "FipsKeys");
+    // PKCS #12 and PBES
+    let pw = b"zq7-Xv#Lm2kdQ";
+    let bmp = pkcs12::BmpPassword::new("zq7-Xv#Lm2kdQ");
+    assert_debug_clean("pkcs12::BmpPassword", &bmp, &[("password", pw)]);
+    cov.hit("pkcs12.rs", "BmpPassword");
+    let ki = pbes::pbes1_key_iv::<Sha1>(pw, &[9; 8], 2).unwrap();
+    assert_debug_clean(
+        "pbes::Pbes1KeyIv",
+        &ki,
+        &[("password", pw), ("key", ki.key()), ("iv", ki.iv())],
+    );
+    cov.hit("pbes.rs", "Pbes1KeyIv");
+    let e = pbes::pbes1_key_iv::<Sha1>(pw, &[9; 7], 2).unwrap_err();
+    assert_error_clean("pbes salt", &e, &[("password", pw)]);
+    // SP 800-56C
+    let prf = cryptokit::sp80056c::AesCmacPrf::new(&k16).unwrap();
+    assert_debug_clean("sp80056c::AesCmacPrf", &prf, &marks);
+    cov.hit("sp80056c.rs", "AesCmacPrf");
 }
 
 // ------------------------------------------------------------------ zeroised on drop
@@ -1586,6 +1753,16 @@ enum Wipe {
 use Wipe::{Drop as Own, Via, ViaGeneric};
 
 const WIPES: &[(&str, &str, Wipe)] = &[
+    ("kerberos.rs", "Key", Via("ct.rs", "Secret")),
+    ("kerberos.rs", "UsageKeys", ViaGeneric("ct.rs", "Secret")),
+    ("ntlm.rs", "Key", Via("ct.rs", "Secret")),
+    ("ntlm.rs", "ResponseV2", ViaGeneric("ct.rs", "Secret")),
+    ("pbes.rs", "Pbes1KeyIv", Via("ct.rs", "Secret")),
+    ("pkcs12.rs", "BmpPassword", Via("ct.rs", "Secret")),
+    ("rdpsec.rs", "FipsKeys", ViaGeneric("ct.rs", "Secret")),
+    ("rdpsec.rs", "Key", Via("ct.rs", "Secret")),
+    ("rdpsec.rs", "SessionKeys", ViaGeneric("ct.rs", "Secret")),
+    ("sp80056c.rs", "AesCmacPrf", ViaGeneric("ct.rs", "Secret")),
     ("xmss.rs", "PrivateKey", ViaGeneric("xmss.rs", "Secret")),
     ("lms.rs", "LevelSeed", Via("lms.rs", "Secret")),
     ("lms.rs", "HssPrivateKey", ViaGeneric("lms.rs", "Secret")),

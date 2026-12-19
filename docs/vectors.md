@@ -202,3 +202,19 @@ Everything but the oracle sets is a published value read through `primarysource`
 | CAST-128 padded keys | same test | 2 | **Oracle**: Python `cryptography` 46.0.7 over OpenSSL |
 | RC5-32/R/b | `tests/blockciphers.rs::rfc2040_section_9`, `rfc2040_two_block_cbc` | 27 single-block vectors and the CBC-Pad example as two-block CBC | RFC 2040 section 9 |
 | Camellia, SEED, CAST-128 in ECB, CBC, CTR, CMAC, GCM, CCM | `tests/data/oracle_blockciphers_modes.tsv` | 151 rows (100 over Camellia and SEED, 51 over CAST-128 where the modes apply) | **Oracle, not published** (see `docs/sources.md`): Python `cryptography` 46.0.7 over OpenSSL for ECB, CBC, CMAC; the rest built from its ECB |
+
+## Key derivation and legacy protocol functions (2026-12-19)
+
+Wycheproof has no scrypt, Argon2, PKCS #12, SP 800-56C, Kerberos, NTLM or RDP file in the manifest, so none is run.
+
+| Function | Test | Cases | Source |
+|---|---|---|---|
+| scrypt | `tests/scrypt.rs` | RFC 7914 section 12 vectors 1 to 3, vector 4 and section 13 under `--ignored`, an oracle table | RFC 7914; oracle: Python `hashlib.scrypt` |
+| Argon2d, Argon2i, Argon2id | `tests/argon2.rs` | the three RFC 9106 vectors, an Argon2id oracle table (tags to 1024 octets, kept as SHA-256) | RFC 9106 section 5; oracle: `cryptography` 46.0.7 (OpenSSL Argon2id) |
+| SP 800-56C, Concat KDF | `tests/sp80056c.rs` | RFC 7518 appendix C; hash, HMAC and SHA-1 tables, KMAC and two-step checked as compositions | RFC 7518; oracle: `cryptography` 46.0.7 (`ConcatKDFHash`, `ConcatKDFHMAC`) |
+| PKCS #12 | `tests/pkcs12.rs` | the "Beavis" BMP password, files made by OpenSSL (MAC with SHA-1, SHA-256, SHA-512; 3DES key and IV), a ten-row table | RFC 7292; oracle: OpenSSL |
+| PBES1, PBES2, PBMAC1 | `tests/pbes.rs` | RFC 9879 appendix A.1 (PBMAC1 tag, two PBES2 decryptions), PBES1 files made by OpenSSL | RFC 9879; oracle: OpenSSL |
+| CRC-32 | `tests/crc32.rs` | MS-NLMP 4.2.2.4, `0xcbf43926` and three more | MS-NLMP; oracle: `zlib` |
+| Kerberos | `tests/kerberos.rs` | RFC 3961 A.1 (11 n-folds), A.3 (9 DR and DK), A.4 (5 des3); RFC 3962 B (7 string-to-key, 2 key sizes); RFC 8009 A (string-to-key, 6 derived keys, 8 encryptions of the 4 per type, 2 checksums, 2 PRF); des3 and AES-SHA1 simplified profile (12 oracle rows, 3 checksums); RFC 4757 `"foo"`, 2 encryptions, 1 checksum (oracle) | the RFCs; oracle: an independent Python implementation that first reproduces A.1 and A.3 |
+| NTLM | `tests/ntlm.rs` | every MS-NLMP 4.2 value for v1, v1 with extended session security, v2 and the GSS_WrapEx signatures | MS-NLMP |
+| RDP Standard Security | `tests/rdpsec.rs` | 40, 56 and 128-bit keys, the plain and salted MAC, two key updates, the FIPS keys and MAC | MS-RDPBCGR (key expansion example); oracle: `hashlib` for the rest |

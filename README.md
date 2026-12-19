@@ -12,6 +12,12 @@ what you need with `default-features = false`.
 One feature per primitive. Everything except the legacy `sha1`, `md5`, `des`, `rc2`, `cast128` and `rc5` and the self-tests is on by default; take
 only what you need with `default-features = false`.
 
+Password and key derivation (features `scrypt`, `argon2`, `sp80056c`, `pbes`, `pkcs12` and `crc32`, all on by default):
+scrypt (RFC 7914), Argon2d/i/id (RFC 9106), the SP 800-56C one-step, two-step and Concat KDFs, the PBES1, PBES2 and PBMAC1 key
+derivations without ASN.1 (RFC 8018, RFC 9879) and the PKCS #12 derivation (RFC 7292). The Windows and Kerberos functions
+(features `kerberos`, `ntlm`, `rdpsec`) are legacy, in `full` only, and take their RC4 from the caller through
+`streamcipher::StreamCipher`; the crate has no RC4. See `docs/notes/kdf-round8.md`.
+
 Block cipher modes are generic over `cryptokit::blockcipher::BlockCipher` (AES; with `des`, DES and Triple DES): `cbc`,
 `ctr`, `cmac`, `ccm`, `keywrap` (feature `kw`) and `cts`; `ecb`, `cfb`, `ofb`, `xcbc`, `ocb`, `siv` and `gcm-siv` (OCB, SIV, GCM-SIV and XCBC are not approved; the FIPS mode refuses them), and `gcm::Gmac`. DES is legacy and constant time by bitslicing (one pass costs 6 us for one block and 10 us for 64, see
 

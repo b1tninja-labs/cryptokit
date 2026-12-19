@@ -1155,3 +1155,59 @@ fn ocb_siv_gcm_siv_and_xcbc_are_refused_and_gmac_follows_gcm() {
         &mut data,
     ));
 }
+
+/// The key-derivation and legacy-protocol modules of round 8. None has a self-test in this crate and none is an
+/// approved construction (scrypt, Argon2, PKCS #12, Kerberos, NTLM, RDP Standard Security), or it has none yet
+/// (SP 800-56C), so each entry point says so in the mode. The PBES helpers are refused through PBKDF1 and PBKDF2.
+#[test]
+fn scrypt_argon2_sp80056c_pkcs12_pbes_and_the_legacy_protocols_in_the_mode() {
+    use cryptokit::argon2::{Inputs, Variant};
+    use cryptokit::sha1::Sha1;
+    use cryptokit::{argon2, kerberos, ntlm, pbes, pkcs12, rdpsec, scrypt, sp80056c};
+
+    let _ = enter();
+    let mut out = [0u8; 32];
+    refused(scrypt::scrypt(
+        b"pw",
+        b"salt",
+        &scrypt::Params::new(16, 1, 1).unwrap(),
+        &mut out,
+    ));
+    refused(argon2::argon2(
+        Variant::Argon2id,
+        &Inputs {
+            password: b"pw",
+            salt: b"saltsalt",
+            secret: b"",
+            associated_data: b"",
+        },
+        &argon2::Params::new(8, 1, 1).unwrap(),
+        &mut out,
+    ));
+    refused(sp80056c::one_step_hash::<Sha256>(b"z", b"info", &mut out));
+    refused(sp80056c::concat_kdf::<Sha256>(b"z", b"info", &mut out));
+    refused(pkcs12::derive::<Sha1>(
+        pkcs12::ID_KEY,
+        b"pw",
+        b"salt",
+        1,
+        &mut out,
+    ));
+    refused(pbes::pbes1_key_iv::<Sha1>(b"pw", &[1; 8], 1000));
+    refused(kerberos::des3_string_to_key(b"pw", b"salt"));
+    refused(kerberos::rc4_hmac_string_to_key("pw"));
+    refused(rdpsec::session_keys(
+        rdpsec::Side::Client,
+        &[1; 32],
+        &[2; 32],
+        rdpsec::KeyStrength::Bits128,
+    ));
+    refused(rdpsec::fips_keys(rdpsec::Side::Client, &[1; 32], &[2; 32]));
+    // NTLM is built on MD4 and DES, which panic in the mode
+    panics("NTOWFv1", || ntlm::ntowf_v1("pw"));
+    refused(ntlm::lmowf_v1(b"PW"));
+    // the policy says the same before the call
+    assert!(kerberos::check_policy(&cryptokit::policy::Policy::FIPS).is_err());
+    assert!(ntlm::check_policy(&cryptokit::policy::Policy::FIPS).is_err());
+    assert!(rdpsec::check_policy(&cryptokit::policy::Policy::FIPS).is_err());
+}

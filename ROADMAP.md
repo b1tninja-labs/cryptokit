@@ -156,6 +156,28 @@ document; the section citations travel with the moved code and are recorded in `
 | [ok] | `vectors.tlskit`: every vector set `tlskit` runs for a moved module runs here before `tlskit` deletes its copy | `tlskit` `tests/data` | `tests/vectors.rs::tlskit_vector_sets_carried` |
 | [ok] | `vectors.drift`: a scheduled check reports upstream changes to the pinned vectors | `tlskit` `wycheproof-drift.yml` | `tests/vectors.rs::drift_check_names_the_pinned_commit` |
 
+## Key derivation and legacy protocol functions (round 8, `docs/notes/kdf-round8.md`)
+
+| Status | Obligation | Anchor | Test |
+|---|---|---|---|
+| [ok] | `kdf.scrypt`: scrypt over PBKDF2-HMAC-SHA-256 with a memory bound and a `Policy` floor and ceiling (feature `scrypt`) | RFC 7914 sections 6, 8, 11, 12 | `tests/scrypt.rs::rfc7914_vector_3` |
+| [ok] | `kdf.argon2`: Argon2d, Argon2i and Argon2id with the secret value and associated data (feature `argon2`) | RFC 9106 sections 3 and 5.1 to 5.3 | `tests/argon2.rs::rfc9106_argon2id` |
+| [ok] | `kdf.sp800_56c`: one-step (hash, HMAC, KMAC), two-step (HMAC, AES-CMAC) and the Concat KDF (feature `sp80056c`) | SP 800-56C rev 2 section 4 and 5; RFC 7518 appendix C | `tests/sp80056c.rs::rfc7518_appendix_c` |
+| [ok] | `kdf.pkcs12`: the PKCS #12 key, IV and MAC derivation and the MAC (feature `pkcs12`) | RFC 7292 appendix B | `tests/pkcs12.rs::bmp_password_beavis` |
+| [ok] | `kdf.pbes2`: PBES1 key and IV, PBES2 and PBMAC1 parameter helpers, no ASN.1 (feature `pbes`) | RFC 8018 6; RFC 9879 appendix A | `tests/pbes.rs::rfc9879_a1_pbmac1` |
+| [ok] | `kdf.crc32`: CRC-32 of NTLM signing (feature `crc32`) | RFC 1952 appendix 8; MS-NLMP 4.2.2.4 | `tests/crc32.rs::ms_nlmp_example` |
+| [ok] | `kerberos.nfold_dr_dk`: n-fold, DR and DK of RFC 3961 and the des3 `random-to-key` (feature `kerberos`, legacy) | RFC 3961 5.1, 6.3.1, appendix A.1, A.3 | `tests/kerberos.rs::rfc3961_a3_dr_dk` |
+| [ok] | `kerberos.string_to_key`: des3, AES-SHA1 and AES-SHA2 string-to-key | RFC 3961 A.4; RFC 3962 appendix B; RFC 8009 4 | `tests/kerberos.rs::rfc3962_string_to_key` |
+| [ok] | `kerberos.aes_sha2`: the encryption, checksum and PRF of the AES-SHA2 types | RFC 8009 appendix A | `tests/kerberos.rs::rfc8009_encryption_checksum_prf` |
+| [ok] | `kerberos.simplified_profile`: encryption and checksum of des3 and AES-SHA1 (oracle data) | RFC 3961 5.3; RFC 3962 | `tests/kerberos.rs::oracle_simplified_profile` |
+| [ok] | `kerberos.rc4_hmac`: RC4-HMAC with a caller-supplied stream cipher | RFC 4757 with errata 2628 and 1646 | `tests/kerberos.rs::rc4_hmac` |
+| [open] | `kerberos.camellia`: Camellia types of RFC 6803 (Camellia is another agent's work) | RFC 6803 | `tests/round8_open.rs::kerberos_camellia` |
+| [open] | `kerberos.simplified_prf`: the PRF of the des3 and AES-SHA1 types | RFC 3961 5.3; RFC 3962 | `tests/round8_open.rs::kerberos_simplified_prf` |
+| [ok] | `ntlm.v1_v2`: the one-way functions, responses, session and key exchange keys, signing and sealing keys, MAC (feature `ntlm`, legacy) | MS-NLMP 3.3, 3.4, 4.2 | `tests/ntlm.rs::v2_values_and_wrap_ex` |
+| [ok] | `rdp.standard_security`: the session keys, MAC, key update and the FIPS variant (feature `rdpsec`, legacy) | MS-RDPBCGR 5.3.5, 5.3.6, 5.3.7 | `tests/rdpsec.rs::non_fips_keys_mac_and_update` |
+| [ok] | `policy.round8`: the new `Alg` variants, the memory knobs and the FIPS profile refusals | `docs/notes/policy.md` | `tests/fips_mode.rs::scrypt_argon2_sp80056c_pkcs12_pbes_and_the_legacy_protocols_in_the_mode` |
+| [open] | `hash.ascon`: Ascon-Hash256, XOF128, CXOF128 and AEAD128 (the served text of SP 800-232 loses its symbols) | SP 800-232 | `tests/round8_open.rs::ascon` |
+
 ## Open decisions for the owner
 
 - **D1, the breaking change.** Decided 2026-12-12 by the owner: `tlskit` goes to 0.2.0 and depends on this crate

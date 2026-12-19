@@ -287,6 +287,23 @@ blake2!(
     ct::zeroize_u32
 );
 
+impl Blake2b<64> {
+    /// A BLAKE2b state whose parameter block says an output of `nn` octets (1 to 64) chosen at run time; the digest it
+    /// finishes with has 64 octets, of which the first `nn` are the BLAKE2b-`8nn` value. Argon2's variable-length H'
+    /// (RFC 9106 section 3.3) needs lengths that are not known when the code is compiled.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "nn is at most 64, checked by the caller and by the assert"
+    )]
+    pub(crate) fn new_with_runtime_output_len(nn: usize) -> Self {
+        assert!((1..=64).contains(&nn), "BLAKE2b output length out of range");
+        let mut s = Self::new();
+        s.h = IV_B;
+        s.h[0] ^= 0x0101_0000 ^ (nn as u64);
+        s
+    }
+}
+
 impl<const NN: usize> Blake2b<NN> {
     const fn policy_id() -> Option<HashId> {
         match NN {
