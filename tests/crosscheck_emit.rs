@@ -10,8 +10,14 @@
 //!
 //! The result of the last run is recorded in `docs/notes/crosscheck-pk.md`. Without the variable each test returns at once.
 
-#![allow(clippy::pedantic, dead_code, unused_imports)]
-
+#![allow(clippy::pedantic)]
+#![allow(
+    dead_code,
+    unused_variables,
+    unused_mut,
+    unused_imports,
+    reason = "built under feature subsets: the parts for an absent feature are unused"
+)]
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -223,7 +229,7 @@ fn emit_mldsa() {
 }
 
 /// The elliptic curves: cryptokit's keys, ECDSA signatures (explicit nonce) and ECDH secrets, for `ossl_ec_oracle.py back`.
-#[cfg(feature = "ecc")]
+#[cfg(all(feature = "ecc", feature = "sha2"))]
 #[test]
 #[ignore = "writes a file for the OpenSSL check; needs CRYPTOKIT_XCHECK_DIR"]
 fn emit_ec() {

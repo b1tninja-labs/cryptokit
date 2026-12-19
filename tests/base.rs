@@ -1,7 +1,7 @@
 //! The rows of `ROADMAP.md` for `ct`, `error` and `random`.
 //!
-//! The `ct` cases are ported from `tlskit` 3e0632a `tests/ct.rs` and `tests/audit_hash.rs`; the `Display` case from
-//! `tests/error.rs`. The timing behaviour of `ct` is a documented limit of `src/ct.rs`, not something a test can show:
+//! The `ct` cases are ported from `tlskit` 3e0632a `tests/base.rs` and `tests/audit_hash.rs`; the `Display` case from
+//! `tests/base.rs`. The timing behaviour of `ct` is a documented limit of `src/ct.rs`, not something a test can show:
 //! these tests pin the logical behaviour.
 
 use cryptokit::ct;

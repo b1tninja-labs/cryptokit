@@ -7,7 +7,7 @@
 //! constant-time claim for secret data beyond what `hmac::Hmac` needs: the compression function is
 //! data-independent (no branch or table index on the input), which is what HMAC-MD5 over a secret key requires, but
 //! nothing was measured. The algorithm is read from RFC 1321 section 3 and the reference implementation of its
-//! appendix A; the vectors are its section A.5 (`docs/notes/legacy-tls.md`).
+//! appendix A; the vectors are its section A.5 (`tlskit`'s `docs/notes/legacy-tls.md`).
 //!
 //! The length is appended low-order octet first (RFC 1321 section 3.2), unlike the SHA family, so this module keeps
 //! its own block buffer rather than [`crate::hash`]'s big-endian one.

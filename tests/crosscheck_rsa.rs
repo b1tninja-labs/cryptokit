@@ -7,7 +7,7 @@
 //! `tests/data/ossl_rsa.tsv` is ORACLE DATA made by `tests/data/ossl_rsa_oracle.py`; this test reads only it and needs no
 //! OpenSSL. The keys are loaded as CRT keys (`from_components_be_bytes`, which checks that `n = p q` and that the
 //! exponents agree) and as `(n, e, d)` with the factors recovered, and `check_pair` must hold. The earlier table
-//! `rsa_ext_oracle.tsv` (tests/rsa_ext.rs) has MGF1 equal to the hash. The other direction (cryptokit signs and encrypts,
+//! `rsa_ext_oracle.tsv` (`tests/rsa_ext.rs`) has `MGF1` equal to the hash. The other direction (cryptokit signs and encrypts,
 //! OpenSSL verifies and decrypts) is `tests/crosscheck_emit.rs` plus `ossl_rsa_oracle.py back`, run by hand, result in
 //! `docs/notes/crosscheck-pk.md`.
 #![cfg(all(
@@ -19,7 +19,13 @@
     feature = "md5"
 ))]
 #![allow(clippy::pedantic)]
-
+#![allow(
+    dead_code,
+    unused_variables,
+    unused_mut,
+    unused_imports,
+    reason = "built under feature subsets: the parts for an absent feature are unused"
+)]
 #[path = "common/rsa_hashes.rs"]
 mod hashes;
 

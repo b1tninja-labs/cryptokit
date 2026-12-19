@@ -1,7 +1,7 @@
 //! ML-DSA (FIPS 204, the Module-Lattice-Based Digital Signature Standard), all three parameter sets: ML-DSA-44,
 //! ML-DSA-65 and ML-DSA-87, first-party, `no_std` with `alloc`.
 //!
-//! Everything is read from FIPS 204 (`docs/notes/mldsa.md`): the parameter sets of Table 1 and the sizes of Table 2,
+//! Everything is read from FIPS 204 (`docs/notes/pq.md`): the parameter sets of Table 1 and the sizes of Table 2,
 //! the external functions of section 5 (`KeyGen`, `Sign`, `Verify`, `HashML-DSA.Sign` and `Verify`), the internal functions
 //! of section 6 (Algorithms 6, 7 and 8), the encodings of section 7 (Algorithms 9 to 28), the sampling of section 7.3,
 //! the rounding and hint functions of section 7.4, the NTT of section 7.5 and Appendix A (Montgomery arithmetic). The
@@ -21,7 +21,7 @@
 //! * [`PreHash`] names the pre-hash functions of `HashML-DSA` (section 5.4) with their DER-encoded OIDs.
 //!
 //! The pure interface is the one a protocol should use ("In general, the 'pure' ML-DSA version is preferred", section
-//! 5.4). `HashML-DSA` is **not** permitted by the CNSA 2.0 profiles (`docs/notes/cnsa2.md`) and is implemented because it
+//! 5.4). `HashML-DSA` is **not** permitted by the CNSA 2.0 profiles (`tlskit`'s `docs/notes/cnsa2.md`) and is implemented because it
 //! is part of FIPS 204; the external-mu interface is allowed.
 //!
 //! # Constant time and secrets
@@ -34,7 +34,7 @@
 //! loop (section 6.2: each attempt "either produces a valid signature or an invalid signature whose release would leak
 //! information about the private key"), which the standard treats as public once a signature is released, the number of
 //! attempts, and the accept or reject decision of the two rejection samplers `RejBoundedPoly` (secret seed) and
-//! `RejNTTPoly` (public seed); the discarded samples are independent of the accepted ones. `docs/notes/mldsa.md` states
+//! `RejNTTPoly` (public seed); the discarded samples are independent of the accepted ones. `docs/notes/pq.md` states
 //! the argument. Verification works on public data and is variable time only where the data are public. The secret
 //! types ([`MlDsaKey`] and every intermediate vector of key generation and signing) are wiped on drop, best effort
 //! (`ct`), and have a `Debug` that prints no octet.
@@ -51,6 +51,41 @@
 //! let public = PublicKey::from_bytes(key.public_key().as_bytes()).unwrap();
 //! public.verify(b"message", b"", &sig).unwrap();
 //! assert!(public.verify(b"other", b"", &sig).is_err());
+//! ```
+//!
+//!
+//! <!-- example: mldsa acvp keygen 44 -->
+//! # Example: a published key pair and hedged signing
+//!
+//! The seed of NIST ACVP `ML-DSA-keyGen-FIPS204` test case 1 (ML-DSA-44) expands to the public key that ACVP publishes
+//! (compared by its SHA3-256 here; the key is 1312 octets). [`MlDsaKey::sign`] takes the caller's randomness as a closure
+//! for the hedged form of FIPS 204 Algorithm 2.
+//!
+//! ```
+//! use cryptokit::mldsa::{MlDsaKey, ParameterSet};
+//! use cryptokit::sha3::sha3_256;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let seed: [u8; 32] = hex("0B12FA1C4D28BC2EE27D7973AE400991B26C7D97497B4F4EEF66D2D945BDD22B").try_into().unwrap();
+//! let key = MlDsaKey::from_seed(ParameterSet::MlDsa44, &seed);
+//! assert_eq!(
+//!     sha3_256(key.public_key().as_bytes()).to_vec(),
+//!     hex("4452b9fcddbaabd86e515527daab8fc61f328c61320c45f3d1d0f795c66b9ba9")
+//! );
+//!
+//! let mut fill = |out: &mut [u8]| {
+//!     out.fill(0x5a); // a demonstration only: NOT a random source
+//!     Ok(())
+//! };
+//! let signature = key.sign(b"message", b"context", &mut fill).unwrap();
+//! key.public_key().verify(b"message", b"context", &signature).unwrap();
+//! assert!(key.public_key().verify(b"message", b"other context", &signature).is_err());
 //! ```
 //!
 //! # Not built
@@ -333,7 +368,7 @@ impl ParameterSet {
             .find(|p| p.public_key_len() == len)
     }
 
-    /// The last octet of the OID `2.16.840.1.101.3.4.3.n` of the algorithm: 17, 18 or 19 (RFC 9881, `docs/notes/mldsa.md`).
+    /// The last octet of the OID `2.16.840.1.101.3.4.3.n` of the algorithm: 17, 18 or 19 (RFC 9881, `docs/notes/pq.md`).
     #[must_use]
     pub fn oid_arc(self) -> u8 {
         match self {
@@ -796,7 +831,7 @@ fn expand_a(rho: &[u8; 32], k: usize, l: usize) -> Result<Vector> {
 ///
 /// The accept decision for each half-octet depends on the secret XOF output: a rejected half-octet is discarded and the
 /// accepted ones are uniform on the accepted set whatever was rejected, so the time reveals nothing about the
-/// coefficients (`docs/notes/mldsa.md`). The coefficient itself is computed without a branch.
+/// coefficients (`docs/notes/pq.md`). The coefficient itself is computed without a branch.
 fn rej_bounded_poly(seed: &Secret<[u8; 66]>, eta: i32, out: &mut Poly) -> Result<()> {
     let mut h = Shake256::new();
     h.absorb(&seed[..]);
@@ -1340,7 +1375,7 @@ fn verify_core(p: &Params, pk: &[u8], mu: &[u8; 64], sig: &[u8]) -> Result<()> {
 ///
 /// Algorithm 4 prints SHA-256, SHA-512 and SHAKE128 and says it "may be used with other hash functions or XOFs"; the
 /// others are the approved functions of FIPS 180-4 and FIPS 202 whose OIDs are `2.16.840.1.101.3.4.2.n`
-/// (`docs/notes/mldsa.md`). A XOF is used with its standard output length: 256 bits for SHAKE128 (Algorithm 4, step 19)
+/// (`docs/notes/pq.md`). A XOF is used with its standard output length: 256 bits for SHAKE128 (Algorithm 4, step 19)
 /// and 512 bits for SHAKE256.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PreHash {

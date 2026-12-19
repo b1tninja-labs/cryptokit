@@ -43,6 +43,60 @@
 //! the partial sums and the re-encrypted ciphertext). The overwrite is best effort, as everywhere in this crate
 //! (`crate::ct`): values moved, held in registers or spilled by the compiler are not reached
 //! (`docs/notes/secret-flow.md`).
+//!
+//! <!-- example: mlkem acvp keygen 768 -->
+//! # Example
+//!
+//! Key generation, encapsulation and decapsulation of ML-KEM-768. The randomness is the caller's: the `Counter` below is a
+//! demonstration source and **not** secure; use the operating system's generator. The first part is a known-answer check:
+//! the seed `(d, z)` of NIST ACVP `ML-KEM-keyGen-FIPS203` test case 26 (ML-KEM-768) expands to the keys that ACVP
+//! publishes, shown here by the SHA3-256 of each (the keys are 1184 and 2400 octets).
+//!
+//! ```
+//! use cryptokit::mlkem::{ParameterSet, decapsulate, encapsulate, generate, generate_from_seed};
+//! use cryptokit::random::{Random, RandomError};
+//! use cryptokit::sha3::sha3_256;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! // ACVP, ML-KEM-768, tcId 26: the published seed and the SHA3-256 of the published keys.
+//! let d: [u8; 32] = hex("662F991D44C84D2580DD89393968EC2DDD33B905195C3596EC5293CD714F78CB").try_into().unwrap();
+//! let z: [u8; 32] = hex("C843F5583D31B7593C28859DA3A127764D124352B6A7CC5B87D74FFC22894E05").try_into().unwrap();
+//! let (ek, dk) = generate_from_seed(ParameterSet::MlKem768, &d, &z);
+//! assert_eq!(sha3_256(ek.as_bytes()).to_vec(), hex("fc9cb40f71a8c3d42287012fa224bba234ce4ca619b72a9a5641e610ebb871e5"));
+//! assert_eq!(sha3_256(dk.as_bytes()).to_vec(), hex("9a9ad7b1d349aebd64272a4a9a7deca30d83b4be65ce0468f87295025bfb4def"));
+//!
+//! // The real flow: a source of randomness supplied by the caller.
+//! struct Counter(u8);
+//!
+//! impl Random for Counter {
+//!     fn fill(&mut self, out: &mut [u8]) -> Result<(), RandomError> {
+//!         for b in out.iter_mut() {
+//!             self.0 = self.0.wrapping_mul(37).wrapping_add(11);
+//!             *b = self.0; // a demonstration only: NOT a random source
+//!         }
+//!         Ok(())
+//!     }
+//! }
+//!
+//! let mut rng = Counter(1);
+//! let (ek, dk) = generate(ParameterSet::MlKem768, &mut rng).unwrap();
+//! let (ciphertext, sent) = encapsulate(&ek, &mut rng).unwrap();
+//! let received = decapsulate(&dk, &ciphertext).unwrap();
+//! assert_eq!(sent.as_bytes(), received.as_bytes());
+//!
+//! // A ciphertext that was not made for this key does not fail: it decapsulates to an unrelated secret (implicit
+//! // rejection), so the caller cannot learn from an error whether it was well formed.
+//! let mut tampered = ciphertext.clone();
+//! tampered[0] ^= 1;
+//! let other = decapsulate(&dk, &tampered).unwrap();
+//! assert_ne!(sent.as_bytes(), other.as_bytes());
+//! ```
 
 #![allow(clippy::cast_possible_truncation)] // every narrowing cast is on a value whose range is argued beside it
 #![allow(clippy::many_single_char_names)] // FIPS 203's own names: A, s, e, y, t, u, v, m, r, c, d, z, p

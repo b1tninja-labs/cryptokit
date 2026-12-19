@@ -22,6 +22,48 @@
 //! current x86-64 and `AArch64` cores; not guaranteed by Rust). There is no table indexed by the hash subkey `H`,
 //! no branch on key, data or tag bits. The tag comparison is constant time.
 //! The nonce must never repeat under one key; this type cannot enforce it (SP 800-38D section 8).
+//!
+//! <!-- example: gcm rfc7714 16.1.1 -->
+//! # Example
+//!
+//! AES-128-GCM sealing and opening in place, with the vector of RFC 7714 section 16.1.1 (an SRTP packet: the header is the
+//! additional data). The tag is checked before any octet is decrypted, and a failure leaves the buffer as it was.
+//!
+//! ```
+//! use cryptokit::aead::Aead;
+//! use cryptokit::gcm::Aes128Gcm;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let key = hex("000102030405060708090a0b0c0d0e0f");
+//! let nonce = hex("51753c6580c2726f20718414");
+//! let aad = hex("8040f17b8041f8d35501a0b2");
+//! let plaintext = hex("47616c6c696120657374206f6d6e69732064697669736120696e207061727465732074726573");
+//! let ciphertext = hex("f24de3a3fb34de6cacba861c9d7e4bcabe633bd50d294e6f42a5f47a51c7d19b36de3adf8833");
+//! let tag = hex("899d7f27beb16a9152cf765ee4390cce");
+//!
+//! let gcm = Aes128Gcm::new(&key).unwrap();
+//! let mut buf = plaintext.clone();
+//! let mut got_tag = [0u8; 16];
+//! gcm.seal_detached(&nonce, &aad, &mut buf, &mut got_tag).unwrap();
+//! assert_eq!(buf, ciphertext);
+//! assert_eq!(got_tag.to_vec(), tag);
+//!
+//! gcm.open_detached(&nonce, &aad, &mut buf, &tag).unwrap();
+//! assert_eq!(buf, plaintext);
+//!
+//! // Any change to the data, the additional data or the tag is one error.
+//! let mut forged = ciphertext.clone();
+//! forged[0] ^= 1;
+//! assert!(gcm.open_detached(&nonce, &aad, &mut forged, &tag).is_err());
+//! ```
+//!
+//! The nonce must never repeat under one key; the type cannot enforce that (SP 800-38D section 8).
 
 use crate::{aead::Aead, aes::Aes, blockcipher::BlockCipher, ct, error::Error};
 use alloc::boxed::Box;

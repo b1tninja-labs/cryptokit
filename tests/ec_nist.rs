@@ -1,4 +1,4 @@
-//! P-256 and P-384 key, validation and ECDH tests. Vector sources are listed in tlskit 3e0632a docs/notes/ec.md.
+//! P-256 and P-384 key, validation and ECDH tests. Vector sources are listed in tlskit 3e0632a docs/notes/ec-curves.md.
 #![cfg(all(feature = "ecc", feature = "hmac", feature = "sha2"))]
 // Test code: pedantic style lints (literal separators on copied vectors, short names from the specifications,
 // narrowing casts on small test values) add noise without catching defects here, so they are allowed for this

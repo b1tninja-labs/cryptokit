@@ -13,6 +13,36 @@
 //! count, the lengths and nothing else. In the FIPS mode PBKDF2 runs its self-test first (SP 800-132 approves it over an
 //! approved hash) and refuses a salt under 128 bits and a key under 112 (SP 800-132 sections 5.1 and 5), or a hash that
 //! is not this crate's own approved one; PBKDF1 is refused (not approved).
+//!
+//! <!-- example: pbkdf2 rfc7914 11 -->
+//! # Example
+//!
+//! PBKDF2-HMAC-SHA-256 with the first vector of RFC 7914 section 11 (password `passwd`, salt `salt`, one iteration, 64
+//! octets). The example needs the `sha2` feature as well. Real passwords want far more iterations; the policy layer can
+//! refuse a count that is too low (`crate::policy`).
+//!
+//! ```
+//! # #[cfg(feature = "sha2")]
+//! # {
+//! use cryptokit::pbkdf2::pbkdf2;
+//! use cryptokit::sha2::Sha256;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let mut dk = [0u8; 64];
+//! pbkdf2::<Sha256>(b"passwd", b"salt", 1, &mut dk).unwrap();
+//! assert_eq!(
+//!     dk.to_vec(),
+//!     hex("55ac046e56e3089fec1691c22544b605 f94185216dde0465e68b9d57c20dacbc
+//!          49ca9cccf179b645991664b39d77ef31 7c71b845b1e30bd509112041d3a19783")
+//! );
+//! # }
+//! ```
 
 #![allow(
     clippy::doc_markdown,

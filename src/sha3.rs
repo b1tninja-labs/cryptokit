@@ -1,7 +1,7 @@
 //! SHA-3 and the SHAKE extendable-output functions (FIPS 202): KECCAK-p[1600, 24], the sponge, SHA3-224, SHA3-256,
 //! SHA3-384, SHA3-512, SHAKE128 and SHAKE256.
 //!
-//! Everything is read from FIPS 202 (`docs/notes/sha3.md`): the lane layout of section 3.1.2, the five step mappings of
+//! Everything is read from FIPS 202 (`tlskit`'s `docs/notes/sha3.md`): the lane layout of section 3.1.2, the five step mappings of
 //! sections 3.2.1 to 3.2.5, KECCAK-p[b, nr] of section 3.3 (Algorithm 7, here with `nr = 24`, which is `KECCAK-f[1600]`),
 //! the sponge of section 4 (Algorithm 8), pad10*1 of section 5.1 (Algorithm 9) and the suffixes of section 6 with the
 //! padded bytes of Appendix B.2, Table 6. The round constants (Algorithms 5 and 6) and the rotation offsets (Algorithm 2,
@@ -29,6 +29,44 @@
 //! on the data; the only data-dependent control flow is the position within the rate block and the input and output
 //! lengths, which are public. The sponge holds secrets in ML-KEM and ML-DSA (seeds, keys), so every state is overwritten
 //! on drop (best effort, [`ct`]), `Debug` prints no state, and a squeezed [`Xof`] is wiped like a hash.
+//!
+//! <!-- example: sha3 abc -->
+//! # Example
+//!
+//! SHA3-256 of `abc` and a 32-octet SHAKE128 output (the message of the FIPS 202 examples), one-shot and incremental.
+//!
+//! ```
+//! use cryptokit::sha3::{Sha3_256, Shake128, sha3_256, shake128};
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let want = hex("3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+//! assert_eq!(sha3_256(b"abc").to_vec(), want);
+//!
+//! let mut h = Sha3_256::new();
+//! h.update(b"a");
+//! h.update(b"bc");
+//! assert_eq!(h.finalize().to_vec(), want);
+//!
+//! // SHAKE128 is an extendable-output function: ask for as much as you need, in pieces if you like.
+//! let mut whole = [0u8; 32];
+//! shake128(b"abc", &mut whole);
+//! let mut xof = {
+//!     let mut s = Shake128::new();
+//!     s.absorb(b"abc");
+//!     s.finalize_xof()
+//! };
+//! let (mut first, mut second) = ([0u8; 10], [0u8; 22]);
+//! xof.squeeze(&mut first);
+//! xof.squeeze(&mut second);
+//! assert_eq!([&first[..], &second[..]].concat(), whole.to_vec());
+//! assert_eq!(whole[..4].to_vec(), hex("5881092d"));
+//! ```
 
 use crate::ct;
 use core::fmt;

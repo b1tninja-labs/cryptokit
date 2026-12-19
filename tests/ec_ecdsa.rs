@@ -1,4 +1,4 @@
-//! ECDSA tests over P-256 and P-384. Vector sources are listed in tlskit 3e0632a docs/notes/ec.md.
+//! ECDSA tests over P-256 and P-384. Vector sources are listed in tlskit 3e0632a docs/notes/ec-curves.md.
 #![cfg(all(feature = "ecc", feature = "hmac", feature = "sha2"))]
 // Test code: pedantic style lints (literal separators on copied vectors, short names from the specifications,
 // narrowing casts on small test values) add noise without catching defects here, so they are allowed for this

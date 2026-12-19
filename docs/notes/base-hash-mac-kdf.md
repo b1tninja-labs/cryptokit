@@ -7,16 +7,16 @@ Modules `ct`, `error`, `random`, `hash`, `sha1`, `sha2`, `sha3`, `md5`, `hmac`, 
 
 | `tlskit` file | Here |
 |---|---|
-| `tests/ct.rs`, the `ct` tests of `tests/audit_hash.rs` | `tests/base.rs::ct` |
-| `tests/error.rs` | `tests/base.rs::error` |
+| `tests/base.rs`, the `ct` tests of `tests/audit_hash.rs` | `tests/base.rs::ct` |
+| `tests/base.rs` | `tests/base.rs::error` |
 | `tests/hash.rs` | `tests/common/base_hash_mac_kdf_sha.rs`, run by `tests/hash.rs::sha1` and `::sha2` |
-| `tests/sha3.rs`, `tests/data/sha3_oracle.txt` | `tests/common/base_hash_mac_kdf_sha3.rs`, run by `tests/hash.rs::sha3` |
-| `tests/md5.rs` | `tests/common/base_hash_mac_kdf_md5.rs`, run by `tests/hash.rs::md5` |
-| `tests/hmac.rs` | `tests/common/base_hash_mac_kdf_hmac.rs`, run by `tests/hash.rs::hmac` |
-| `tests/hkdf.rs` | `tests/common/base_hash_mac_kdf_hkdf.rs`, run by `tests/hash.rs::hkdf` |
+| `tests/hash.rs`, `tests/data/sha3_oracle.txt` | `tests/common/base_hash_mac_kdf_sha3.rs`, run by `tests/hash.rs::sha3` |
+| `tests/hash.rs` | `tests/common/base_hash_mac_kdf_md5.rs`, run by `tests/hash.rs::md5` |
+| `tests/hash.rs` | `tests/common/base_hash_mac_kdf_hmac.rs`, run by `tests/hash.rs::hmac` |
+| `tests/hash.rs` | `tests/common/base_hash_mac_kdf_hkdf.rs`, run by `tests/hash.rs::hkdf` |
 | `tests/audit_hash.rs` | `tests/audit_hash.rs`; `for_each_hash` now includes MD5 |
 | `tests/hash_speed.rs` | `tests/hash_speed.rs` (the two CBC tests need `aes`) |
-| HMAC and HKDF of `tests/wycheproof.rs` | `tests/wycheproof_hmac_hkdf.rs` |
+| HMAC and HKDF of `tlskit`'s `tests/wycheproof.rs` | `tests/wycheproof_hmac_hkdf.rs` |
 
 Added: HMAC-MD5, RFC 2202 section 2 (read through `primarysource` `rfc_read`, `RFC2202§2`; `docs/sources.md` needs the
 line); an assertion that a block-sized key is not hashed; the `base.error` and `base.random` tests.
@@ -25,10 +25,10 @@ line); an assertion that a block-sized key is not hashed; the `base.error` and `
 
 The TLS alert, the HKDF labels and the TLS 1.2 PRF did not move.
 
-- `tests/error.rs`: `alert_code_points_match_the_rfc_9846_enumeration`,
+- `tests/base.rs`: `alert_code_points_match_the_rfc_9846_enumeration`,
   `every_octet_round_trips_and_unlisted_ones_are_unknown`, `only_close_notify_and_user_canceled_are_closure_alerts`, and
   the `Error::Alert` assertion of `error_text_names_the_rule_and_nothing_else`.
-- `tests/hkdf.rs`: `expand_label_encoding_and_limits`, `derive_secret_sha384_has_hash_length`. In
+- `tests/hash.rs`: `expand_label_encoding_and_limits`, `derive_secret_sha384_has_hash_length`. In
   `rfc8448_key_schedule` the published values are kept, but `derive_secret`, `derive_secret_from_messages` and
   `expand_label` are replaced by `expand` over an `HkdfLabel` assembled in the test, so the assertions that those three
   agree are gone.

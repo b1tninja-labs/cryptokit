@@ -1,4 +1,4 @@
-//! X25519 tests. Vector sources are listed in tlskit 3e0632a docs/notes/ec.md.
+//! X25519 tests. Vector sources are listed in tlskit 3e0632a docs/notes/ec-curves.md.
 #![cfg(all(
     feature = "x25519",
     feature = "ecc",

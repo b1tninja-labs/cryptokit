@@ -47,6 +47,47 @@
 //! Fermat's little theorem with the public exponent `q - 2`, and a final `s * k == h + x r` check. Range checks on
 //! `k` and `x` are fixed-width compares. Verification handles public values only and is variable time.
 //! `docs/notes/secret-flow.md` has the review.
+//!
+//! <!-- example: dsa rfc6979 a21 verify -->
+//! # Example
+//!
+//! Verifying a DSA signature: RFC 6979 appendix A.2.1 (1024-bit `p`, 160-bit `q`), the message `sample` hashed with SHA-256.
+//! The signature is `r || s`, each as wide as `q`. DSA is legacy and FIPS 186-5 allows verification only; the example needs
+//! the `sha2` feature as well.
+//!
+//! ```
+//! # #[cfg(feature = "sha2")]
+//! # {
+//! use cryptokit::dsa::{Parameters, PublicKey, verify};
+//! use cryptokit::sha2::sha256;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let params = Parameters::new(
+//!     &hex("86f5ca03dcfeb225063ff830a0c769b9dd9d6153ad91d7ce27f787c43278b447e6533b86b18bed6e8a48b784\
+//! a14c252c5be0dbf60b86d6385bd2f12fb763ed8873abfd3f5ba2e0a8c0a59082eac056935e529daf7c610467\
+//! 899c77adedfc846c881870b7b19b2b58f9be0521a17002e3bdd6b86685ee90b3d9a1b02b782b1779"),
+//!     &hex("996f967f6c8e388d9e28d01e205fba957a5698b1"),
+//!     &hex("07b0f92546150b62514bb771e2a0c0ce387f03bda6c56b505209ff25fd3c133d89bbcd97e904e09114d9a7de\
+//! fdeadfc9078ea544d2e401aeecc40bb9fbbf78fd87995a10a1c27cb7789b594ba7efb5c4326a9fe59a070e13\
+//! 6db77175464adca417be5dce2f40d10a46a3a3943f26ab7fd9c0398ff8c76ee0a56826a8a88f1dbd"),
+//! )
+//! .unwrap();
+//! let public = PublicKey::from_bytes(&params, &hex("5df5e01ded31d0297e274e1691c192fe5868fef9e19a84776454b100cf16f65392195a38b90523e2542ee618\
+//! 71c0440cb87c322fc4b4d2ec5e1e7ec766e1be8d4ce935437dc11c3c8fd426338933ebfe739cb3465f4d3668\
+//! c5e473508253b1e682f65cbdc4fae93c2ea212390e54905a86e2223170b44eaa7da5dd9ffcfb7f3b")).unwrap();
+//!
+//! let signature = hex("81f2f5850be5bc123c43f71a3033e9384611c5454cdd914b65eb6c66a8aaad27299bee6b035f5e89");
+//! let digest = sha256(b"sample");
+//! verify(&public, &digest, &signature).unwrap();
+//! assert!(verify(&public, &sha256(b"test"), &signature).is_err());
+//! # }
+//! ```
 
 use crate::bignum::{Uint, ct_is_zero_be, ct_lt_be, private_candidate};
 use crate::ct::Secret;
@@ -648,6 +689,10 @@ fn sign_scalar(key: &SecretKey, h: &Uint, k: &[u8]) -> Result<Option<Signature>>
 )]
 fn self_check(key: &SecretKey, h: &Uint, signature: &Signature) -> Result<()> {
     #[cfg(test)]
+    #[allow(
+        clippy::needless_return,
+        reason = "nothing follows without `sign-verify`"
+    )]
     if crate::fault::check_skipped() {
         return Ok(());
     }

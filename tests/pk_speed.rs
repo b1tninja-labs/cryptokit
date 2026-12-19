@@ -1,6 +1,6 @@
 //! Differential tests for the fast public-key paths: the windowed constant-time scalar multiplication, the
 //! variable-time double-scalar ECDSA verification and the allocation-free Montgomery `mod_exp` and
-//! `mod_exp_secret`, each against a slow from-the-definition reference (`tests/ec_support` for the curves,
+//! `mod_exp_secret`, each against a slow from-the-definition reference (`tests/ec_support` of `tlskit` for the curves,
 //! schoolbook square-and-multiply over `Uint::mul`/`rem` for the integers).
 #![cfg(all(
     feature = "ecc",

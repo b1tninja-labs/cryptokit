@@ -13,6 +13,30 @@
 //! The subkeys `K1` and `K2` and the intermediate `CIPH_K(0^b)` are secret (SP 800-38B section 5.3); they are held in
 //! wiping guards. The doubling is a shift with a masked XOR of `R_b` (no branch on the top bit), the message is only ever
 //! exclusive-ored and fed to the cipher, and the verification compares in constant time. The only branches are on lengths.
+//!
+//! <!-- example: cmac rfc4493 ex2 -->
+//! # Example
+//!
+//! AES-CMAC with the key and the 16-octet message of RFC 4493 section 4 (example 2).
+//!
+//! ```
+//! use cryptokit::aes::Aes;
+//! use cryptokit::cmac::Cmac;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let aes = Aes::new(&hex("2b7e151628aed2a6abf7158809cf4f3c")).unwrap();
+//! let cmac = Cmac::new(&aes).unwrap();
+//! assert_eq!(
+//!     cmac.mac(&hex("6bc1bee22e409f96e93d7e117393172a")).to_vec(),
+//!     hex("070a16b46b4d4144f79bdd9dd04a287c")
+//! );
+//! ```
 
 use crate::blockcipher::{BlockCipher, Buf, xor_into};
 use crate::ct;

@@ -1,5 +1,5 @@
 //! Round 10 robustness sweep of the elliptic-curve and discrete-log layer: SEC1 points, ECDSA (raw and DER) on every
-//! curve, ECDH, EdDSA, X25519/X448, DSA (and its DNS formats) and finite-field DH. Deterministic; see
+//! curve, `ECDH`, `EdDSA`, `X25519`/`X448`, DSA (and its DNS formats) and finite-field DH. Deterministic; see
 //! `tests/common/fuzz.rs`.
 //!
 //! Slow under Miri: all of them (`#[cfg_attr(miri, ignore)]`); about 6 s natively.
@@ -7,6 +7,8 @@
 #![allow(
     dead_code,
     unused_imports,
+    unused_variables,
+    unused_mut,
     clippy::pedantic,
     clippy::type_complexity,
     clippy::too_many_lines,
@@ -20,7 +22,6 @@
     clippy::nonminimal_bool,
     unknown_lints
 )]
-
 #[path = "common/fuzz.rs"]
 mod fuzz;
 

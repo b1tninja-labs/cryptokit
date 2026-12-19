@@ -1,4 +1,42 @@
 //! HKDF (RFC 5869): extract and expand. Protocol labels built on it stay with the protocol.
+//!
+//! <!-- example: hkdf rfc5869 a1 -->
+//! # Example
+//!
+//! HKDF-SHA-256, RFC 5869 appendix A.1 (test case 1): extract, then expand 42 octets. The example needs the `sha2` feature
+//! as well.
+//!
+//! ```
+//! # #[cfg(feature = "sha2")]
+//! # {
+//! use cryptokit::hkdf::{expand, extract};
+//! use cryptokit::sha2::Sha256;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let ikm = [0x0b_u8; 22];
+//! let salt = hex("000102030405060708090a0b0c");
+//! let info = hex("f0f1f2f3f4f5f6f7f8f9");
+//!
+//! let prk = extract::<Sha256>(&salt, &ikm);
+//! assert_eq!(
+//!     prk.as_bytes(),
+//!     &hex("077709362c2e32df0ddc3f0dc47bba63 90b6c73bb50f9c3122ec844ad7c2b3e5")[..]
+//! );
+//!
+//! let mut okm = [0u8; 42];
+//! expand::<Sha256>(prk.as_bytes(), &info, &mut okm).unwrap();
+//! assert_eq!(
+//!     okm.to_vec(),
+//!     hex("3cb25f25faacd57a90434f64d0362f2a 2d2d0a90cf1a5a4c5db02d56ecc4c5bf 34007208d5b887185865")
+//! );
+//! # }
+//! ```
 
 use crate::error::Error;
 use crate::hash::{Digest, Hash};

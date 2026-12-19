@@ -9,6 +9,41 @@
 //! masked final reduction. Neither has a secret-dependent branch or table index. The tag comparison is constant
 //! time. The one-time Poly1305 key must never be reused, which the AEAD below guarantees by deriving it per nonce;
 //! the nonce must not repeat under one key (RFC 8439 section 4).
+//!
+//! <!-- example: chacha rfc8439 2.8.2 -->
+//! # Example
+//!
+//! ChaCha20-Poly1305 with the AEAD test vector of RFC 8439 section 2.8.2. The nonce is the 4-octet fixed part and the 8-octet
+//! IV together. [`seal`](crate::aead::Aead::seal) appends the tag to the ciphertext, as a TLS record does.
+//!
+//! ```
+//! use cryptokit::aead::Aead;
+//! use cryptokit::chacha::ChaCha20Poly1305;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let key = hex("808182838485868788898a8b8c8d8e8f 909192939495969798999a9b9c9d9e9f");
+//! let nonce = hex("070000004041424344454647");
+//! let aad = hex("50515253c0c1c2c3c4c5c6c7");
+//! let plaintext = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+//! let sealed = hex("d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69\
+//! da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad67594\
+//! 5585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691");
+//!
+//! let aead = ChaCha20Poly1305::new(&key).unwrap();
+//! let mut buf = plaintext.to_vec();
+//! buf.extend_from_slice(&[0u8; 16]); // room for the tag
+//! aead.seal(&nonce, &aad, &mut buf).unwrap();
+//! assert_eq!(buf, sealed);
+//!
+//! let n = aead.open(&nonce, &aad, &mut buf).unwrap();
+//! assert_eq!(&buf[..n], &plaintext[..]);
+//! ```
 
 use crate::ct::{self, Secret, Wipe};
 use crate::{aead::Aead, error::Error};

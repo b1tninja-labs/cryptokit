@@ -3,6 +3,38 @@
 //! The keyed inner and outer states are computed once in [`Hmac::new`], so a keyed value can be
 //! cloned cheaply for each message (HKDF-Expand and the TLS 1.2 PRF do this). Key-derived state is
 //! overwritten on drop, best effort (see [`crate::ct`]).
+//!
+//! <!-- example: hmac sha256 rfc4231 -->
+//! # Example
+//!
+//! HMAC-SHA-256 of `Hi There` under a 20-octet key of `0x0b` (RFC 4231 section 4.2, test case 1), in one call and then
+//! verified in constant time. The example needs the `sha2` feature as well.
+//!
+//! ```
+//! # #[cfg(feature = "sha2")]
+//! # {
+//! use cryptokit::hmac::Hmac;
+//! use cryptokit::sha2::Sha256;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let key = [0x0b_u8; 20];
+//! let want = hex("b0344c61d8db38535ca8afceaf0bf12b 881dc200c9833da726e9376c2e32cff7");
+//! assert_eq!(Hmac::<Sha256>::mac(&key, b"Hi There").as_bytes(), &want[..]);
+//!
+//! // Streaming, then a constant-time comparison; a wrong tag (or a wrong length) is simply `false`.
+//! let mut mac = Hmac::<Sha256>::new(&key);
+//! mac.update(b"Hi ");
+//! mac.update(b"There");
+//! assert!(mac.verify(&want));
+//! assert!(!Hmac::<Sha256>::new(&key).verify(&want));
+//! # }
+//! ```
 
 use crate::ct;
 use crate::hash::{Digest, Hash, MAX_BLOCK_LEN};

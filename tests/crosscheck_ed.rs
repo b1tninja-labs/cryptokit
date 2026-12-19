@@ -13,7 +13,13 @@
 //! The command line refuses an empty message (`Could not allocate 0 bytes`), so none is here; RFC 8032's own vectors have one.
 
 #![allow(clippy::pedantic)]
-
+#![allow(
+    dead_code,
+    unused_variables,
+    unused_mut,
+    unused_imports,
+    reason = "built under feature subsets: the parts for an absent feature are unused"
+)]
 fn unhex(s: &str) -> Vec<u8> {
     (0..s.len() / 2)
         .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())

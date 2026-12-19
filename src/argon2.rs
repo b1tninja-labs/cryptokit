@@ -30,6 +30,37 @@
 //! guards wiped on every exit.
 //!
 //! In the FIPS mode Argon2 is refused: it is not an approved function and has no self-test here.
+//!
+//! <!-- example: argon2id rfc9106 5.3 -->
+//! # Example
+//!
+//! Argon2id with the test vector of RFC 9106 section 5.3: 32 KiB of memory, 3 passes, 4 lanes, a 32-octet tag, with the
+//! secret value and the associated data. [`argon2_bounded`] refuses before it allocates when the memory a parameter set
+//! names exceeds a bound; use it when the parameters come from a file or a peer.
+//!
+//! ```
+//! use cryptokit::argon2::{Inputs, Params, Variant, argon2};
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let inputs = Inputs {
+//!     password: &[1u8; 32],
+//!     salt: &[2u8; 16],
+//!     secret: &[3u8; 8],
+//!     associated_data: &[4u8; 12],
+//! };
+//! let mut tag = [0u8; 32];
+//! argon2(Variant::Argon2id, &inputs, &Params::new(32, 3, 4).unwrap(), &mut tag).unwrap();
+//! assert_eq!(
+//!     tag.to_vec(),
+//!     hex("0d640df58d78766c08c037a34a8b53c9 d01ef0452d75b65eb52520e96b01e659")
+//! );
+//! ```
 
 #![allow(
     clippy::doc_markdown,

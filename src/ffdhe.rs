@@ -20,7 +20,7 @@
 //!   bit of an ephemeral exponent, which is used once.
 //!
 //! FFDHE is not a default of this crate: no `ClientHello` offers these groups unless the caller lists them (decision D9
-//! and `docs/notes/ffdhe.md`), and TLS 1.2 never uses them (RFC 10015).
+//! and `tlskit`'s `docs/notes/ffdhe.md`), and TLS 1.2 never uses them (RFC 10015).
 
 use crate::bignum::Uint;
 use crate::ct::Secret;

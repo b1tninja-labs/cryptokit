@@ -1,5 +1,5 @@
 //! Round 10 hostile-input tests for the Kerberos types, the GOST 34.10 parsers, GOST 28147 key wrap, the GOST symmetric
-//! protocols (ACPKM, KExp15, TLS 1.3 MGM records, KTREE) and the counter KDFs of Kerberos. Deterministic; see
+//! protocols (ACPKM, `KExp15`, TLS 1.3 MGM records, KTREE) and the counter KDFs of Kerberos. Deterministic; see
 //! `tests/common/fuzz.rs`.
 //!
 //! Slow under Miri: all of them (`#[cfg_attr(miri, ignore)]`).
@@ -7,6 +7,8 @@
 #![allow(
     dead_code,
     unused_imports,
+    unused_variables,
+    unused_mut,
     clippy::pedantic,
     clippy::type_complexity,
     clippy::too_many_lines,
@@ -20,7 +22,6 @@
     clippy::nonminimal_bool,
     unknown_lints
 )]
-
 #[path = "common/fuzz.rs"]
 mod fuzz;
 

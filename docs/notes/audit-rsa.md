@@ -154,7 +154,7 @@ octets of M'; modulus of 1025 bits; salt too long for the modulus; RSAES decrypt
 ## Reverts and observations
 
 All mutations reverted (`git diff src/` is empty). Two incidents, for the record: (1) another agent's
-mutation script wrote into the shared scratchpad path and its working-directory-relative `src/resume.rs`
+mutation script wrote into the shared scratchpad path and its working-directory-relative `src/resume.rs` (a scratch file of the `tlskit` run, not in this crate)
 into this worktree while mine was running, so I moved my harness to a private directory and deleted the
 stray file; (2) the mutation harness died twice on a path-based process kill, so results r17-r58 were
 rerun; the table above is from complete runs.

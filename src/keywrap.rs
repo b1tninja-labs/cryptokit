@@ -15,6 +15,34 @@
 //! An unwrap returns the key or one error ([`Error::Invalid`]), whatever failed: the integrity value, the padding, the
 //! length field. The checks are evaluated together without branching on the unwrapped octets, and nothing of a rejected
 //! key leaves the function: the working buffer is a wiping guard and only a verified key is copied to the result.
+//!
+//! <!-- example: keywrap rfc3394 4.1 -->
+//! # Example
+//!
+//! Wrapping and unwrapping 128 bits of key data under a 128-bit key encryption key (RFC 3394 section 4.1).
+//!
+//! ```
+//! use cryptokit::aes::Aes;
+//! use cryptokit::keywrap::{unwrap, wrap};
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let kek = Aes::new(&hex("000102030405060708090a0b0c0d0e0f")).unwrap();
+//! let key_data = hex("00112233445566778899aabbccddeeff");
+//! let wrapped = wrap(&kek, &key_data).unwrap();
+//! assert_eq!(wrapped, hex("1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5"));
+//! assert_eq!(unwrap(&kek, &wrapped).unwrap(), key_data);
+//!
+//! // The integrity register of RFC 3394 catches any change.
+//! let mut bad = wrapped.clone();
+//! bad[3] ^= 1;
+//! assert!(unwrap(&kek, &bad).is_err());
+//! ```
 
 use alloc::vec::Vec;
 

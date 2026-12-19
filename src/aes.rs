@@ -20,6 +20,30 @@
 //! et al.) do not apply to this code. The key schedule uses the same S-box on the same planes. Whether the
 //! *compiler* preserves the constant-time shape of the integer operations cannot be guaranteed from safe Rust;
 //! that residual risk is not measured here.
+//!
+//! <!-- example: aes fips197 c1 -->
+//! # Example
+//!
+//! The AES-128 example of FIPS 197 appendix C.1, one block each way. For messages use a mode (`gcm`, `ccm`, `ctr`, `cbc`)
+//! rather than the bare block.
+//!
+//! ```
+//! use cryptokit::aes::Aes;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let aes = Aes::new(&hex("000102030405060708090a0b0c0d0e0f")).unwrap();
+//! let mut block: [u8; 16] = hex("00112233445566778899aabbccddeeff").try_into().unwrap();
+//! aes.encrypt_block(&mut block);
+//! assert_eq!(block.to_vec(), hex("69c4e0d86a7b0430d8cdb78070b4c55a"));
+//! aes.decrypt_block(&mut block);
+//! assert_eq!(block.to_vec(), hex("00112233445566778899aabbccddeeff"));
+//! ```
 
 use crate::{ct, error::Error};
 

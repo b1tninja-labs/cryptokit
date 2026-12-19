@@ -28,6 +28,35 @@
 //! Nothing branches on key, nonce or data octets: lengths are public, the CBC-MAC and the counter blocks are the cipher
 //! applied to XORs, and the tag check is [`crate::ct::eq`]. The CBC-MAC state, the keystream block `S_0` and the
 //! counter-mode stream are held in wiping guards.
+//!
+//! <!-- example: ccm sp800-38c c1 -->
+//! # Example
+//!
+//! AES-CCM with the first example of SP 800-38C appendix C.1: a 56-bit nonce, 8 octets of additional data, a 4-octet payload
+//! and a 4-octet tag. Any nonce of 7 to 13 octets and any even tag length from 4 to 16 octets is accepted.
+//!
+//! ```
+//! use cryptokit::ccm::Ccm;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let ccm = Ccm::from_aes_key(&hex("404142434445464748494a4b4c4d4e4f")).unwrap();
+//! let nonce = hex("10111213141516");
+//! let aad = hex("0001020304050607");
+//! let mut data = hex("20212223");
+//! let mut tag = [0u8; 4];
+//! ccm.seal_detached(&nonce, &aad, &mut data, &mut tag).unwrap();
+//! assert_eq!(data, hex("7162015b"));
+//! assert_eq!(tag.to_vec(), hex("4dac255d"));
+//!
+//! ccm.open_detached(&nonce, &aad, &mut data, &tag).unwrap();
+//! assert_eq!(data, hex("20212223"));
+//! ```
 
 #![allow(
     clippy::cast_possible_truncation,

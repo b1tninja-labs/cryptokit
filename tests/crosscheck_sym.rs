@@ -7,8 +7,11 @@
 //! xorshift32 as the script).
 
 #![allow(
+    clippy::pedantic,
     dead_code,
     unused_imports,
+    unused_variables,
+    unused_mut,
     clippy::too_many_lines,
     clippy::cast_possible_truncation,
     clippy::many_single_char_names,
@@ -18,7 +21,6 @@
     clippy::needless_pass_by_value,
     reason = "long table-driven tests; feature-gated sections leave helpers unused"
 )]
-
 use std::collections::BTreeMap;
 
 fn h(s: &str) -> Vec<u8> {
@@ -930,7 +932,7 @@ fn crc32_matches_zlib_and_streams() {
 // ------------------------------------------------------------------------------------------------------------------
 // key derivation functions
 // ------------------------------------------------------------------------------------------------------------------
-#[cfg(feature = "hmac")]
+#[cfg(all(feature = "hmac", feature = "sp80056c"))]
 mod kdfs {
     use super::*;
     use cryptokit::hash::Hash;

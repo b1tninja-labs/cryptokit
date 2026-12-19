@@ -20,6 +20,32 @@
 //! derived `B` are held in guards that are wiped on every exit, and so is the Salsa20/8 state.
 //!
 //! In the FIPS mode scrypt is refused: it is not an approved function and has no self-test here.
+//!
+//! <!-- example: scrypt rfc7914 12 v1 -->
+//! # Example
+//!
+//! The first vector of RFC 7914 section 12: an empty password and salt, `N = 16`, `r = 1`, `p = 1`, 64 octets. Choose
+//! parameters for a real password from the cost you can afford; [`Params::memory_bytes`] says what a set costs and
+//! [`scrypt_bounded`] refuses one that costs more than the caller allows.
+//!
+//! ```
+//! use cryptokit::scrypt::{Params, scrypt};
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let mut out = [0u8; 64];
+//! scrypt(b"", b"", &Params::new(16, 1, 1).unwrap(), &mut out).unwrap();
+//! assert_eq!(
+//!     out.to_vec(),
+//!     hex("77d6576238657b203b19ca42c18a0497 f16b4844e3074ae8dfdffa3fede21442
+//!          fcd0069ded0948f8326a753a0fc81f17 e8d3e0fb2e0d3628cf35e20c38d18906")
+//! );
+//! ```
 
 #![allow(
     clippy::doc_markdown,

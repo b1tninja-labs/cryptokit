@@ -4,7 +4,7 @@
 //! This part of the module is **verification**: the public key candidate of a one-time signature (RFC 8554 Algorithms
 //! 4a and 4b), LMS verification (Algorithms 6 and 6a) and HSS verification (section 6.3), for every parameter set of
 //! RFC 8554 Tables 1 and 2 and RFC 9858 Tables 1 and 2: the hash functions SHA-256, SHA-256/192 (SHA-256 truncated to
-//! 24 octets), SHAKE256/256 and SHAKE256/192. The typecodes are the ones in those tables (`docs/notes/lms-xmss.md`);
+//! 24 octets), SHAKE256/256 and SHAKE256/192. The typecodes are the ones in those tables (`docs/notes/pq.md`);
 //! the derived parameters `p` and `ls` are computed from `n` and `w` by the formulas of RFC 8554 Appendix B and a test
 //! compares them with the tables of the RFCs.
 //!

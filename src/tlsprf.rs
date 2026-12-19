@@ -27,6 +27,7 @@ use crate::hmac::Hmac;
 #[allow(
     clippy::unnecessary_wraps,
     unused_variables,
+    clippy::extra_unused_type_parameters,
     reason = "without the `fips-mode` feature there is nothing to refuse"
 )]
 fn gate<H: Hash>(secret_len: usize) -> Result<(), Error> {

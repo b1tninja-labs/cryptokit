@@ -28,6 +28,45 @@
 //!
 //! The `*_under_policy` functions need [`crate::policy::Alg::HybridKem`], [`crate::policy::Alg::MlKem`] with the parameter
 //! floor, and the member of the classical component. [`crate::policy::Policy::CNSA2`] allows none of it.
+//!
+//! <!-- example: hybrid tls shares -->
+//! # Example
+//!
+//! The TLS 1.3 hybrid group `X25519MLKEM768` (RFC 10024): the client's `key_exchange` value, the server's reply, and the
+//! shared secret each side feeds to its key schedule. The randomness is the caller's; the `Counter` is a demonstration
+//! source and **not** secure. There is no published vector for the TLS hybrids (only for the OpenPGP ones), so this
+//! example checks the code point, sizes and that the two sides agree; `docs/notes/hybrid.md` says what the tests cover.
+//!
+//! ```
+//! use cryptokit::hybrid::{TlsClientKey, TlsGroup, tls_encapsulate};
+//! use cryptokit::random::{Random, RandomError};
+//!
+//! struct Counter(u8);
+//!
+//! impl Random for Counter {
+//!     fn fill(&mut self, out: &mut [u8]) -> Result<(), RandomError> {
+//!         for b in out.iter_mut() {
+//!             self.0 = self.0.wrapping_mul(37).wrapping_add(11);
+//!             *b = self.0; // a demonstration only: NOT a random source
+//!         }
+//!         Ok(())
+//!     }
+//! }
+//!
+//! let group = TlsGroup::X25519MlKem768;
+//! assert_eq!(group.code_point(), 4588);
+//!
+//! let (client, client_share) = TlsClientKey::generate(group, &mut Counter(1)).unwrap();
+//! assert_eq!(client_share.len(), group.client_share_len());
+//!
+//! let (server_share, server_secret) = tls_encapsulate(group, &client_share, &mut Counter(2)).unwrap();
+//! let client_secret = client.decapsulate(&server_share).unwrap();
+//! assert_eq!(client_secret.as_bytes(), server_secret.as_bytes());
+//! assert_eq!(client_secret.len(), 64); // the ML-KEM secret, then the X25519 secret
+//!
+//! // A share of the wrong length is refused (the `illegal_parameter` alert of RFC 10024 section 4.2).
+//! assert!(client.decapsulate(&server_share[1..]).is_err());
+//! ```
 
 #![allow(
     clippy::doc_markdown,

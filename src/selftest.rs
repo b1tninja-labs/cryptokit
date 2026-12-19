@@ -19,6 +19,19 @@
 //!
 //! The keys, seeds and nonces of the tests are published or fixed test values. They protect nothing, and a signature of
 //! a stateful test key uses the same one-time key every time, which is harmless only because the key is public.
+//!
+//! <!-- example: selftest run_all -->
+//! # Example
+//!
+//! Running every known-answer test of this build on demand. The tests do not need `fips-mode`; the mode only makes the
+//! other modules run them before first use and refuse output after a failure. **This is not a FIPS 140-3 validation.**
+//!
+//! ```
+//! use cryptokit::selftest;
+//!
+//! selftest::run_all().expect("every known-answer test passes");
+//! assert!(selftest::status().is_ok());
+//! ```
 
 // a build with no algorithm has no vector, and so uses none of the macros
 #![cfg_attr(not(feature = "full"), allow(unused_macros))]
@@ -1070,6 +1083,7 @@ mod fault {
     static ARMED: AtomicU32 = AtomicU32::new(0);
 
     /// The next run of `test` panics.
+    #[allow(dead_code, reason = "used only by the child-process fault test")]
     pub(crate) fn arm(test: Test) {
         if let Some((_, code)) = TESTS.iter().zip(1u32..).find(|&(&t, _)| t == test) {
             ARMED.store(code, Ordering::SeqCst);

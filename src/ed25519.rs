@@ -17,6 +17,41 @@
 //! and for `L`. Secret scalars go through one fixed-window multiplication whose table is read in full with masks;
 //! the addition formulas are complete, so no point needs a special case. Verification uses the same code, so
 //! nothing here is variable-time on a scalar.
+//!
+//! <!-- example: ed25519 rfc8032 7.1 test 1 -->
+//! # Example
+//!
+//! RFC 8032 section 7.1, test 1 (the empty message): the public key from a 32-octet seed, the signature, and verification.
+//!
+//! ```
+//! use cryptokit::ed25519::{SecretKey, verify};
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let seed: [u8; 32] = hex("9d61b19deffd5a60ba844af492ec2cc4 4449c5697b326919703bac031cae7f60")
+//!     .try_into()
+//!     .unwrap();
+//! let key = SecretKey::from_seed(seed);
+//! let public = key.public_key();
+//! assert_eq!(
+//!     public.to_vec(),
+//!     hex("d75a980182b10ab7d54bfed3c964073a 0ee172f3daa62325af021a68f707511a")
+//! );
+//!
+//! let signature = key.sign(b"");
+//! assert_eq!(
+//!     signature.to_vec(),
+//!     hex("e5564300c360ac729086e2cc806e828a 84877f1eb8e5d974d873e06522490155
+//!          5fb8821590a33bacc61e39701cf9b46b d25bf5f0595bbe24655141438e7a100b")
+//! );
+//! verify(&public, b"", &signature).unwrap();
+//! assert!(verify(&public, b"x", &signature).is_err());
+//! ```
 
 // Justified allows for this module: names such as `a`, `b`, `r`, `s`, `k` mirror the published formulas so the code
 // can be read against them line by line; `from_mont` and `to_mont` are field operations taking `&self` (the
@@ -641,6 +676,10 @@ fn self_check(
     signature: &[u8; SIGNATURE_LEN],
 ) {
     #[cfg(test)]
+    #[allow(
+        clippy::needless_return,
+        reason = "nothing follows without `sign-verify`"
+    )]
     if crate::fault::check_skipped() {
         return;
     }

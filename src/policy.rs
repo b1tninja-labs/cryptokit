@@ -25,6 +25,42 @@
 //! A policy refuses an operation; it never makes one safer. It cannot see a key's origin or how many times it was used,
 //! and it is checked where a `*_under_policy` function is called: a caller that calls the plain function has chosen
 //! [`Policy::PERMISSIVE`].
+//!
+//! <!-- example: policy pbkdf2 -->
+//! # Example
+//!
+//! The same call under three policies. The plain function derives whatever it is given, `Policy::FIPS` asks for a 16-octet
+//! salt and 1000 iterations (SP 800-132) and refuses before it computes, and a custom profile is a copy of one with a field
+//! changed. The example needs the `pbkdf2` and `sha2` features.
+//!
+//! ```
+//! # #[cfg(all(feature = "pbkdf2", feature = "sha2"))]
+//! # {
+//! use cryptokit::error::Error;
+//! use cryptokit::pbkdf2::pbkdf2_under_policy;
+//! use cryptokit::policy::Policy;
+//! use cryptokit::sha2::Sha256;
+//!
+//! let mut out = [0u8; 64];
+//! // Permissive: the first vector of RFC 7914 section 11 (one iteration, a 4-octet salt).
+//! pbkdf2_under_policy::<Sha256>(b"passwd", b"salt", 1, &mut out, &Policy::PERMISSIVE).unwrap();
+//! assert_eq!(out[..4], [0x55, 0xac, 0x04, 0x6e]);
+//!
+//! // FIPS: refused, with the reason, and nothing is written.
+//! let mut refused = [0u8; 64];
+//! let err = pbkdf2_under_policy::<Sha256>(b"passwd", b"salt", 1, &mut refused, &Policy::FIPS).unwrap_err();
+//! assert!(matches!(err, Error::Policy(_)));
+//! assert_eq!(refused, [0u8; 64]);
+//!
+//! // A custom profile: start from one and change what you need.
+//! let mut mine = Policy::PERMISSIVE;
+//! mine.kdf_min_iterations = 100_000;
+//! assert!(pbkdf2_under_policy::<Sha256>(b"passwd", b"salt", 1, &mut refused, &mine).is_err());
+//! assert!(pbkdf2_under_policy::<Sha256>(b"passwd", b"salt", 100_000, &mut refused, &mine).is_ok());
+//! # }
+//! ```
+//!
+//! A plain function never consults a policy: `pbkdf2::pbkdf2` would have accepted the one iteration under all three.
 
 use crate::error::{Error, Result};
 

@@ -1,4 +1,4 @@
-//! Differential tests for the speed work on `aes`, `gcm` and `chacha` (`docs/notes/perf.md`): each rewritten
+//! Differential tests for the speed work on `aes`, `gcm` and `chacha` (`tlskit`'s `docs/notes/perf.md`): each rewritten
 //! function against the implementation it replaced, kept here as the slow reference.
 //!
 //! * AES: a byte-wise cipher whose S-box is computed as `x^254` plus the affine map (the method of the previous

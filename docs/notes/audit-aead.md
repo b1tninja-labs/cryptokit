@@ -5,7 +5,7 @@
 Branch `audit-aead`, base `main` at `6c5e5c5`. New tests: `tests/audit_aead.rs` (33 tests). No source file was changed,
 no bug was found. No protocol source was read for this audit: the reference implementations in the test file restate
 the algorithms of SP 800-38D (GHASH, GCTR, `J0`), RFC 8439 sections 2.5 and 2.8 and RFC 5246 section 6.2.3.2 that
-`docs/notes/aead.md` already cites; nothing new is claimed about a wire format.
+`tlskit`'s `docs/notes/aead.md` already cites; nothing new is claimed about a wire format.
 
 ## Method
 

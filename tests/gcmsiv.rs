@@ -1,5 +1,5 @@
 //! AES-GCM-SIV and POLYVAL (RFC 8452): the field example of section 7, the worked example of section 8, the counter-wrap
-//! tests of appendix C.3, and the rules of the interface. The Wycheproof file is `tests/wycheproof_siv_xts.rs`.
+//! tests of appendix C.3, and the rules of the interface. The Wycheproof file is `tlskit`'s `tests/wycheproof_siv_xts.rs`.
 
 #![cfg(all(feature = "aes", feature = "gcm", feature = "gcm-siv"))]
 #![allow(

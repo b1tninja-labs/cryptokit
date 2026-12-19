@@ -8,7 +8,7 @@
 //! SHAKE256/256 and SHAKE256/192 sets** (its footnote 5); the SHA2-512 and SHAKE128 and SHAKE256-512 sets of RFC 8391 are
 //! verified here for completeness and are not CNSA 2.0 material: check [`XmssParams::sp800_208_approved`] when policy
 //! matters. The identifiers are the numbers of RFC 8391 section 8 and SP 800-208 Tables 12 to 17
-//! (`docs/notes/lms-xmss.md`).
+//! (`docs/notes/pq.md`).
 //!
 //! # API for firmware verification
 //!

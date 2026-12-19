@@ -115,6 +115,7 @@ mod untrusted_kdf_parameters {
         assert!(matches!(r, Err(Error::Policy(_))), "{r:?}");
     }
 
+    #[cfg(feature = "pkcs12")]
     #[test]
     fn pkcs12_mac_under_policy() {
         use cryptokit::pkcs12::{mac, mac_under_policy};

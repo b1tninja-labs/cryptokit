@@ -73,7 +73,7 @@ directions (`tests/crosscheck_slhdsa.rs`, `tests/data/ossl_slhdsa.tsv`; section 
 | NIST ACVP ML-KEM, ML-DSA | `tests/data/acvp`, reduced | carried, then unreduced |
 | NIST ACVP LMS | `tests/data/lms/acvp` | carried |
 | RFC vectors (LMS, XMSS certificates, GCM, FFDHE primes, SHA-3 oracle) | `tests/data` | carried |
-| Extra Wycheproof files | `tests/data/wycheproof_extra` | part of the one set |
+| Extra Wycheproof files | `tests/data/wycheproof` | part of the one set |
 | Wider Wycheproof coverage not on `main` | branch `wycheproof-full-backup` (`61617d4`, four commits ahead) | check before moving: it has `aes_cbc_pkcs5`, `rsa_signature_2048_sha512` and `rsa_signature_3072_sha256`, which `main` does not |
 | Upstream drift check, weekly | `.github/workflows/wycheproof-drift.yml` | carried |
 | Constant-time, leak and second-reader tests | `constant_time`, `noleak`, `timing`, `second_reader` | the primitive cases carried |

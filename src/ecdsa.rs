@@ -18,6 +18,59 @@
 //! the signer before it is returned; a signature that does not verify is an `Error::Invalid`, not an output. A faulty ECDSA
 //! signature can reveal the private key, so the check costs one fixed-base multiplication and one verification (see
 //! `docs/notes/review-round10.md` for the measured cost).
+//!
+//! <!-- example: ecdsa p256 rfc6979 a25 -->
+//! # Example
+//!
+//! Deterministic ECDSA on P-256 with SHA-256 (RFC 6979 appendix A.2.5, message `sample`), then verification. The module
+//! asks the caller for the HMAC of RFC 6979 section 3.2 through the [`Hmac`] trait, so that the crate does not pick an
+//! implementation for you; the adapter below is all it takes. The example needs the `hmac` and `sha2` features as well.
+//!
+//! ```
+//! # #[cfg(all(feature = "hmac", feature = "sha2"))]
+//! # {
+//! use cryptokit::ecdsa::{self, p256 as ecdsa_p256};
+//! use cryptokit::p256::SecretKey;
+//! use cryptokit::sha2::{Sha256, sha256};
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! /// HMAC-SHA-256 for RFC 6979, over this crate's own `hmac`.
+//! struct HmacSha256;
+//!
+//! impl ecdsa::Hmac for HmacSha256 {
+//!     fn output_len(&self) -> usize {
+//!         32
+//!     }
+//!     fn mac(&self, key: &[u8], parts: &[&[u8]]) -> Vec<u8> {
+//!         let mut mac = cryptokit::hmac::Hmac::<Sha256>::new(key);
+//!         for part in parts {
+//!             mac.update(part);
+//!         }
+//!         mac.finalize().as_bytes().to_vec()
+//!     }
+//! }
+//!
+//! let key = SecretKey::from_bytes(&hex("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"))
+//!     .unwrap();
+//! let digest = sha256(b"sample");
+//! let signature = ecdsa_p256::sign_deterministic(&key, &digest, &HmacSha256).unwrap();
+//! assert_eq!(
+//!     signature.to_vec(),
+//!     hex("efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716
+//!          f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8")
+//! );
+//!
+//! let public = key.public_key();
+//! ecdsa_p256::verify(&public, &digest, &signature).unwrap();
+//! assert!(ecdsa_p256::verify(&public, &sha256(b"test"), &signature).is_err());
+//! # }
+//! ```
 
 use alloc::vec::Vec;
 

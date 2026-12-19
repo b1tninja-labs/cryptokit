@@ -5,6 +5,52 @@
 //! is not specialised for that prime, so it is slower than a dedicated 51-bit-limb implementation and is
 //! chosen for having one audited multiplier. The ladder performs the same field operations for every scalar and
 //! swaps with masks (see `mont.rs` for what Rust does and does not promise).
+//!
+//! <!-- example: x25519 rfc7748 6.1 -->
+//! # Example
+//!
+//! The key agreement of RFC 7748 section 6.1: both sides derive public values from 32 random octets, and both compute the
+//! same shared secret. [`diffie_hellman`] refuses an all-zero result (a peer value of small order).
+//!
+//! ```
+//! use cryptokit::x25519::{SecretKey, diffie_hellman};
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! fn key(h: &str) -> [u8; 32] {
+//!     let mut k = [0u8; 32];
+//!     k.copy_from_slice(&hex(h));
+//!     k
+//! }
+//!
+//! let alice = SecretKey::from_random_octets(key(
+//!     "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
+//! ));
+//! let bob = SecretKey::from_random_octets(key(
+//!     "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
+//! ));
+//! let alice_public = alice.public_key();
+//! let bob_public = bob.public_key();
+//! assert_eq!(
+//!     alice_public.to_vec(),
+//!     hex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+//! );
+//! assert_eq!(
+//!     bob_public.to_vec(),
+//!     hex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+//! );
+//!
+//! let k_alice = diffie_hellman(&alice, &bob_public).unwrap();
+//! let k_bob = diffie_hellman(&bob, &alice_public).unwrap();
+//! let want = hex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+//! assert_eq!(k_alice.as_bytes().to_vec(), want);
+//! assert_eq!(k_bob.as_bytes().to_vec(), want);
+//! ```
 
 // Justified allows for this module: names such as `a`, `b`, `x2` mirror the published formulas so the code can
 // be read against them line by line; the `as` casts split a wide product into limbs or take one octet of a limb

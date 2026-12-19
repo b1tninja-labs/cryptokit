@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Draft of 0.2.0: grouped by area, nothing has been tagged or published and the version in `Cargo.toml` is still 0.1.0. Within an
+area the newest entry is first.
+
+### Rounds 9 to 11 (added after this draft was grouped)
+
 - **Cross-implementation tables against OpenSSL for the symmetric, hash, MAC and KDF code** (round 11, tests and data only). `tests/crosscheck_sym.rs` reads six tables under `tests/data/ossl_sym_*.tsv` (9 851 rows, 1.9 MB) made by `tests/data/ossl_sym_oracle.py` from OpenSSL 3.5.6 and, where the standard library has the algorithm, asserted equal to `hashlib`, `hmac`, `zlib`: Camellia, ARIA, SEED, DES, 3DES, RC2, RC5, CAST5, AES, ChaCha20 in ECB, CBC, CFB, CFB8, CFB1, OFB, CTR, CMAC, CBC-CS1/2/3, GCM, CCM, OCB3, SIV, key wrap; the hashes, SHAKE, BLAKE2, HMAC, KMAC, Poly1305, GMAC; PBKDF2, HKDF, the TLS PRFs, SP 800-56C, SP 800-108, SSH, Kerberos DR, scrypt, Argon2, PKCS #12; the NTLM pieces; CRC-32. No output disagreed; the one difference of behaviour is `hkdf::expand` refusing a PRK shorter than the hash (kept, RFC 5869 2.3). `docs/notes/crosscheck-sym.md` has the table, the commands and what OpenSSL cannot check (MD2, SEED/Camellia AEADs; cryptokit lacks the X9.63 KDF).
 
 - **FIPS mode: CASTs for the approved derivations, DSA verification and RSA-OAEP, and a panicking CAST latches** (round 10,
@@ -77,75 +82,109 @@
   appendix A (rekeying, scenario 2). `policy`: `Alg::Gost28147` and `HashId::Gost341194`; `Policy::FIPS` leaves both out
   and the FIPS mode refuses all of it.
 
-- **Hybrid and composite key establishment and signatures** (features `hybrid` and `composite`, both in `default` and `full`).
-  `hybrid`: the three TLS 1.3 groups of RFC 10024 (`X25519MLKEM768` 4588, `SecP256r1MLKEM768` 4587, `SecP384r1MLKEM1024` 4589:
-  client and server shares, the order of the halves, the shared secret), the three SSH methods of RFC 10042
-  (`mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `mlkem1024nistp384-sha384`: `C_INIT`, `S_REPLY`, `K = HASH(K_PQ || K_CL)`,
-  the exchange hash, compressed NIST points accepted) and the OpenPGP composite KEMs of RFC 9980 section 4 (ML-KEM-768+X25519 and
-  ML-KEM-1024+X448: key formats from a 64-octet seed, `multiKeyCombine`, encapsulation, decapsulation). `composite`: the OpenPGP
-  composite signatures of RFC 9980 section 5 (ML-DSA-65+Ed25519 and ML-DSA-87+Ed448; both halves must verify). Evidence: the sample
-  keys, messages, signatures and intermediate values of RFC 9980 appendices A.3 and A.4 (independent); **the TLS and SSH hybrids
-  have no published vector and are checked by recomputation from this crate's own components, which is self-consistency only**
-  (`docs/notes/hybrid.md`, with a mutation table). Not built because nothing is served: X-Wing, `sntrup761x25519-sha512`,
-  `MLKEM512X25519`, `SecP256r1MLKEM512`, `MLKEM1024X448`, `curveSM2MLKEM768`, IKEv2 ML-KEM and the X.509 composite signatures.
-  - `policy`: `Alg::HybridKem` and `Alg::CompositeSig`; the bit sets behind `AlgSet`, `HashSet` and `CurveSet` are 128 bits wide
-    (`u128`). A hybrid needs `HybridKem`, ML-KEM with its floor and the classical half's own member, so `Policy::FIPS` refuses the
-    X25519 and X448 hybrids and `Policy::FIPS` leaves `CompositeSig` out; `Policy::CNSA2` lists neither.
-  - `fips-mode`: the X25519 and X448 hybrids, the SSH combiner, the OpenPGP seed-expanded keys and the composite signatures are
-    refused with an error (no self-test was added); the NIST-curve TLS groups work on the components' own self-tests.
+### Breaking changes
 
-- **secp256k1 and the binary-field curves** (features `secp256k1` and `ecc-binary`, both in `default` and `full`; round 9).
-  `secp256k1` (`a = 0`) on `weier`: `p` from RFC 9380 section 8.7, `n` from RFC 9591 section 6.5, and the base point **derived**
-  from the five key pairs of RFC 9591 appendix E.5 because SEC 2 is not served (`tests/data/secp256k1_derive_g.py`). `sectk233`,
-  `sectk283`, `sectk409`, `sectk571`, `sectb233`, `sectb283`, `sectb409`, `sectb571` over GF(2^m) (SP 800-186 section 3.3,
-  polynomial basis): ECDH, ECDSA (nonce, RFC 6979, raw and DER), SEC1 uncompressed, compressed and bare `X || Y`, full
-  public-key validation (`n Q` is the identity, so the cofactor-2 and cofactor-4 low-order points are refused). The field
-  (`gf2m`) is constant time (bit-serial carry-less multiply, the reduction folded into the shift); the Lopez-Dahab
-  projective formulas were derived here from the affine law of SP 800-186 A.2.1 and are proved against that law in the unit
-  tests. New policy names `Curve::Secp256k1`, `SectK233` ... `SectB571`. The FIPS mode and `Policy::FIPS` refuse all nine curves
-  (secp256k1: SP 800-186 H.2; the binary curves: deprecated, and no known-answer self-test). Evidence: the 80 binary ECDSA
-  vectors of RFC 6979 appendix A.2, own big-integer oracles, five RFC 9591 points through the crate, a hand-mutation table
-  (`docs/notes/ec-binary.md`). Not built: sect163, sect193, sect239, secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 (no
-  served parameters). **Project Wycheproof's secp256k1 and sect files are not vendored and were not run.**
-- **GOST** (feature `streebog`, feature `gost3410`, both in `default` and `full`; owner rule of 2026-12-16). `streebog`: GOST
-  R 34.11-2012, 256 and 512 bits, `Hash` (so `Hmac<Streebog256>` is `HMAC_GOSTR3411_2012_256`, and PBKDF2, the TLS PRF and IKEv2
-  `prf+` work over it); every vector of RFC 6986 section 10 and the HMAC, TLS PRF and `prf+` vectors of RFC 7836 appendix B.
-  The S-box and the linear map are applied without a secret-indexed table, so the hash is slow (about 1.5 MB/s). `gost3410`:
-  GOST R 34.10-2012 and -2001 over `weier` (unchanged) with eight parameter sets extracted from the served RFC text by
-  `tools/gen_gost_constants.py`; signing with a caller's nonce, verification, the little-endian public key and three
-  signature byte orders (`s` then `r` big-endian: RFC 4490, RFC 5933 and the RFC 9558 example, reproduced; `r` then `s`
-  big-endian: RFC 7091; `r` then `s` little-endian: RFC 9367, **no published vector used**); VKO 256 and 512, `KDF_GOSTR3411_2012_256`, `KDF_TREE`, `KEG`
-  and the IKEv2 shared `x`. Evidence: RFC 7091 section 7, the RFC 9558 DNSSEC example (key tag, DNSKEY, RRSIG, DS), RFC 7836
-  appendix B (VKO 256 and 512, KDF, KDF_TREE), RFC 9189 appendix A (two KEG examples, one on a cofactor-4 set), 48 signatures,
-  15 agreements and 5 zero-`s` cases from a Python implementation, and a mutation table (`docs/notes/gost.md`).
-  Not built: GOST R 34.11-94 and GOST 28147-89 (texts served, no time), Kuznyechik, Magma, MGM and the key exports that need
-  them, the ASN.1 forms, SM2, SM3, SM4 (no source served; checked again 2026-12-19).
-  - `policy`: `Alg::Gost3410`, `HashId::{Streebog256, Streebog512}`, `Curve::{GostTest, Gost256A..D, Gost512A..C}`; the
-    `bit_set!` sets are now 64 bits wide (`u64`). `Policy::FIPS` leaves GOST out; `fips-mode` refuses all of it.
-  - Found by the tests: the complete formulas of `weier` are not complete on a group with a point of order 2, so the
-    subgroup check of a public key through them accepted an order-2 point on the two cofactor-4 sets; those sets now check
-    `q Q = O` with affine arithmetic that handles the exceptional cases (`weier.rs` is unchanged).
+**Breaking changes since 0.1.0** (collected; each is described in its area below, and `RELEASE.md` has the migration notes):
+- `rsa::HashAlg`, `policy::Alg`, `policy::Curve`, `policy::HashId`, `policy::Policy` and `Error` are `#[non_exhaustive]` and gained
+  variants or fields: an exhaustive `match` outside the crate stops compiling, and a caller's own `RsaHasher` must answer the new
+  hash names (`RsaHasher::xof` is new, default `None`).
+- The policy bit sets (`AlgSet`, `HashSet`, `CurveSet`) grew from 32 to 64 to 128 bits (`u128`); the field is private.
+- `RsaPublicKey::new` no longer refuses moduli under 1024 bits or exponents over 256 bits; `MIN_MODULUS_BITS` and
+  `MAX_EXPONENT_BITS` are values for building a policy only. A plain function no longer refuses a weak key or hash.
+- `Policy::FIPS.curves` is P-224, P-256, P-384 and P-521 (it was every curve), and `Policy::FIPS` refuses the new legacy and
+  non-approved algorithms.
+- With `fips-mode`, `MlKemError` has a `Fips` variant and is not `non_exhaustive`: an exhaustive match must cover it.
+- `Error::Policy` and `Error::Fips` are new variants.
+- `cbc` is compiled for `aes` or `des` (and the other ciphers); `hash::MAX_BLOCK_LEN` is 144; `selftest::TESTS` has more entries.
+- `gcm` accepts any IV of one octet or more and tags of 4, 8 and 12 to 16 octets (the `Aead` trait still reports 12 and 16).
 
-- **SLH-DSA (FIPS 205)**, feature `slhdsa` (in `default` and `full`): all twelve parameter sets, WOTS+, XMSS, hypertree, FORS,
-  pure and pre-hash signing (hedged and deterministic), strict verification, context strings, byte-exact encodings.
-  Evidence: the RFC 9909 SHA2-128s key and certificate signature, and an independent Python oracle
-  (`tests/data/slhdsa_oracle.py`) for every set; **no NIST or Wycheproof vector exists at the pins**
-  (`docs/notes/slhdsa.md`). `Alg::SlhDsa` and `Alg::HashSlhDsa` in `policy` (allowed by `Policy::FIPS`, not listed by
-  `Policy::CNSA2`); **the policy bit sets are now 64 bits wide** (`Alg` has more than 32 variants). `fips-mode`: four
-  self-tests (SHA-2 and SHAKE, sign and verify) and a pair-wise test; `selftest::Test` gains four variants.
+### Policy and the FIPS mode
 
-- **Symmetric modes and AEADs added** (features `ecb`, `cfb`, `ofb`, `xcbc`, `ocb`, `siv`, `gcm-siv`, all in `default` and
-  `full`; GMAC is in `gcm`): `ecb`, `cfb` (segments of 1, 8 and 128 bits, bit-granular entry points) and `ofb` over any
-  `BlockCipher` (SP 800-38A); `gcm::Gmac` and `gmac_nonce` (SP 800-38D 5.2, RFC 4543); `xcbc` (AES-XCBC-MAC-96 and
-  AES-XCBC-PRF-128, RFC 3566 and RFC 4434); `ocb::{Ocb, AesOcb}` (RFC 7253, tags of 1 to 16 octets, nonces of 1 to 15);
-  `siv::{S2v, Siv, AesSivAead}` (RFC 5297, 256, 384 and 512-bit keys); `gcmsiv::{Polyval, AesGcmSiv}` (RFC 8452, POLYVAL on
-  the constant-time GHASH multiplier). `policy::Alg` gains ten variants and its set is now 64 bits wide; `Policy::FIPS`
-  refuses XCBC, OCB, SIV and GCM-SIV. `fips-mode` refuses those four, refuses GMAC generation under a caller's IV (as for
-  GCM) and runs ECB, CFB and OFB over AES on the AES self-tests. GCM already took tags of 4, 8 and 12 to 16 octets and any
-  IV length; the inventory row was stale. Wycheproof: `aes_siv_cmac`, `aead_aes_siv_cmac` and `aes_gcm_siv` are vendored
-  and run. **Not built:** AES-XTS (SP 800-38E does not state the algorithm and IEEE 1619 is not served),
-  XChaCha20-Poly1305 and `chacha20-poly1305@openssh.com` (no readable specification), UMAC. Mutation table and what was not
-  verified: `docs/notes/modes-aead.md`.
+- **Policy, not preference** (owner rule of 2026-12-16): a primitive accepts what a published protocol uses, and what a
+  deployment refuses is a `cryptokit::policy::Policy`, a `Copy`, `no_std`, allocation-free value with the profiles
+  `PERMISSIVE` (the default of every function without a policy argument), `FIPS` (the input limits of `fips-mode`, which
+  is unchanged) and `CNSA2` (the algorithm set of the IETF CNSA 2.0 TLS profile draft; partial, see its documentation).
+  Each module has `*_under_policy` variants; `docs/notes/policy.md` lists what is widened, kept and unclear.
+
+- `rsa`: **behaviour widened.** `RsaPublicKey::new` no longer refuses a modulus under 1024 bits (`Error::Unsupported`) or
+  an exponent over 256 bits (`Error::TooLong`): RFC 5702 section 2.1 allows 512-bit keys and RFC 3110 section 2 allows
+  4096-bit exponents. The structural rules stay (odd modulus of at most 16384 bits, odd `e >= 3`, `e < n`).
+  `MIN_MODULUS_BITS` and `MAX_EXPONENT_BITS` are kept as values for building a policy and are no longer enforced.
+  **Signing with a weak key or hash through a plain function now works**; use the `*_under_policy` variants or
+  `fips-mode` to be refused. New: `RsaPublicKey::exponent_bits`, `check_under_policy`, `new_under_policy`.
+
+- `rsa::HashAlg` is now `#[non_exhaustive]` and gains `Md5`, `Sha224`, `Sha512_224` and `Sha512_256` (the `DigestInfo`
+  of RFC 8017 section 9.2 note 1). **Breaking for an exhaustive `match` outside the crate** (the crate is unpublished
+  beyond 0.1.0). The PSS functions still need a hasher the caller supplies, and this crate has no SHA-512/t.
+
+- `Error::Policy` is new (`Error` is `non_exhaustive`).
+
+- `Hmac`, `hkdf`, `ecdsa`, `p256`/`p384`/`p521` (`ecdh_under_policy`, `CURVE_ID`), `ffdhe`, `x25519`, `ed25519`,
+  `mlkem::ParameterSet` and `mldsa::{ParameterSet, PreHash}` have policy variants or checks.
+
+- `selftest` feature (in `full`): known-answer tests of the approved algorithms, run on demand, with a latched error
+  state.
+
+- `fips-mode` feature (in neither `default` nor `full`): an opt-in mode that runs the tests before first use, refuses
+  what is not approved and runs pair-wise consistency tests on new keys. **Not a FIPS 140-3 validation.**
+
+- `Error::Fips` is new (`Error` is `non_exhaustive`). With `fips-mode`, `MlKemError` has a `Fips` variant, which an
+  exhaustive match must cover.
+
+- Temporaries holding secrets are wiped (`docs/notes/secret-flow.md`, "Wiping of temporaries"). `Aes` keeps its key
+  schedule on the heap.
+
+### Hashes, MACs and key derivation
+
+- **Hashes and derivations protocols use** (owner rule of 2026-12-16, each its own feature, on by default except the legacy
+  two): `md4` and `md2` (legacy, in `full` only; RFC 1320 and RFC 1319 with its erratum 555); `blake2` (RFC 7693,
+  `Blake2b<NN>` and `Blake2s<NN>` for any output length, keyed, implementing `Hash`); `pbkdf2` (PBKDF2 over any `Hash`
+  and PBKDF1, RFC 8018); `prf` (`Prf`, `HmacPrf`), `kbkdf` (SP 800-108 counter, feedback and double-pipeline modes) and
+  `ikeprf` (IKEv2 `prf+`); `tlsprf` (the TLS 1.0 to 1.2 PRFs, generic over the hash) and `sshkdf` (RFC 4253 7.2);
+  `cshake` (cSHAKE, KMAC, KMACXOF, TupleHash, TupleHashXOF at 128 and 256 bits and the KMAC KDF, SP 800-185);
+  `sha2::Sha512T` (SHA-512/t for any t, FIPS 180-4 5.3.6). ParallelHash, scrypt, Argon2 and the TLS 1.3 labels are not built.
+- `sha3::Sha3_*` implement `Hash`, so `Hmac<Sha3_256>` and PBKDF2 over them work; `hash::MAX_BLOCK_LEN` is now 144.
+- `policy`: `Alg::{Pbkdf2, Kbkdf, Kmac}`, `HashId` names for MD4, MD2 and the BLAKE2 sizes, `Policy::kdf_min_*` and
+  `check_kdf`; a hash with another's lengths names itself so a policy cannot confuse them. **`Policy` and `HashId` gain
+  fields and variants** (both are `non_exhaustive`).
+- `fips-mode`: the new hashes that are not approved are refused as MD5 is; the approved derivations and the SHA-3 derived
+  functions are refused until they have a self-test (`docs/notes/fips-selftests.md`).
+- Wycheproof: `pbkdf2_*`, `hmac_sha3_*` and `kmac*` (11 files) are vendored and run.
+
+- **Key derivation and legacy protocol functions** (round 8, `docs/notes/kdf-round8.md`): `scrypt` (RFC 7914), `argon2`
+  (RFC 9106), `sp80056c` (one-step, two-step, Concat KDF), `pkcs12` (RFC 7292 appendix B), `pbes` (PBES1, PBES2 and PBMAC1
+  helpers without ASN.1, RFC 8018 and RFC 9879), `crc32`; the legacy `kerberos` (RFC 3961, 3962, 8009, 4757), `ntlm`
+  (MS-NLMP) and `rdpsec` (MS-RDPBCGR 5.3), which are in `full` only. RC4 is not in the crate: `streamcipher::StreamCipher` is
+  the trait the caller implements. Each module has its feature, its `tests/<name>.rs` and ROADMAP rows; Ascon, Camellia
+  for Kerberos and the des3 and AES-SHA1 PRF are open rows.
+- `policy`: the bit sets are `u64`; `Alg::{Scrypt, Argon2, Sp80056c, Kerberos, Ntlm, RdpStandardSecurity, Pkcs12Kdf}`,
+  `Policy::{kdf_min_memory_bytes, kdf_max_memory_bytes}` and `check_memory_kdf`. The `FIPS` profile refuses all of them but
+  `Sp80056c`. `fips-mode` refuses every new function (none has a self-test).
+- `ct`: `Wipe for Vec<u32>` moved from `scrypt` to `ct`; `blake2::Blake2b<64>::new_with_runtime_output_len` (crate-private)
+  for the Argon2 hash H'.
+
+### Block ciphers, modes and AEADs
+
+- **Block ciphers and their modes** (owner rule of 2026-12-16: a protocol's algorithm is supported, policy refuses):
+  `blockcipher::BlockCipher` (8 and 16 octet blocks, batch entry points, schedule wiped on drop), implemented by `Aes`.
+  `cbc::{encrypt_in_place, decrypt_in_place}` are generic over it with no change in behaviour; the `cbc` module is now
+  compiled for `aes` or `des`. New features (all in `default` and `full`, each taking `aes`): `ctr` (any counter width,
+  RFC 3686 counter block, a wrapping counter refused), `cmac` (AES and Triple DES, RFC 4493, RFC 4615), `ccm` (RFC 3610,
+  every nonce and tag length, `AesCcm`, `AesCcm8`), `kw` (`keywrap`: RFC 3394, RFC 5649), `cts` (CBC-CS1, CS2, CS3,
+  RFC 3962). New feature `des` (legacy: in `full`, never in `default`): `des::{Des, TripleDes}`, bitsliced and constant
+  time. `policy::Alg` gains `AesCtr`, `AesCmac`, `AesCcm`, `AesKeyWrap`, `AesCts`, `Des` and `TripleDes` (`Policy::FIPS`
+  refuses the last two). **`selftest::TESTS` has five more entries** (`cmac_aes`, `ccm_encrypt`, `ccm_decrypt`,
+  `kw_wrap`, `kw_unwrap`); the FIPS mode refuses DES and Triple DES (SP 800-131A Rev. 2). Wycheproof `aes_ccm`,
+  `aes_cmac`, `aes_kwp` and `aes_wrap` are run (1,282 cases). RC4 is **not built**: no served source gives the algorithm.
+
+- `gcm`: **behaviour widened.** Any IV of one octet or more (SP 800-38D section 7.1; the Wycheproof files with 8-, 16-
+  and other IV sizes now compute) and a tag of 4, 8 or 12 to 16 octets (`gcm::TAG_LENS`). The `Aead` trait still
+  reports 12 and 16. `fips-mode` still wants a 16-octet tag.
+
+- `gcm::Aes192Gcm` is new (the key size of RFC 4106 for ESP). All 730 cases of the Wycheproof GCM and GMAC files now
+  compute; before, 459 were refused for the IV size or the key size.
+
+- `hmac`: `Hmac::verify_truncated` (a leftmost-octets check, as IPsec and SRTP use) and `new_under_policy`.
 
 - **Block ciphers of RFC and GOST origin on the `BlockCipher` trait** (owner rule: every algorithm a protocol uses is
   implemented, refusals live in `policy` and `fips-mode`). Each is its own feature: `camellia` (RFC 3713, 128, 192 and
@@ -162,17 +201,20 @@
 - `policy`: `Alg::{Camellia, Aria, Seed, Rc2, Cast128, Rc5, Kuznyechik, Magma, Mgm}` (refused by `Policy::FIPS`), and the
   `AlgSet` bitset is now 64 bits wide (it was full at 32). Each new cipher has `new_under_policy`. `fips-mode` refuses all nine.
 
-- **Key derivation and legacy protocol functions** (round 8, `docs/notes/kdf-round8.md`): `scrypt` (RFC 7914), `argon2`
-  (RFC 9106), `sp80056c` (one-step, two-step, Concat KDF), `pkcs12` (RFC 7292 appendix B), `pbes` (PBES1, PBES2 and PBMAC1
-  helpers without ASN.1, RFC 8018 and RFC 9879), `crc32`; the legacy `kerberos` (RFC 3961, 3962, 8009, 4757), `ntlm`
-  (MS-NLMP) and `rdpsec` (MS-RDPBCGR 5.3), which are in `full` only. RC4 is not in the crate: `streamcipher::StreamCipher` is
-  the trait the caller implements. Each module has its feature, its `tests/<name>.rs` and ROADMAP rows; Ascon, Camellia
-  for Kerberos and the des3 and AES-SHA1 PRF are open rows.
-- `policy`: the bit sets are `u64`; `Alg::{Scrypt, Argon2, Sp80056c, Kerberos, Ntlm, RdpStandardSecurity, Pkcs12Kdf}`,
-  `Policy::{kdf_min_memory_bytes, kdf_max_memory_bytes}` and `check_memory_kdf`. The `FIPS` profile refuses all of them but
-  `Sp80056c`. `fips-mode` refuses every new function (none has a self-test).
-- `ct`: `Wipe for Vec<u32>` moved from `scrypt` to `ct`; `blake2::Blake2b<64>::new_with_runtime_output_len` (crate-private)
-  for the Argon2 hash H'.
+- **Symmetric modes and AEADs added** (features `ecb`, `cfb`, `ofb`, `xcbc`, `ocb`, `siv`, `gcm-siv`, all in `default` and
+  `full`; GMAC is in `gcm`): `ecb`, `cfb` (segments of 1, 8 and 128 bits, bit-granular entry points) and `ofb` over any
+  `BlockCipher` (SP 800-38A); `gcm::Gmac` and `gmac_nonce` (SP 800-38D 5.2, RFC 4543); `xcbc` (AES-XCBC-MAC-96 and
+  AES-XCBC-PRF-128, RFC 3566 and RFC 4434); `ocb::{Ocb, AesOcb}` (RFC 7253, tags of 1 to 16 octets, nonces of 1 to 15);
+  `siv::{S2v, Siv, AesSivAead}` (RFC 5297, 256, 384 and 512-bit keys); `gcmsiv::{Polyval, AesGcmSiv}` (RFC 8452, POLYVAL on
+  the constant-time GHASH multiplier). `policy::Alg` gains ten variants and its set is now 64 bits wide; `Policy::FIPS`
+  refuses XCBC, OCB, SIV and GCM-SIV. `fips-mode` refuses those four, refuses GMAC generation under a caller's IV (as for
+  GCM) and runs ECB, CFB and OFB over AES on the AES self-tests. GCM already took tags of 4, 8 and 12 to 16 octets and any
+  IV length; the inventory row was stale. Wycheproof: `aes_siv_cmac`, `aead_aes_siv_cmac` and `aes_gcm_siv` are vendored
+  and run. **Not built:** AES-XTS (SP 800-38E does not state the algorithm and IEEE 1619 is not served),
+  XChaCha20-Poly1305 and `chacha20-poly1305@openssh.com` (no readable specification), UMAC. Mutation table and what was not
+  verified: `docs/notes/modes-aead.md`.
+
+### Public-key: RSA, finite-field DH, DSA, curves and EdDSA
 
 - **RSA breadth** (2026-12-19; `docs/notes/rsa-ext.md` has the decisions, the evidence and what was not verified).
   - RSAES-OAEP (`RsaPublicKey::encrypt_oaep`, `RsaPrivateKey::decrypt_oaep`, `_under_policy` forms) for any hash and any MGF1
@@ -195,20 +237,22 @@
   - Wycheproof: 44 more `rsa_*` files vendored and run (`rsa_oaep_*`, `rsa_three_primes_oaep_*`, PSS with SHA-512/t and SHAKE,
     signatures with SHA-224, SHA-512/t and SHA-3). RIPEMD-160 is not built (no served text).
 
-- **Hashes and derivations protocols use** (owner rule of 2026-12-16, each its own feature, on by default except the legacy
-  two): `md4` and `md2` (legacy, in `full` only; RFC 1320 and RFC 1319 with its erratum 555); `blake2` (RFC 7693,
-  `Blake2b<NN>` and `Blake2s<NN>` for any output length, keyed, implementing `Hash`); `pbkdf2` (PBKDF2 over any `Hash`
-  and PBKDF1, RFC 8018); `prf` (`Prf`, `HmacPrf`), `kbkdf` (SP 800-108 counter, feedback and double-pipeline modes) and
-  `ikeprf` (IKEv2 `prf+`); `tlsprf` (the TLS 1.0 to 1.2 PRFs, generic over the hash) and `sshkdf` (RFC 4253 7.2);
-  `cshake` (cSHAKE, KMAC, KMACXOF, TupleHash, TupleHashXOF at 128 and 256 bits and the KMAC KDF, SP 800-185);
-  `sha2::Sha512T` (SHA-512/t for any t, FIPS 180-4 5.3.6). ParallelHash, scrypt, Argon2 and the TLS 1.3 labels are not built.
-- `sha3::Sha3_*` implement `Hash`, so `Hmac<Sha3_256>` and PBKDF2 over them work; `hash::MAX_BLOCK_LEN` is now 144.
-- `policy`: `Alg::{Pbkdf2, Kbkdf, Kmac}`, `HashId` names for MD4, MD2 and the BLAKE2 sizes, `Policy::kdf_min_*` and
-  `check_kdf`; a hash with another's lengths names itself so a policy cannot confuse them. **`Policy` and `HashId` gain
-  fields and variants** (both are `non_exhaustive`).
-- `fips-mode`: the new hashes that are not approved are refused as MD5 is; the approved derivations and the SHA-3 derived
-  functions are refused until they have a self-test (`docs/notes/fips-selftests.md`).
-- Wycheproof: `pbkdf2_*`, `hmac_sha3_*` and `kmac*` (11 files) are vendored and run.
+- **Finite-field Diffie-Hellman over any group, the Oakley, MODP and RFC 5114 groups, and DSA** (owner rule of 2026-12-16: a
+  primitive implements what a protocol supports; refusals are policy). `dh` (feature `ffdh`): `Group` from any `(p, g, q)`
+  with `validate` and `validate_strong` (Miller-Rabin, RFC 6955 5.3), `SecretKey` by candidate testing (SP 800-56A
+  5.6.1.1.4), `PublicKey` with `PeerCheck` (exact or any length, the open interval of RFC 8268 4 or RFC 4419's closed one,
+  the subgroup test of RFC 6989 2.2), `agree` and `agree_confined` (RFC 4419's `1 < K < p - 1`), and `dh::gex` for the SSH group
+  exchange size rules. `modp::NamedGroup`: the Oakley groups 1 and 2 (RFC 2409), MODP 1536 to 8192 (RFC 3526) and the three
+  RFC 5114 groups, with their IKE numbers. `ffdhe::Group` is unchanged and converts with `From`. The constants are checked
+  by their defining formula (`pi` computed in the test), primality and the RFC 5114 appendix A test data.
+- `dsa` (new feature, **legacy: in `full`, not in `default`**): DSA over any `(p, q, g)` (512/160 to 3072/256 and the 1024/256
+  of RFC 6955), signing with a caller's nonce or deterministically (RFC 6979 with the erratum 3812 retry on `s = 0`), strict
+  verification, raw and DER signatures, key pair consistency, and the RFC 2536 KEY and SIG layouts as `dsa::dns`.
+  Parameter generation is **not built** (FIPS 186-4 is not served). `Policy` gains `Alg::Dsa`, `dsa_min_{sign,verify}_{l,n}`,
+  `check_dsa_sign` and `check_dsa_verify`; `Policy::FIPS` refuses every DSA signature and `fips-mode` makes DSA verify-only
+  and limits generic DH to the approved safe-prime groups. The eight Wycheproof DSA files now run (1956 cases).
+- `bignum`: `Uint::is_probable_prime`, and crate-private fixed-width helpers so that a private exponent or a DSA nonce never
+  becomes a trimmed integer.
 
 - **More curves** (owner rule of 2026-12-16: a curve a protocol uses is supported; refusals live in `policy` and
   `fips-mode`). `docs/notes/ec-curves.md` has the decisions, evidence and what was not verified.
@@ -231,76 +275,106 @@
     1,000,000-iteration vector), an independent Python model (349 rows) and 35 Wycheproof files (16,867 cases) plus
     `x448_test` (510). secp256k1 and the other SEC 2 curves are not built: their base points are in no served source.
 
-- **Finite-field Diffie-Hellman over any group, the Oakley, MODP and RFC 5114 groups, and DSA** (owner rule of 2026-12-16: a
-  primitive implements what a protocol supports; refusals are policy). `dh` (feature `ffdh`): `Group` from any `(p, g, q)`
-  with `validate` and `validate_strong` (Miller-Rabin, RFC 6955 5.3), `SecretKey` by candidate testing (SP 800-56A
-  5.6.1.1.4), `PublicKey` with `PeerCheck` (exact or any length, the open interval of RFC 8268 4 or RFC 4419's closed one,
-  the subgroup test of RFC 6989 2.2), `agree` and `agree_confined` (RFC 4419's `1 < K < p - 1`), and `dh::gex` for the SSH group
-  exchange size rules. `modp::NamedGroup`: the Oakley groups 1 and 2 (RFC 2409), MODP 1536 to 8192 (RFC 3526) and the three
-  RFC 5114 groups, with their IKE numbers. `ffdhe::Group` is unchanged and converts with `From`. The constants are checked
-  by their defining formula (`pi` computed in the test), primality and the RFC 5114 appendix A test data.
-- `dsa` (new feature, **legacy: in `full`, not in `default`**): DSA over any `(p, q, g)` (512/160 to 3072/256 and the 1024/256
-  of RFC 6955), signing with a caller's nonce or deterministically (RFC 6979 with the erratum 3812 retry on `s = 0`), strict
-  verification, raw and DER signatures, key pair consistency, and the RFC 2536 KEY and SIG layouts as `dsa::dns`.
-  Parameter generation is **not built** (FIPS 186-4 is not served). `Policy` gains `Alg::Dsa`, `dsa_min_{sign,verify}_{l,n}`,
-  `check_dsa_sign` and `check_dsa_verify`; `Policy::FIPS` refuses every DSA signature and `fips-mode` makes DSA verify-only
-  and limits generic DH to the approved safe-prime groups. The eight Wycheproof DSA files now run (1956 cases).
-- `bignum`: `Uint::is_probable_prime`, and crate-private fixed-width helpers so that a private exponent or a DSA nonce never
-  becomes a trimmed integer.
-
-- **Block ciphers and their modes** (owner rule of 2026-12-16: a protocol's algorithm is supported, policy refuses):
-  `blockcipher::BlockCipher` (8 and 16 octet blocks, batch entry points, schedule wiped on drop), implemented by `Aes`.
-  `cbc::{encrypt_in_place, decrypt_in_place}` are generic over it with no change in behaviour; the `cbc` module is now
-  compiled for `aes` or `des`. New features (all in `default` and `full`, each taking `aes`): `ctr` (any counter width,
-  RFC 3686 counter block, a wrapping counter refused), `cmac` (AES and Triple DES, RFC 4493, RFC 4615), `ccm` (RFC 3610,
-  every nonce and tag length, `AesCcm`, `AesCcm8`), `kw` (`keywrap`: RFC 3394, RFC 5649), `cts` (CBC-CS1, CS2, CS3,
-  RFC 3962). New feature `des` (legacy: in `full`, never in `default`): `des::{Des, TripleDes}`, bitsliced and constant
-  time. `policy::Alg` gains `AesCtr`, `AesCmac`, `AesCcm`, `AesKeyWrap`, `AesCts`, `Des` and `TripleDes` (`Policy::FIPS`
-  refuses the last two). **`selftest::TESTS` has five more entries** (`cmac_aes`, `ccm_encrypt`, `ccm_decrypt`,
-  `kw_wrap`, `kw_unwrap`); the FIPS mode refuses DES and Triple DES (SP 800-131A Rev. 2). Wycheproof `aes_ccm`,
-  `aes_cmac`, `aes_kwp` and `aes_wrap` are run (1,282 cases). RC4 is **not built**: no served source gives the algorithm.
-- **Policy, not preference** (owner rule of 2026-12-16): a primitive accepts what a published protocol uses, and what a
-  deployment refuses is a `cryptokit::policy::Policy`, a `Copy`, `no_std`, allocation-free value with the profiles
-  `PERMISSIVE` (the default of every function without a policy argument), `FIPS` (the input limits of `fips-mode`, which
-  is unchanged) and `CNSA2` (the algorithm set of the IETF CNSA 2.0 TLS profile draft; partial, see its documentation).
-  Each module has `*_under_policy` variants; `docs/notes/policy.md` lists what is widened, kept and unclear.
-- `rsa`: **behaviour widened.** `RsaPublicKey::new` no longer refuses a modulus under 1024 bits (`Error::Unsupported`) or
-  an exponent over 256 bits (`Error::TooLong`): RFC 5702 section 2.1 allows 512-bit keys and RFC 3110 section 2 allows
-  4096-bit exponents. The structural rules stay (odd modulus of at most 16384 bits, odd `e >= 3`, `e < n`).
-  `MIN_MODULUS_BITS` and `MAX_EXPONENT_BITS` are kept as values for building a policy and are no longer enforced.
-  **Signing with a weak key or hash through a plain function now works**; use the `*_under_policy` variants or
-  `fips-mode` to be refused. New: `RsaPublicKey::exponent_bits`, `check_under_policy`, `new_under_policy`.
-- `rsa::HashAlg` is now `#[non_exhaustive]` and gains `Md5`, `Sha224`, `Sha512_224` and `Sha512_256` (the `DigestInfo`
-  of RFC 8017 section 9.2 note 1). **Breaking for an exhaustive `match` outside the crate** (the crate is unpublished
-  beyond 0.1.0). The PSS functions still need a hasher the caller supplies, and this crate has no SHA-512/t.
-- `gcm`: **behaviour widened.** Any IV of one octet or more (SP 800-38D section 7.1; the Wycheproof files with 8-, 16-
-  and other IV sizes now compute) and a tag of 4, 8 or 12 to 16 octets (`gcm::TAG_LENS`). The `Aead` trait still
-  reports 12 and 16. `fips-mode` still wants a 16-octet tag.
-- `gcm::Aes192Gcm` is new (the key size of RFC 4106 for ESP). All 730 cases of the Wycheproof GCM and GMAC files now
-  compute; before, 459 were refused for the IV size or the key size.
-- `hmac`: `Hmac::verify_truncated` (a leftmost-octets check, as IPsec and SRTP use) and `new_under_policy`.
-- `Error::Policy` is new (`Error` is `non_exhaustive`).
-- `Hmac`, `hkdf`, `ecdsa`, `p256`/`p384`/`p521` (`ecdh_under_policy`, `CURVE_ID`), `ffdhe`, `x25519`, `ed25519`,
-  `mlkem::ParameterSet` and `mldsa::{ParameterSet, PreHash}` have policy variants or checks.
+- **secp256k1 and the binary-field curves** (features `secp256k1` and `ecc-binary`, both in `default` and `full`; round 9).
+  `secp256k1` (`a = 0`) on `weier`: `p` from RFC 9380 section 8.7, `n` from RFC 9591 section 6.5, and the base point **derived**
+  from the five key pairs of RFC 9591 appendix E.5 because SEC 2 is not served (`tests/data/secp256k1_derive_g.py`). `sectk233`,
+  `sectk283`, `sectk409`, `sectk571`, `sectb233`, `sectb283`, `sectb409`, `sectb571` over GF(2^m) (SP 800-186 section 3.3,
+  polynomial basis): ECDH, ECDSA (nonce, RFC 6979, raw and DER), SEC1 uncompressed, compressed and bare `X || Y`, full
+  public-key validation (`n Q` is the identity, so the cofactor-2 and cofactor-4 low-order points are refused). The field
+  (`gf2m`) is constant time (bit-serial carry-less multiply, the reduction folded into the shift); the Lopez-Dahab
+  projective formulas were derived here from the affine law of SP 800-186 A.2.1 and are proved against that law in the unit
+  tests. New policy names `Curve::Secp256k1`, `SectK233` ... `SectB571`. The FIPS mode and `Policy::FIPS` refuse all nine curves
+  (secp256k1: SP 800-186 H.2; the binary curves: deprecated, and no known-answer self-test). Evidence: the 80 binary ECDSA
+  vectors of RFC 6979 appendix A.2, own big-integer oracles, five RFC 9591 points through the crate, a hand-mutation table
+  (`docs/notes/ec-binary.md`). Not built: sect163, sect193, sect239, secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 (no
+  served parameters). **Project Wycheproof's secp256k1 and sect files are not vendored and were not run.**
 
 - Ed25519 (RFC 8032 PureEdDSA), feature `ed25519`, on by default: signing from a seed and verification.
+
 - Ed448 (RFC 8032 section 5.2 PureEdDSA, SHAKE256 with `dom4`), feature `ed448` (needs `sha3`), on by default and in
   `full`: signing from a 57-octet seed, with an optional context of up to 255 octets, and verification with the same
   policy as Ed25519 (canonical encodings, `S < L`, cofactored equation, a key of small order refused). Ed448ph is not
   built. It has signing and verification self-tests (RFC 8032 section 7.4), so the FIPS mode allows it (FIPS 186-5
   section 7); `selftest::TESTS` has two more entries. Tested against the RFC vectors, Wycheproof `ed448_test`, and an
   independent Python model (`tests/data/ed448_differential.tsv`).
-- Weekly mutation testing and Miri runs, and tests for the gaps the first mutation run found.
-- `selftest` feature (in `full`): known-answer tests of the approved algorithms, run on demand, with a latched error
-  state.
-- `fips-mode` feature (in neither `default` nor `full`): an opt-in mode that runs the tests before first use, refuses
-  what is not approved and runs pair-wise consistency tests on new keys. **Not a FIPS 140-3 validation.**
+
 - Ed25519 has signing and verification self-tests (RFC 8032 section 7.1), so the FIPS mode allows it (FIPS 186-5
   section 7). `SecretKey::from_seed` runs a pair-wise consistency test in the mode.
-- `Error::Fips` is new (`Error` is `non_exhaustive`). With `fips-mode`, `MlKemError` has a `Fips` variant, which an
-  exhaustive match must cover.
-- Temporaries holding secrets are wiped (`docs/notes/secret-flow.md`, "Wiping of temporaries"). `Aes` keeps its key
-  schedule on the heap.
+
+### GOST
+
+- **GOST** (feature `streebog`, feature `gost3410`, both in `default` and `full`; owner rule of 2026-12-16). `streebog`: GOST
+  R 34.11-2012, 256 and 512 bits, `Hash` (so `Hmac<Streebog256>` is `HMAC_GOSTR3411_2012_256`, and PBKDF2, the TLS PRF and IKEv2
+  `prf+` work over it); every vector of RFC 6986 section 10 and the HMAC, TLS PRF and `prf+` vectors of RFC 7836 appendix B.
+  The S-box and the linear map are applied without a secret-indexed table, so the hash is slow (about 1.5 MB/s). `gost3410`:
+  GOST R 34.10-2012 and -2001 over `weier` (unchanged) with eight parameter sets extracted from the served RFC text by
+  `tools/gen_gost_constants.py`; signing with a caller's nonce, verification, the little-endian public key and three
+  signature byte orders (`s` then `r` big-endian: RFC 4490, RFC 5933 and the RFC 9558 example, reproduced; `r` then `s`
+  big-endian: RFC 7091; `r` then `s` little-endian: RFC 9367, **no published vector used**); VKO 256 and 512, `KDF_GOSTR3411_2012_256`, `KDF_TREE`, `KEG`
+  and the IKEv2 shared `x`. Evidence: RFC 7091 section 7, the RFC 9558 DNSSEC example (key tag, DNSKEY, RRSIG, DS), RFC 7836
+  appendix B (VKO 256 and 512, KDF, KDF_TREE), RFC 9189 appendix A (two KEG examples, one on a cofactor-4 set), 48 signatures,
+  15 agreements and 5 zero-`s` cases from a Python implementation, and a mutation table (`docs/notes/gost.md`).
+  Not built: GOST R 34.11-94 and GOST 28147-89 (texts served, no time), Kuznyechik, Magma, MGM and the key exports that need
+  them, the ASN.1 forms, SM2, SM3, SM4 (no source served; checked again 2026-12-19).
+  - `policy`: `Alg::Gost3410`, `HashId::{Streebog256, Streebog512}`, `Curve::{GostTest, Gost256A..D, Gost512A..C}`; the
+    `bit_set!` sets are now 64 bits wide (`u64`). `Policy::FIPS` leaves GOST out; `fips-mode` refuses all of it.
+  - Found by the tests: the complete formulas of `weier` are not complete on a group with a point of order 2, so the
+    subgroup check of a public key through them accepted an order-2 point on the two cofactor-4 sets; those sets now check
+    `q Q = O` with affine arithmetic that handles the exceptional cases (`weier.rs` is unchanged).
+
+- **GOST, the older generation, and the GOST symmetric protocols** (round 9; features `gost28147`, `gost341194` and `gostsym`,
+  in `default` and `full`; `kerberos-camellia` in `full` only, as `kerberos`). `gost28147`: GOST 28147-89 (RFC 5830) as a
+  `BlockCipher` with the eight S-box sets of RFC 4357 section 11 (constant time: `sbox::lookup_small` over the 4-bit boxes),
+  CFB, CNT with the CryptoPro key meshing (the counter registers are re-encrypted at the mesh point), `CNT-IMIT`, the
+  CryptoPro KEK diversification (`CPDivers`), `KExp28147`/`KImp28147` and the CryptoPro key wrap. `gost341194`: GOST R
+  34.11-94 (RFC 5831) with the test and CryptoPro sets, as a `Hash`. `gostsym`: `ACPKM`, `CTR-ACPKM`, `ACPKM-Master` and
+  `OMAC-ACPKM-Master` (RFC 8645), `TLSTREE` and `KExp15`/`KImp15` (RFC 9189), the TLS 1.3 record protection (RFC 9367) and the
+  `KTREE` security association of the `*_MGM_KTREE` transforms (RFC 9227, RFC 9385), generic over Kuznyechik, Magma and, for
+  the RFC 8645 vectors, AES. `kerberos_camellia` (feature `kerberos-camellia`): `camellia128/256-cts-cmac` and
+  `cmac-camellia128/256` of RFC 6803 (string-to-key, `KDF-FEEDBACK-CMAC`, encryption, checksum, PRF).
+  Evidence: RFC 5831 sections 7.3.1 and 7.3.2 (and the K[1] erratum 2863); RFC 5933 (the DNSKEY and its key tag, the RRSIG
+  verified, the DS digest of type 3); RFC 9189 appendix A.1.1 (all 14 `TLSTREE` keys), A.1.2 (the Magma and Kuznyechik
+  `CTR_OMAC` records, across the section boundaries), A.1.3 (`KExp15`) and A.2.1 and A.2.2 (the CNT/IMIT records with meshing,
+  `KEG_28147`, `CPDivers`, `KExp28147`); RFC 8645 appendix A (AES-256 `CTR-ACPKM` and `OMAC-ACPKM-Master`, which RFC 8645
+  prints only for AES); RFC 9227 appendix A (all eight examples); RFC 9367 appendix A (both record examples, with the
+  `TLSTREE` keys at the section boundaries, and the little-endian `CertificateVerify` signature verified); RFC 9385
+  appendix A.1.1 (the 512-bit key exchange, the shared key, `SKEYSEED`, `prf+`, the `KTREE` keys and the protected
+  `IKE_AUTH` message); RFC 6803 section 10 (every string-to-key, key derivation, encryption and checksum sample).
+  Hand-made mutations of the new code are in `docs/notes/gost-symmetric.md`. Not verified: the RFC 4357 section 7
+  `CPDiversify` (no vector), the RFC 9189 and RFC 9367 records that the RFC prints only in part, and the rest of RFC 9385
+  appendix A (rekeying, scenario 2). `policy`: `Alg::Gost28147` and `HashId::Gost341194`; `Policy::FIPS` leaves both out
+  and the FIPS mode refuses all of it.
+
+### Post-quantum, hybrid and composite
+
+- **SLH-DSA (FIPS 205)**, feature `slhdsa` (in `default` and `full`): all twelve parameter sets, WOTS+, XMSS, hypertree, FORS,
+  pure and pre-hash signing (hedged and deterministic), strict verification, context strings, byte-exact encodings.
+  Evidence: the RFC 9909 SHA2-128s key and certificate signature, and an independent Python oracle
+  (`tests/data/slhdsa_oracle.py`) for every set; **no NIST or Wycheproof vector exists at the pins**
+  (`docs/notes/slhdsa.md`). `Alg::SlhDsa` and `Alg::HashSlhDsa` in `policy` (allowed by `Policy::FIPS`, not listed by
+  `Policy::CNSA2`); **the policy bit sets are now 64 bits wide** (`Alg` has more than 32 variants). `fips-mode`: four
+  self-tests (SHA-2 and SHAKE, sign and verify) and a pair-wise test; `selftest::Test` gains four variants.
+
+- **Hybrid and composite key establishment and signatures** (features `hybrid` and `composite`, both in `default` and `full`).
+  `hybrid`: the three TLS 1.3 groups of RFC 10024 (`X25519MLKEM768` 4588, `SecP256r1MLKEM768` 4587, `SecP384r1MLKEM1024` 4589:
+  client and server shares, the order of the halves, the shared secret), the three SSH methods of RFC 10042
+  (`mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `mlkem1024nistp384-sha384`: `C_INIT`, `S_REPLY`, `K = HASH(K_PQ || K_CL)`,
+  the exchange hash, compressed NIST points accepted) and the OpenPGP composite KEMs of RFC 9980 section 4 (ML-KEM-768+X25519 and
+  ML-KEM-1024+X448: key formats from a 64-octet seed, `multiKeyCombine`, encapsulation, decapsulation). `composite`: the OpenPGP
+  composite signatures of RFC 9980 section 5 (ML-DSA-65+Ed25519 and ML-DSA-87+Ed448; both halves must verify). Evidence: the sample
+  keys, messages, signatures and intermediate values of RFC 9980 appendices A.3 and A.4 (independent); **the TLS and SSH hybrids
+  have no published vector and are checked by recomputation from this crate's own components, which is self-consistency only**
+  (`docs/notes/hybrid.md`, with a mutation table). Not built because nothing is served: X-Wing, `sntrup761x25519-sha512`,
+  `MLKEM512X25519`, `SecP256r1MLKEM512`, `MLKEM1024X448`, `curveSM2MLKEM768`, IKEv2 ML-KEM and the X.509 composite signatures.
+  - `policy`: `Alg::HybridKem` and `Alg::CompositeSig`; the bit sets behind `AlgSet`, `HashSet` and `CurveSet` are 128 bits wide
+    (`u128`). A hybrid needs `HybridKem`, ML-KEM with its floor and the classical half's own member, so `Policy::FIPS` refuses the
+    X25519 and X448 hybrids and `Policy::FIPS` leaves `CompositeSig` out; `Policy::CNSA2` lists neither.
+  - `fips-mode`: the X25519 and X448 hybrids, the SSH combiner, the OpenPGP seed-expanded keys and the composite signatures are
+    refused with an error (no self-test was added); the NIST-curve TLS groups work on the components' own self-tests.
+
+### Assurance
+
+- Weekly mutation testing and Miri runs, and tests for the gaps the first mutation run found.
 
 ## 0.1.0 - 2026-12-12
 

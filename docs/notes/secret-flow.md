@@ -102,7 +102,7 @@ R1 (the TLS 1.3 receiver) and R4 (engine residue) are about code that did not mo
   result is variable-time. A doc sentence or `pub(crate)` closes it.
 * **R3. `RsaPrivateKey::decrypt_pkcs1_v15` is still `pub`** (the old D5): a variable-time padding parse
   (`position`, early `return`), documented as oracle-shaped. `src/` does not call it (the TLS 1.2 server calls
-  `decrypt_pkcs1_v15_fixed`); `tests/audit_rsa.rs`, `tests/rsa.rs`, `tests/wipe.rs`, `tests/wycheproof.rs` and `tests/robustness.rs` do. Still an owner decision.
+  `decrypt_pkcs1_v15_fixed`); `tests/audit_rsa.rs`, `tests/rsa.rs`, `tests/wipe.rs`, `tlskit`'s `tests/wycheproof.rs` and `tests/robustness.rs` do. Still an owner decision.
 * **R5. The old note was stale in four places**, now corrected: the EC multiplier is a 4-bit window with a masked scan of
   all 16 entries (`weier::Curve::mul`, `select_entry`), not double-and-add-always; verification uses the new variable-time
   `Curve::mul_add_vartime` on public values only (it skips zero windows and indexes its table by the digit, by
@@ -143,7 +143,7 @@ through a masked scan of all 16 entries, as question 1 at the end requires.
 | D2 `mod_exp_secret` | fixed | the exponent copy is allocated at width `k` (no freed shorter copy); `e`, table, base, `sel`, `acc`, `tmp`, `scratch` and the result are all guards, so the `r0`/`tmp` residue is covered on every path. |
 | D3 masks behind `black_box` | done where a mask still existed | `cbc::lt_mask` (now not `const`), Poly1305 `keep_g`, the `rsa` fixed-decrypt mask. `ct_swap` and `Mont::mul` already were (pk-speed). `aes` and `gcm::gf_mul` have no run-time mask any more. Cost measured below. Generated code was still not inspected. |
 | D4 `private_op` | restructured | `Uint::rsa_private_block`: the ladder, the public-exponent re-check (square-and-multiply over the public bits of `e`, on the limbs) and the encoding all stay fixed-width; the re-check compares two fixed-width encodings with `ct::eq`; no `>= n`, `rem`, `trim` or `bits()` touches the plaintext. The decrypted block is a guard. The one secret-dependent branch left is the re-check outcome (a fault). |
-| D5 `decrypt_pkcs1_v15` | not removed (owner) | documented as oracle-shaped and local-use only; `decrypt_pkcs1_v15_fixed` is the documented safe form. `tests/tls12_support/mod.rs` (a test server) and `tests/rsa.rs` call the generic one, so making it `pub(crate)` would first need the test server moved to the fixed form. |
+| D5 `decrypt_pkcs1_v15` | not removed (owner) | documented as oracle-shaped and local-use only; `decrypt_pkcs1_v15_fixed` is the documented safe form. `tlskit`'s `tests/tls12_support/mod.rs` (a test server) and `tests/rsa.rs` call the generic one, so making it `pub(crate)` would first need the test server moved to the fixed form. |
 | D6 `expected` tags | fixed | GCM and ChaCha20-Poly1305 `open` hold the recomputed tag in a guard. `lt_vartime` is renamed `lt` with an honest doc. Hash working variables and CBC temporaries are untouched. |
 
 **What wiping means here.** `unsafe` is forbidden, so there is no volatile store: a wipe is `fill(0)`, then
@@ -688,7 +688,7 @@ is zero: a zero candidate is discarded anyway and has probability `2^-N`. (3) Th
 parameters a caller received, and says so. No disassembly was read; the compiler can undo any of the above, as for the
 rest of the crate.
 
-### `mlkem` (FIPS 203, 2026-12-06, `docs/notes/mlkem.md`)
+### `mlkem` (FIPS 203, 2026-12-06, `docs/notes/pq.md`)
 
 Read in full with the module. The secrets are the decapsulation key (`s`, the hash and `z`), the seeds `d` and `z`, the message `m`, the noise
 polynomials `y`, `e`, `e1`, `e2`, `r`, the decrypted message `m'`, `K'` and `K-bar`, and the shared secret. The 42 branch sites of `src/mlkem.rs` are:
@@ -1088,7 +1088,7 @@ curves, `ecdh` shape); `secret_pow` skips the select and multiplication on a zer
 when the input is one (both curves); `rsa_private_block` returns before the re-check when the result's low bit is
 clear (the block that ends in a zero octet).
 
-## ML-DSA (2026-12-06, `docs/notes/mldsa.md`)
+## ML-DSA (2026-12-06, `docs/notes/pq.md`)
 
 Read in full for `src/mldsa.rs` at the commit of branch `mldsa` that adds it. Decision D6 for a lattice signature: no `%` or `/` by a non-power-of-two on a secret, no branch or index on a secret
 coefficient except the accept decisions below. Not disassembled; one compiler. The evidence for each row is the operation trace test (`mldsa::tests::every_attempt_of_the_signing_loop_performs_the_same_operations_for_every_secret`),
@@ -1121,7 +1121,7 @@ Read in full for `src/slhdsa.rs`. The secrets are `SK.seed` and `SK.prf` (and th
 
 Residue, as for the other hash-based signers: the compression-function stack temporaries inside `sha2`/`sha3` that hold `SK.seed || ADRS` blocks are those modules' own.
 
-## Stateful hash-based signatures (2026-12-06, `docs/notes/lms-xmss.md`)
+## Stateful hash-based signatures (2026-12-06, `docs/notes/pq.md`)
 
 Read against the questions above when the signing half of `lms` (and, with it, of `xmss`) was added.
 

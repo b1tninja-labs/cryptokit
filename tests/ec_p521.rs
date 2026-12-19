@@ -1,6 +1,6 @@
 //! P-521 (secp521r1): keys, validation, ECDH, ECDSA with SHA-256, SHA-384 and SHA-512, and DER with the long-form
 //! length that only this curve needs. Sources: NIST SP 800-186 3.2.1.5 (the curve), RFC 6979 A.2.7 (read through
-//! `rfc_read`; key pair and signatures), RFC 9846 4.3.8.2 and RFC 8422 section 5.4 are cited in tlskit 3e0632a docs/notes/ec.md.
+//! `rfc_read`; key pair and signatures), RFC 9846 4.3.8.2 and RFC 8422 section 5.4 are cited in tlskit 3e0632a docs/notes/ec-curves.md.
 #![cfg(all(feature = "ecc", feature = "hmac", feature = "sha2"))]
 #![allow(
     clippy::pedantic,

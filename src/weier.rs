@@ -641,7 +641,7 @@ macro_rules! nist_curve_api {
         /// A private key: an integer `d` with `1 <= d <= n - 1`, held as big-endian octets.
         ///
         /// The value is never printed by `Debug` and is overwritten when dropped (best effort: see the crate's
-        /// side-channel notes in `docs/notes/ec.md`).
+        /// side-channel notes in `docs/notes/ec-curves.md`).
         pub struct SecretKey([u8; SCALAR_LEN]);
 
         impl core::fmt::Debug for SecretKey {

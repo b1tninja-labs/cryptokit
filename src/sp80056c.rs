@@ -63,6 +63,7 @@ fn gate_inputs(z: &[u8], salt: &[u8]) -> Result<(), Error> {
 #[allow(
     clippy::unnecessary_wraps,
     unused_variables,
+    clippy::extra_unused_type_parameters,
     reason = "without the `fips-mode` feature there is nothing to refuse"
 )]
 fn gate_hash<H: Hash>(z: &[u8], salt: &[u8], two_step: bool) -> Result<(), Error> {

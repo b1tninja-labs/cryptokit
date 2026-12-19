@@ -640,6 +640,10 @@ fn self_check(
     signature: &[u8; SIGNATURE_LEN],
 ) {
     #[cfg(test)]
+    #[allow(
+        clippy::needless_return,
+        reason = "nothing follows without `sign-verify`"
+    )]
     if crate::fault::check_skipped() {
         return;
     }

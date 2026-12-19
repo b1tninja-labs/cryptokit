@@ -48,6 +48,117 @@
 //! (`fill(0)` plus [`core::hint::black_box`]; safe Rust has no volatile store, so this is best effort and does
 //! not reach copies in registers or earlier stack slots). The one branch that depends on the secret is
 //! the outcome of the re-check, which reports a fault and nothing about the plaintext.
+//!
+//! <!-- example: rsa pss rfc8448 and oaep -->
+//! # Examples
+//!
+//! The hashing that RSASSA-PSS and RSAES-OAEP need is supplied by the caller through [`RsaHasher`], so that the key code
+//! does not choose a hash implementation for you. The adapter below answers for SHA-256 only (an unknown hash gets an empty
+//! answer, which the RSA code refuses). Both examples need the `sha2` feature as well.
+//!
+//! **RSASSA-PSS verification** (RFC 8017 section 8.1.2) of the TLS 1.3 `CertificateVerify` of the server in the trace of RFC
+//! 8448 (its 1024-bit key, `rsa_pss_rsae_sha256`: SHA-256 for the message and for MGF1, a 32-octet salt). The signed digest
+//! is that of 64 spaces, the context string, a zero octet and the transcript hash (RFC 9846 section 4.3.3).
+//!
+//! ```
+//! # #[cfg(feature = "sha2")]
+//! # {
+//! use cryptokit::rsa::{HashAlg, RsaHasher, RsaPublicKey};
+//! use cryptokit::sha2::sha256;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! struct Sha256Only;
+//!
+//! impl RsaHasher for Sha256Only {
+//!     fn digest(&self, alg: HashAlg, parts: &[&[u8]]) -> Vec<u8> {
+//!         match alg {
+//!             HashAlg::Sha256 => sha256(&parts.concat()).to_vec(),
+//!             _ => Vec::new(),
+//!         }
+//!     }
+//! }
+//!
+//! let n = hex("b4bb498f8279303d980836399b36c6988c0c68de55e1bdb826d3901a2461eafd2de49a91d015abbc9a95137a\
+//! ce6c1af19eaa6af98c7ced43120998e187a80ee0ccb0524b1b018c3e0b63264d449a6d38e22a5fda43084674\
+//! 8030530ef0461c8ca9d9efbfae8ea6d1d03e2bd193eff0ab9a8002c47428a6d35a8d88d79f7f1e3f");
+//! let key = RsaPublicKey::from_be_bytes(&n, &[0x01, 0x00, 0x01]).unwrap();
+//! assert_eq!(key.modulus_bits(), 1024);
+//!
+//! let mut signed = vec![0x20u8; 64];
+//! signed.extend_from_slice(b"TLS 1.3, server CertificateVerify\0");
+//! signed.extend_from_slice(&hex("764d6632b3c35c3f3205e3499ac3edbaabb88295fba751461d3678e2e5ea0687"));
+//! let digest = sha256(&signed);
+//!
+//! let signature = hex("5a747c5d88fa9bd2e55ab085a61015b7211f824cd484145ab3ff52f1fda8477b0b7abc90db78e2d33a5c141a\
+//! 078653fa6bef780c5ea248eeaaa785c4f394cab6d30bbe8d4859ee511f602957b15411ac027671459e46445c\
+//! 9ea58c181e818e95b8c3fb0bf3278409d3be152a3da5043e063dda65cdf5aea20d53dfacd42f74f3");
+//! let (sha256_alg, salt_len) = (HashAlg::Sha256, 32);
+//! key.verify_pss(&Sha256Only, sha256_alg, sha256_alg, salt_len, &digest, &signature)
+//!     .unwrap();
+//! // A different salt length, or a different message, is one error.
+//! assert!(key.verify_pss(&Sha256Only, sha256_alg, sha256_alg, 20, &digest, &signature).is_err());
+//! assert!(key.verify_pss(&Sha256Only, sha256_alg, sha256_alg, salt_len, &sha256(b"x"), &signature).is_err());
+//! # }
+//! ```
+//!
+//! **RSAES-OAEP** (RFC 8017 section 7.1) with SHA-256 and MGF1-SHA-256 and no label, on a 1024-bit key. The ciphertext is
+//! OpenSSL's, read from `tests/data/rsa_ext_oracle.tsv` (oracle data, not a published vector): the example decrypts it.
+//! Encrypting takes a seed of `hLen` fresh random octets from the caller, for every message, in
+//! [`encrypt_oaep`](RsaPublicKey::encrypt_oaep); `tests/rsa_ext.rs` reproduces the oracle's ciphertext from its seed.
+//!
+//! ```
+//! # #[cfg(feature = "sha2")]
+//! # {
+//! use cryptokit::rsa::{HashAlg, RsaHasher, RsaPrivateKey};
+//! use cryptokit::sha2::sha256;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! struct Sha256Only;
+//!
+//! impl RsaHasher for Sha256Only {
+//!     fn digest(&self, alg: HashAlg, parts: &[&[u8]]) -> Vec<u8> {
+//!         match alg {
+//!             HashAlg::Sha256 => sha256(&parts.concat()).to_vec(),
+//!             _ => Vec::new(),
+//!         }
+//!     }
+//! }
+//!
+//! let n = hex("d85782ba1a89a2eae1ba9c90c75c2aa8c41dd944ddeb2a3c326f422ffecde09752210ac0db26a5dc914b818d\
+//! 0115af96577df10cdffa53401f453e8af34579644b350fbcc26c9c21c5a0e9fb2ca8277383b81bfbd34d2230\
+//! bad8f376262a7ecdef55617173813a6a2e89a900487cd2f903449bec890b19863ec68fa4113ea987");
+//! let d = hex("c1aab5503c6971faaa500fd05b675a98f1d776a47bb5057e15f81b5c33d1c1783501774ae5e4571e78c30b1a\
+//! 5b1a3ab16f6942dcafb4bbc9ef3461a4a9da4baba3743eec349c1bb8a74bc1948c7ca001dc5c38e4550e79e8\
+//! 51b2323e3db805405007a6b63cc4df6aea309cfdd1697ec42cf1f25a5bba47c8f5d83713ac9c3b61");
+//! let key = RsaPrivateKey::from_be_bytes(&n, &[0x01, 0x00, 0x01], &d).unwrap();
+//! let ciphertext = hex("ab0e4357c77f306c5beacea71f3d54fe690e6917897b3949af4ac988f08f15468ea22e8189f18bb6604503d7\
+//! 76cd38d7fb9441e92ead549592c80fa251530e52fcc101c1a334b34195c01f98c52849fd3606e09351838ad1\
+//! ed93add6d55c2224150a9fac8a73b260a7828c05665364604ea2d56e2b0c31f17ec77929e4e9a3e4");
+//!
+//! let message = key
+//!     .decrypt_oaep(&Sha256Only, HashAlg::Sha256, HashAlg::Sha256, b"", &ciphertext)
+//!     .unwrap();
+//! assert_eq!(message, hex("8206c61a279e77a73ce24fc9462d67d912a3b79c"));
+//!
+//! // Every malformed or mismatched ciphertext is the same error.
+//! let mut bad = ciphertext.clone();
+//! bad[5] ^= 1;
+//! assert!(key.decrypt_oaep(&Sha256Only, HashAlg::Sha256, HashAlg::Sha256, b"", &bad).is_err());
+//! assert!(key.decrypt_oaep(&Sha256Only, HashAlg::Sha256, HashAlg::Sha256, b"label", &ciphertext).is_err());
+//! # }
+//! ```
 
 use crate::bignum::{MAX_BITS, Uint};
 use crate::ct::{self, Secret};

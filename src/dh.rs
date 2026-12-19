@@ -34,6 +34,52 @@
 //! because SSH and TLS 1.2 require it, and it is documented as such.
 //!
 //! `docs/notes/secret-flow.md` has the review of what is secret here and what is public.
+//!
+//! <!-- example: dh rfc5114 1024 -->
+//! # Example
+//!
+//! Diffie-Hellman in the group of RFC 5114 section 2.1 (1024-bit prime, 160-bit subgroup), with the test data of RFC 5114
+//! appendix A.1: both sides' public values and the shared secret `Z`, whose leading zeros are kept. The library takes a
+//! candidate `c` and uses `x = c + 1` (SP 800-56A section 5.6.1.1.4), so the RFC's `x` is passed as `x - 1`.
+//!
+//! ```
+//! use cryptokit::dh::{PublicKey, SecretKey, agree};
+//! use cryptokit::modp::NamedGroup;
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let group = NamedGroup::Rfc5114_1024_160.group();
+//! let candidate = |x: &str| {
+//!     let mut c = hex(x);
+//!     *c.last_mut().unwrap() -= 1; // the RFC's x ends in a non-zero octet here
+//!     c
+//! };
+//!
+//! let alice = SecretKey::from_random_octets(&group, &candidate("B9A3B3AE8FEFC1A2930496507086F8455D48943E")).unwrap();
+//! let bob = SecretKey::from_random_octets(&group, &candidate("9392C9F9EB6A7A6A9022F7D83E7223C6835BBDDA")).unwrap();
+//! let alice_public = hex("2a853b3d92197501b9015b2deb3ed84f5e021dcc3e52f109d3273d2b7521281cbabe0e76ff5727fa8acce269\
+//! 56ba9a1fca26f20228d8693feb10841d84a7360054ece5a7f5b7a61ad3dfb3c60d2e43106d8727da37df9cce\
+//! 95b478755d06bcea8f9d45965f75a5f3d1df3701165fc9e50c4279ceb07f989540ae96d5d88ed776");
+//! let bob_public = hex("717a6cb053371ff4a3b932941c1e5663f861a1d6ad34ae66576dfb98f6c6cbf9ddd5a56c7833f6bcfdff0955\
+//! 82ad868e440e8d09fd769e3ceccdc3d3b1e4cfa057776caaf9739b6a9fee8e7411f8d6dac09d6a4edb46cc2b\
+//! 5d5203090eae6126311e53fd2c14b574e6a3109a3da1be41bdceaa186f5ce06716a2b6a07b3c33fe");
+//! assert_eq!(alice.public_key().as_bytes(), &alice_public[..]);
+//! assert_eq!(bob.public_key().as_bytes(), &bob_public[..]);
+//!
+//! // A peer value is validated when it is parsed: range, and for this group the subgroup check of RFC 6989.
+//! let shared_a = agree(&alice, &PublicKey::from_bytes(&group, &bob_public).unwrap()).unwrap();
+//! let shared_b = agree(&bob, &PublicKey::from_bytes(&group, &alice_public).unwrap()).unwrap();
+//! let z = hex("5c804f454d30d9c4df85271f93528c91df6b48ab5f80b3b59caac1b28f8acba9cd3e39f3cb614525d9521d2e\
+//! 644c53b807b810f340062f257d7d6fbfe8d5e8f072e9b6e9afda9413eafb2e8b0699b1fb5a0caceddeaead7e\
+//! 9cfbb36ae2b420835bd83a19fb0b5e96bf8fa4d09e345525167ecd9155416f46f408ed31b63c6e6d");
+//! assert_eq!(shared_a.as_bytes(), &z[..]);
+//! assert_eq!(shared_b.as_bytes(), &z[..]);
+//! ```
 
 use crate::bignum::{Uint, private_candidate};
 use crate::ct::{self, Secret};

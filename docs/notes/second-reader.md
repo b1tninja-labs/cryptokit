@@ -14,7 +14,7 @@ X25519 ladder, affine P-256/P-384 via `tests/common/ec.rs`) and requiring the cr
   power-of-two formula, h = 1, n, tr = (p+1) - h*n, a = -3, b, Gx, Gy. The hex literals in the test were checked by script
   to occur in the whitespace-stripped corpus text (every literal: tr, n, b, Gx, Gy for both curves). Seeds and `c`
   were not used (see not covered).
-- `fips180-4.txt` via `docs/notes/nist-a.md` (K tables, IVs, SHA-512/t generation, rotation
+- `fips180-4.txt` via `tlskit`'s `docs/notes/nist-a.md` (K tables, IVs, SHA-512/t generation, rotation
   amounts). Not re-read here except: 5.3.2 text only gives SHA-224's IV as eight words; it does not state a root
   derivation. The test uses "second 32 bits of the fractional parts of the square roots of the ninth to sixteenth
   primes" (the low halves of the SHA-384 IVs) as the definition and the crate agrees: derivation unverified against
@@ -30,8 +30,8 @@ X25519 ladder, affine P-256/P-384 via `tests/common/ec.rs`) and requiring the cr
   ASCII string is not in RFC 8439 and comes from the ChaCha definition: unverified here, equal to the RFC words);
   `RFC8439§2.5`: clamp and P = 2^130 - 5 = 3fffffffffffffffffffffffffffffffb. Errata of 2.5 (2 verified on file) not read:
   they do not concern the constants.
-- SP 800-38D 6.3 polynomial x^128 + x^7 + x^2 + x + 1 and the bit order: from `docs/notes/nist-b.md` (read there).
-- FIPS 197 5.1.1 and Eq. 4.x: via `docs/notes/nist-a.md` (S(0x00) = 0x63, S(0x53) = 0xed, m(x), Rcon 1..10).
+- SP 800-38D 6.3 polynomial x^128 + x^7 + x^2 + x + 1 and the bit order: from `tlskit`'s `docs/notes/nist-b.md` (read there).
+- FIPS 197 5.1.1 and Eq. 4.x: via `tlskit`'s `docs/notes/nist-a.md` (S(0x00) = 0x63, S(0x53) = 0xed, m(x), Rcon 1..10).
 
 ## Table by table
 

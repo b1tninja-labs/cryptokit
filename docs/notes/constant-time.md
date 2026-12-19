@@ -208,7 +208,7 @@ Those are the contents of the open row `constant_time::generated_code_has_no_sec
   and a scatter; the ladder length is the exponent width (232 bits for ffdhe2048), checked to be well below the modulus-width
   ladder; the control is the public-exponent `Uint::mod_exp`.
 * `constant_time::measure_p521_and_ecdsa_nonce_inversion_classes` (`#[ignore]`d, run in release): P-521 ECDH scalar size, the nonce
-  1 against uniform, the deterministic signing key size. See the run record in `docs/notes/mutations-groups.md` if one was made.
+  1 against uniform, the deterministic signing key size. See the run record in `tlskit`'s `docs/notes/mutations-groups.md` if one was made.
 
 ## Generic finite-field DH and DSA (2026-12-18)
 
@@ -232,7 +232,7 @@ Those are the contents of the open row `constant_time::generated_code_has_no_sec
   `mldsa::tests::every_attempt_of_the_signing_loop_performs_the_same_operations_for_every_secret` runs the signing core for each of the three parameter sets over six shapes of the secret vectors (`s1 = s2 = 0`; all `+eta` with `t0` at `2^12`; all `-eta` with `t0` at `-(2^12-1)`;
   alternating `+-1`; `+eta` with `t0 = 0`; zero with `t0 = 2^12`) and three messages each, requires that some signature needed a second attempt, and asserts that the prologue and every attempt, whether it rejected or accepted, has the same
   segment, with the closed-form counts (`l + 1` forward NTTs, `(l + 2k) 256` norm checks, one `ExpandMask`). Control: `the_recorder_sees_data_dependent_work_when_there_is_some` (the sampler of the secret vectors draws a seed-dependent number of half-octets while every other count of key generation is seed independent; verification of a signature with an out-of-range `z`
-  has a different trace from a valid one). Mutations (each applied, the named test seen to fail, each reverted; the whole record is `docs/notes/mutations-mldsa.md`): the `ct0` and hint work skipped when `z` failed (the early exit of the standard's pseudocode), and a `return` on the first `z` violation.
+  has a different trace from a valid one). Mutations (each applied, the named test seen to fail, each reverted; the whole record is `tlskit`'s `docs/notes/mutations-mldsa.md`): the `ct0` and hint work skipped when `z` failed (the early exit of the standard's pseudocode), and a `return` on the first `z` violation.
 * **Timing** (`constant_time::measure_mldsa_sign_attempt_key_message_and_rnd_classes`, `#[ignore]`d, release, one thread, the machine of the table above, 2026-12-06): one attempt is measured with `sign_internal_bounded(.., 1)`, which does the prologue and one attempt and, on acceptance, packs the signature; both outcomes
   occur with the same probability whatever the key. The classes must vary the outcome inside each class: **the first design had a fixed message in one class, which fixed the outcome of that class (the packing of an accepted attempt costs about 0.4 microseconds), and the harness saw it (`max |t|` 32.0, ML-DSA-44, message class)**; the
   message classes are now "zero except four random octets" against "random", and every row has random messages.

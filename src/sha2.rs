@@ -6,6 +6,37 @@
 //! word is wrong. The SHA-512/t initial values come from the IV generation function of section 5.3.6
 //! (SHA-512 with its IV xor 0xa5a5..., applied to the string "SHA-512/t"); a unit test below
 //! recomputes them and compares.
+//!
+//! <!-- example: sha256 abc -->
+//! # Example
+//!
+//! One-shot, streaming and through the [`Hash`] trait, on the message `abc` of FIPS 180-4 (its digests are
+//! also in the test driver of RFC 6234 section 8.5):
+//!
+//! ```
+//! use cryptokit::hash::Hash;
+//! use cryptokit::sha2::{Sha256, Sha512, sha256};
+//! # fn hex(s: &str) -> Vec<u8> {
+//! #     let digits: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+//! #     digits
+//! #         .chunks(2)
+//! #         .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
+//! #         .collect()
+//! # }
+//!
+//! let want = hex("ba7816bf 8f01cfea 414140de 5dae2223 b00361a3 96177a9c b410ff61 f20015ad");
+//! assert_eq!(sha256(b"abc").to_vec(), want);
+//!
+//! // Streaming gives the same digest from pieces.
+//! let mut hasher = Sha256::new();
+//! hasher.update(b"a");
+//! hasher.update(b"bc");
+//! assert_eq!(hasher.finalize().as_bytes(), &want[..]);
+//!
+//! // SHA-512 through the trait.
+//! let digest = Sha512::digest(b"abc");
+//! assert_eq!(digest.as_bytes()[..8], hex("ddaf35a193617aba")[..]);
+//! ```
 
 use crate::ct;
 use crate::hash::{Block, Digest, Hash};
