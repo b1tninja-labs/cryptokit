@@ -393,6 +393,12 @@ impl SecretKey {
     ///
     /// As [`SecretKey::from_be_bytes`].
     pub fn from_le_bytes(set: ParamSet, bytes: &[u8]) -> Result<Self> {
+        // A longer input must not be cut to the buffer: the length rule of `from_be_bytes` is the one that applies.
+        if bytes.len() > set.scalar_len() {
+            #[cfg(feature = "fips-mode")]
+            fips_gate()?;
+            return Err(Error::TooLong("private scalar"));
+        }
         let mut be = Secret::new([0u8; MAX_LEN]);
         let n = bytes.len().min(MAX_LEN);
         be[..n].copy_from_slice(&bytes[..n]);

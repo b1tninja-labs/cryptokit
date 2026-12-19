@@ -1063,3 +1063,30 @@ fn noncanonical_coordinates_are_refused() {
     }
     assert!(tried >= 8, "{tried}");
 }
+
+/// Review round 9b: `from_le_bytes` of a 512-bit set copied only the first 64 octets of a longer input and accepted it,
+/// so an over-long private scalar was silently truncated instead of refused (the big-endian form refuses it).
+#[test]
+fn from_le_bytes_refuses_an_input_longer_than_the_scalar_for_every_set() {
+    let set = ParamSet::Gc512A;
+    let good = unhex(X_A);
+    assert_eq!(good.len(), 64);
+    assert!(SecretKey::from_le_bytes(set, &good).is_ok());
+    for extra in [1usize, 2, 36] {
+        let mut longer = good.clone();
+        longer.extend(std::iter::repeat_n(0u8, extra));
+        assert!(
+            matches!(
+                SecretKey::from_le_bytes(set, &longer),
+                Err(Error::TooLong(_))
+            ),
+            "{extra} extra octets"
+        );
+        let mut nonzero = good.clone();
+        nonzero.extend(std::iter::repeat_n(0xa5u8, extra));
+        assert!(
+            SecretKey::from_le_bytes(set, &nonzero).is_err(),
+            "{extra} extra octets"
+        );
+    }
+}

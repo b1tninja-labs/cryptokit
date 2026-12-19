@@ -800,7 +800,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/ffdhe.rs` | secret | 34 | 1 |
 | `src/fips.rs` | public | - | 0 |
 | `src/gcm.rs` | secret | 46 | 1 |
-| `src/gost3410.rs` | secret | 109 | 1 |
+| `src/gost3410.rs` | secret | 112 | 1 |
 | `src/gost3410_params.rs` | public | - | 0 |
 | `src/gost28147.rs` | secret | 40 | 2 |
 | `src/gost341194.rs` | secret | 4 | 0 |

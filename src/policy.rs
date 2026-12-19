@@ -1031,6 +1031,18 @@ mod tests {
         assert!(HashSet::ALL.contains(HashId::Sha3_512));
     }
 
+    /// The sets are one `u128` each: a 129th variant would shift out of range (a panic in debug, an alias of variant 0 in
+    /// release). The last variant of each enum must stay below 128; this fails when one is added past it.
+    #[test]
+    fn every_set_member_has_a_bit_in_the_mask() {
+        assert!(
+            (Alg::CompositeSig as u32) < 128,
+            "Alg fills the 128-bit mask: widen AlgSet first"
+        );
+        assert!((HashId::Gost341194 as u32) < 128);
+        assert!((Curve::Gost512C as u32) < 128);
+    }
+
     #[test]
     fn permissive_refuses_nothing() {
         let p = Policy::PERMISSIVE;

@@ -1144,6 +1144,136 @@ mod tests {
         group_law_on(&crate::p521::CURVE);
     }
 
+    /// Every ordered pair of points, exhaustively, on tiny curves of odd order (where the formulas of RCB 2016 are
+    /// complete): the identity, every affine point and every point again under a second projective representative,
+    /// added by the complete formulas, compared with the textbook chord-and-tangent law computed in plain integers.
+    /// This covers `P + P`, `P + (-P)`, `P + O`, `O + O` and every doubling, for `a = 0`, for `a = -3`, for an `a`
+    /// below `-3` and for generic `a`, through algorithms 1 and 3 (any `a`) and, where `a = -3`, algorithms 4 and 6.
+    #[test]
+    #[allow(clippy::too_many_lines)] // one exhaustive enumeration, clearer undivided
+    fn the_complete_formulas_are_exact_for_every_pair_on_tiny_curves() {
+        fn is_prime(n: u64) -> bool {
+            n >= 2 && (2..n).take_while(|d| d * d <= n).all(|d| n % d != 0)
+        }
+        // Textbook affine group law on `y^2 = x^3 + a x + b` over `F_p`; `None` is the identity.
+        fn law(p: u64, a: u64, l: Option<(u64, u64)>, r: Option<(u64, u64)>) -> Option<(u64, u64)> {
+            let inv = |v: u64| (1..p).find(|w| (v * w) % p == 1).unwrap();
+            let (Some((x1, y1)), Some((x2, y2))) = (l, r) else {
+                return l.or(r);
+            };
+            let lam = if x1 == x2 {
+                if (y1 + y2) % p == 0 {
+                    return None;
+                }
+                ((3 * x1 % p * x1 + a) % p) * inv(2 * y1 % p) % p
+            } else {
+                ((y2 + p - y1) % p) * inv((x2 + p - x1) % p) % p
+            };
+            let x3 = (lam * lam % p + 2 * p - x1 - x2) % p;
+            let y3 = (lam * ((x1 + p - x3) % p) % p + p - y1) % p;
+            Some((x3, y3))
+        }
+        let hex = |v: u64| alloc::format!("{v:016x}");
+        let mut curves = 0;
+        for p in [101u64, 103, 107, 109, 127] {
+            for a in [0, p - 3, p - 7, p - 1, 1, 5, p - 20] {
+                let mut kept = 0;
+                for b in 1..p {
+                    if (4 * a * a % p * a + 27 * b % p * b) % p == 0 {
+                        continue; // singular
+                    }
+                    let pts: vec::Vec<(u64, u64)> = (0..p)
+                        .flat_map(|x| (0..p).map(move |y| (x, y)))
+                        .filter(|&(x, y)| y * y % p == (x * x % p * x + a * x + b) % p)
+                        .collect();
+                    if (pts.len() + 1) % 2 == 0 {
+                        continue; // even order: a point of order 2 exists, the formulas are not complete
+                    }
+                    let (gx, gy) = pts[0];
+                    let order = pts.len() as u64 + 1;
+                    let c = Curve::<1>::with_a(
+                        &hex(p),
+                        &hex(order),
+                        &hex(a),
+                        &hex(b),
+                        &hex(gx),
+                        &hex(gy),
+                    );
+                    assert_eq!(c.a_is_minus_3, a == p - 3, "a = {a}, p = {p}");
+                    let m = |v: u64| c.fp.to_mont(&[v]);
+                    let back = |p: &Proj<1>| {
+                        affine(&c, p).map(|(x, y)| (c.fp.from_mont(&x)[0], c.fp.from_mont(&y)[0]))
+                    };
+                    // every point as `Option`, with two representatives each
+                    let mut all: vec::Vec<(Option<(u64, u64)>, Proj<1>)> =
+                        vec![(None, c.infinity())];
+                    all.push((
+                        None,
+                        Proj {
+                            x: [0; 1],
+                            y: m(7),
+                            z: [0; 1],
+                        },
+                    ));
+                    for &(x, y) in &pts {
+                        all.push((Some((x, y)), c.from_affine(&m(x), &m(y))));
+                        let l = m(3);
+                        all.push((
+                            Some((x, y)),
+                            Proj {
+                                x: c.fp.mul(&m(x), &l),
+                                y: c.fp.mul(&m(y), &l),
+                                z: l,
+                            },
+                        ));
+                    }
+                    for (lp, pp) in &all {
+                        let two = law(p, a, *lp, *lp);
+                        assert_eq!(
+                            back(&c.double(pp)),
+                            two,
+                            "double, p = {p}, a = {a}, b = {b}, {lp:?}"
+                        );
+                        assert_eq!(
+                            back(&c.double_any_a(pp)),
+                            two,
+                            "double any a, p = {p}, a = {a}, b = {b}, {lp:?}"
+                        );
+                        if c.a_is_minus_3 {
+                            assert_eq!(
+                                back(&c.double_a_minus_3(pp)),
+                                two,
+                                "double -3, p = {p}, b = {b}, {lp:?}"
+                            );
+                        }
+                        for (lq, qq) in &all {
+                            let want = law(p, a, *lp, *lq);
+                            assert_eq!(
+                                back(&c.add_any_a(pp, qq)),
+                                want,
+                                "add any a, p = {p}, a = {a}, b = {b}, {lp:?} + {lq:?}"
+                            );
+                            if c.a_is_minus_3 {
+                                assert_eq!(
+                                    back(&c.add_a_minus_3(pp, qq)),
+                                    want,
+                                    "add -3, p = {p}, b = {b}, {lp:?} + {lq:?}"
+                                );
+                            }
+                        }
+                    }
+                    curves += 1;
+                    kept += 1;
+                    if kept == 2 {
+                        break;
+                    }
+                }
+            }
+        }
+        assert!(curves >= 30, "{curves} curves exercised");
+        assert!(is_prime(101) && is_prime(127));
+    }
+
     /// The square root of `rhs(x)` for the P-224 prime (`p = 1 mod 4`, so Tonelli-Shanks proper runs) and for
     /// a prime with `p = 3 mod 4`: the result squares back, every residue has a root and every non-residue none.
     #[test]
