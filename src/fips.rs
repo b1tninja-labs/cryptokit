@@ -171,6 +171,16 @@ pub(crate) mod needs {
     pub(crate) const AES_DECRYPT: &[Test] = &[Test::AesDecrypt];
     #[cfg(feature = "gcm")]
     pub(crate) const GCM_DECRYPT: &[Test] = &[Test::AesEncrypt, Test::GcmDecrypt];
+    #[cfg(feature = "cmac")]
+    pub(crate) const CMAC: &[Test] = &[Test::AesEncrypt, Test::CmacAes];
+    #[cfg(feature = "ccm")]
+    pub(crate) const CCM_ENCRYPT: &[Test] = &[Test::AesEncrypt, Test::CcmEncrypt];
+    #[cfg(feature = "ccm")]
+    pub(crate) const CCM_DECRYPT: &[Test] = &[Test::AesEncrypt, Test::CcmDecrypt];
+    #[cfg(feature = "kw")]
+    pub(crate) const KW_WRAP: &[Test] = &[Test::AesEncrypt, Test::KwWrap];
+    #[cfg(feature = "kw")]
+    pub(crate) const KW_UNWRAP: &[Test] = &[Test::AesDecrypt, Test::KwUnwrap];
     #[cfg(feature = "rsa")]
     pub(crate) const RSA_SIGN: &[Test] = &[Test::RsaSign];
     #[cfg(feature = "rsa")]

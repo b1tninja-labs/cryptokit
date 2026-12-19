@@ -1,86 +1,91 @@
-//! Cipher block chaining over caller buffers (NIST SP 800-38A section 6.2).
+//! Cipher block chaining over caller buffers (NIST SP 800-38A section 6.2), for any [`BlockCipher`]: AES (16-octet
+//! blocks) and, with the `des` feature, DES and Triple DES (8-octet blocks).
 //!
 //! The functions do no padding: the buffer length must be a whole number of blocks. The protocol chooses the IV, pads
 //! and authenticates. Padding and MAC checks over CBC are where timing oracles live; prefer an AEAD (`gcm`, `chacha`).
 
-use crate::{aes::Aes, ct, error::Error};
+use crate::{blockcipher::BlockCipher, blockcipher::xor_into, ct, error::Error};
 
-/// The CBC block length.
+/// The CBC block length of AES, which is what every caller before the trait had. A cipher of another block size says
+/// so in [`BlockCipher::BLOCK_LEN`].
 pub const BLOCK_LEN: usize = 16;
 
-/// Blocks decrypted per batch (a multiple of the four bitsliced lanes).
+/// Blocks decrypted per batch (a multiple of the lanes of the bitsliced ciphers).
 const BATCH: usize = 32;
 
-/// CBC-encrypts `buf` in place under `aes` with `iv`.
+/// CBC-encrypts `buf` in place under `cipher` with `iv`.
 ///
 /// # Errors
 ///
-/// [`Error::Invalid`] unless the length of `buf` is a multiple of 16.
-pub fn encrypt_in_place(aes: &Aes, iv: &[u8; 16], buf: &mut [u8]) -> Result<(), Error> {
-    #[cfg(feature = "fips-mode")]
-    crate::fips::require(crate::fips::needs::AES_ENCRYPT)?;
-    if buf.len() % BLOCK_LEN != 0 {
+/// [`Error::Invalid`] unless the length of `buf` is a multiple of the block length of `cipher`.
+pub fn encrypt_in_place<C: BlockCipher>(
+    cipher: &C,
+    iv: &C::Block,
+    buf: &mut [u8],
+) -> Result<(), Error> {
+    cipher.mode_gate(false)?;
+    if buf.len() % C::BLOCK_LEN != 0 {
         return Err(Error::Invalid(
             "CBC length not a multiple of the block size",
         ));
     }
     let mut prev = *iv;
-    for chunk in buf.chunks_exact_mut(BLOCK_LEN) {
-        let Ok(block) = <&mut [u8; 16]>::try_from(chunk) else {
-            continue; // unreachable: chunks_exact_mut yields 16 octets
-        };
-        for (b, p) in block.iter_mut().zip(&prev) {
-            *b ^= p;
-        }
-        aes.encrypt_block(block);
-        prev = *block;
+    for chunk in buf.chunks_exact_mut(C::BLOCK_LEN) {
+        let mut block = C::Block::default();
+        block.as_mut().copy_from_slice(chunk);
+        xor_into(block.as_mut(), prev.as_ref());
+        cipher.encrypt_block(&mut block);
+        chunk.copy_from_slice(block.as_ref());
+        prev = block;
     }
+    ct::zeroize(prev.as_mut());
     Ok(())
 }
 
-/// CBC-decrypts `buf` in place under `aes` with `iv`.
+/// CBC-decrypts `buf` in place under `cipher` with `iv`.
 ///
 /// # Errors
 ///
-/// [`Error::Invalid`] unless the length of `buf` is a multiple of 16.
-pub fn decrypt_in_place(aes: &Aes, iv: &[u8; 16], buf: &mut [u8]) -> Result<(), Error> {
-    #[cfg(feature = "fips-mode")]
-    crate::fips::require(crate::fips::needs::AES_DECRYPT)?;
-    if buf.len() % BLOCK_LEN != 0 {
+/// [`Error::Invalid`] unless the length of `buf` is a multiple of the block length of `cipher`.
+pub fn decrypt_in_place<C: BlockCipher>(
+    cipher: &C,
+    iv: &C::Block,
+    buf: &mut [u8],
+) -> Result<(), Error> {
+    cipher.mode_gate(true)?;
+    if buf.len() % C::BLOCK_LEN != 0 {
         return Err(Error::Invalid(
             "CBC length not a multiple of the block size",
         ));
     }
-    // Decryption has no chaining dependency between blocks, so decrypt a batch at once through the
-    // four-lane `decrypt_blocks` and chain afterwards. The stack batch holds plaintext and is wiped.
+    // Decryption has no chaining dependency between blocks, so decrypt a batch at once through the batch entry
+    // point and chain afterwards. The stack batch holds plaintext and is wiped.
     let mut prev = *iv;
-    let mut cipher = [[0u8; 16]; BATCH];
-    let mut plain = [[0u8; 16]; BATCH];
-    for run in buf.chunks_mut(BLOCK_LEN * BATCH) {
-        let n = run.len() / BLOCK_LEN;
-        for ((c, p), src) in cipher
+    let mut cipher_blocks = [C::Block::default(); BATCH];
+    let mut plain = [C::Block::default(); BATCH];
+    for run in buf.chunks_mut(C::BLOCK_LEN * BATCH) {
+        let n = run.len() / C::BLOCK_LEN;
+        for ((c, p), src) in cipher_blocks
             .iter_mut()
             .zip(plain.iter_mut())
-            .zip(run.chunks_exact(BLOCK_LEN))
+            .zip(run.chunks_exact(C::BLOCK_LEN))
         {
-            c.copy_from_slice(src);
-            p.copy_from_slice(src);
+            c.as_mut().copy_from_slice(src);
+            p.as_mut().copy_from_slice(src);
         }
-        aes.decrypt_blocks(&mut plain[..n]);
+        cipher.decrypt_blocks(&mut plain[..n]);
         for ((p, c), dst) in plain[..n]
             .iter_mut()
-            .zip(&cipher[..n])
-            .zip(run.chunks_exact_mut(BLOCK_LEN))
+            .zip(&cipher_blocks[..n])
+            .zip(run.chunks_exact_mut(C::BLOCK_LEN))
         {
-            for (b, x) in p.iter_mut().zip(&prev) {
-                *b ^= x;
-            }
-            dst.copy_from_slice(p);
+            xor_into(p.as_mut(), prev.as_ref());
+            dst.copy_from_slice(p.as_ref());
             prev = *c;
         }
     }
     for p in &mut plain {
-        ct::zeroize(p);
+        ct::zeroize(p.as_mut());
     }
     Ok(())
 }

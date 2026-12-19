@@ -163,7 +163,7 @@ Wycheproof files are listed as excluded with this reason.
 
 Each change below was applied by hand to the source (a script restored the file afterwards and the tree was diffed
 against a copy taken before), the tests of the new curves, `weier`, X448, policy and the FIPS mode were run, and the
-result recorded. 20 of 21 were caught; one is an equivalent mutant.
+result recorded. 19 of 21 were caught; one is an equivalent mutant (the Tonelli–Shanks `s == 1` shortcut) and one was a no-op control that changes nothing.
 
 | Mutation | Caught by |
 |---|---|

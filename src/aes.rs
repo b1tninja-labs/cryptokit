@@ -643,6 +643,31 @@ impl Aes {
     }
 }
 
+impl crate::blockcipher::BlockCipher for Aes {
+    const BLOCK_LEN: usize = BLOCK_LEN;
+    type Block = [u8; 16];
+
+    fn encrypt_blocks(&self, blocks: &mut [[u8; 16]]) {
+        Self::encrypt_blocks(self, blocks);
+    }
+
+    fn decrypt_blocks(&self, blocks: &mut [[u8; 16]]) {
+        Self::decrypt_blocks(self, blocks);
+    }
+
+    /// In the FIPS mode, the self-test of the direction (AES is approved: nothing is refused).
+    fn mode_gate(&self, decrypt: bool) -> Result<(), Error> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(if decrypt {
+            crate::fips::needs::AES_DECRYPT
+        } else {
+            crate::fips::needs::AES_ENCRYPT
+        })?;
+        let _ = decrypt;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

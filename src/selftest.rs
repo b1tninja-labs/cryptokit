@@ -119,6 +119,32 @@ vector!(
     }
 );
 vector!(
+    #[cfg(feature = "cmac")]
+    Cmac { key, data, tag }
+);
+vector!(
+    #[cfg(feature = "ccm")]
+    Ccm {
+        key,
+        nonce,
+        aad,
+        plaintext,
+        ciphertext,
+        tag
+    }
+);
+vector!(
+    #[cfg(feature = "kw")]
+    KeyWrap {
+        kek,
+        key,
+        wrapped,
+        kwp_kek,
+        kwp_key,
+        kwp_wrapped
+    }
+);
+vector!(
     #[cfg(feature = "rsa")]
     RsaSign {
         n,
@@ -451,6 +477,61 @@ mod check {
         };
         let mut data = v.ciphertext.to_vec();
         gcm.open_unchecked(v.nonce, v.aad, &mut data, v.tag).is_ok() && ct::eq(&data, v.plaintext)
+    }
+
+    #[cfg(feature = "cmac")]
+    pub(super) fn cmac_aes(v: &Cmac<'_>) -> bool {
+        let Ok(aes) = crate::aes::Aes::new(v.key) else {
+            return false;
+        };
+        crate::cmac::Cmac::new_unchecked(&aes)
+            .is_ok_and(|cmac| ct::eq(cmac.mac(v.data).as_ref(), v.tag))
+    }
+
+    #[cfg(feature = "ccm")]
+    pub(super) fn ccm_encrypt(v: &Ccm<'_>) -> bool {
+        let Ok(ccm) = crate::ccm::Ccm::from_aes_key(v.key) else {
+            return false;
+        };
+        let mut data = v.plaintext.to_vec();
+        let mut tag = alloc::vec![0u8; v.tag.len()];
+        ccm.seal_unchecked(v.nonce, v.aad, &mut data, &mut tag)
+            .is_ok()
+            && ct::eq(&data, v.ciphertext)
+            && ct::eq(&tag, v.tag)
+    }
+
+    #[cfg(feature = "ccm")]
+    pub(super) fn ccm_decrypt(v: &Ccm<'_>) -> bool {
+        let Ok(ccm) = crate::ccm::Ccm::from_aes_key(v.key) else {
+            return false;
+        };
+        let mut data = v.ciphertext.to_vec();
+        ccm.open_unchecked(v.nonce, v.aad, &mut data, v.tag).is_ok() && ct::eq(&data, v.plaintext)
+    }
+
+    #[cfg(feature = "kw")]
+    pub(super) fn kw_wrap(v: &KeyWrap<'_>) -> bool {
+        let (Ok(kek), Ok(kwp_kek)) = (crate::aes::Aes::new(v.kek), crate::aes::Aes::new(v.kwp_kek))
+        else {
+            return false;
+        };
+        crate::keywrap::wrap_unchecked(&kek, crate::keywrap::DEFAULT_IV, v.key)
+            .is_ok_and(|c| ct::eq(&c, v.wrapped))
+            && crate::keywrap::wrap_with_padding_unchecked(&kwp_kek, v.kwp_key)
+                .is_ok_and(|c| ct::eq(&c, v.kwp_wrapped))
+    }
+
+    #[cfg(feature = "kw")]
+    pub(super) fn kw_unwrap(v: &KeyWrap<'_>) -> bool {
+        let (Ok(kek), Ok(kwp_kek)) = (crate::aes::Aes::new(v.kek), crate::aes::Aes::new(v.kwp_kek))
+        else {
+            return false;
+        };
+        crate::keywrap::unwrap_unchecked(&kek, crate::keywrap::DEFAULT_IV, v.wrapped)
+            .is_ok_and(|k| ct::eq(&k, v.key))
+            && crate::keywrap::unwrap_with_padding_unchecked(&kwp_kek, v.kwp_wrapped)
+                .is_ok_and(|k| ct::eq(&k, v.kwp_key))
     }
 
     #[cfg(feature = "rsa")]
@@ -859,6 +940,21 @@ tests! {
     /// AES-128-GCM authenticated decryption known-answer test.
     #[cfg(feature = "gcm")]
     GcmDecrypt, gcm_decrypt, "AES-128-GCM decrypt", vectors::AES128_GCM;
+    /// AES-128-CMAC known-answer test (SP 800-38B, RFC 4493).
+    #[cfg(feature = "cmac")]
+    CmacAes, cmac_aes, "AES-128-CMAC", vectors::AES128_CMAC;
+    /// AES-128-CCM generation-encryption known-answer test (SP 800-38C).
+    #[cfg(feature = "ccm")]
+    CcmEncrypt, ccm_encrypt, "AES-128-CCM encrypt", vectors::AES128_CCM;
+    /// AES-128-CCM decryption-verification known-answer test (SP 800-38C).
+    #[cfg(feature = "ccm")]
+    CcmDecrypt, ccm_decrypt, "AES-128-CCM decrypt", vectors::AES128_CCM;
+    /// AES key wrap and key wrap with padding, known-answer test of the wrapping direction (SP 800-38F).
+    #[cfg(feature = "kw")]
+    KwWrap, kw_wrap, "AES key wrap", vectors::AES_KEY_WRAP;
+    /// AES key wrap and key wrap with padding, known-answer test of the unwrapping direction (SP 800-38F).
+    #[cfg(feature = "kw")]
+    KwUnwrap, kw_unwrap, "AES key unwrap", vectors::AES_KEY_WRAP;
     /// RSASSA-PKCS1-v1_5 signature known-answer test (2048-bit, SHA-256 digest).
     #[cfg(feature = "rsa")]
     RsaSign, rsa_sign, "RSA signature generation", vectors::RSA2048;
@@ -1086,6 +1182,16 @@ mod tests {
             Test::GcmEncrypt => corrupt!(test, vectors::AES128_GCM, check::gcm_encrypt),
             #[cfg(feature = "gcm")]
             Test::GcmDecrypt => corrupt!(test, vectors::AES128_GCM, check::gcm_decrypt),
+            #[cfg(feature = "cmac")]
+            Test::CmacAes => corrupt!(test, vectors::AES128_CMAC, check::cmac_aes),
+            #[cfg(feature = "ccm")]
+            Test::CcmEncrypt => corrupt!(test, vectors::AES128_CCM, check::ccm_encrypt),
+            #[cfg(feature = "ccm")]
+            Test::CcmDecrypt => corrupt!(test, vectors::AES128_CCM, check::ccm_decrypt),
+            #[cfg(feature = "kw")]
+            Test::KwWrap => corrupt!(test, vectors::AES_KEY_WRAP, check::kw_wrap),
+            #[cfg(feature = "kw")]
+            Test::KwUnwrap => corrupt!(test, vectors::AES_KEY_WRAP, check::kw_unwrap),
             #[cfg(feature = "rsa")]
             Test::RsaSign => corrupt!(test, vectors::RSA2048, check::rsa_sign),
             #[cfg(feature = "rsa")]

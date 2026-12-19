@@ -27,6 +27,7 @@ each constant.
 |---|---|---|---|
 | 1.a, 1.b, 1.c: AES encrypt and decrypt, forward and inverse cipher | `aes_encrypt`, `aes_decrypt` | AES-128, one block each way | FIPS 197 appendix B |
 | 1.d (i): an authenticated mode, both directions | `gcm_encrypt`, `gcm_decrypt` | AES-128-GCM with AAD | RFC 7714 section 16.1.1 |
+| 1.d (i) by analogy, **IG text not read** for CMAC, CCM and key wrap: a MAC and two more authenticated or wrapping modes | `cmac_aes`, `ccm_encrypt`, `ccm_decrypt`, `kw_wrap`, `kw_unwrap` | AES-128-CMAC of 40 octets; AES-128-CCM with a 20-octet AAD and an 8-octet tag, both directions; KW (128-bit key, 128-bit KEK) and KWP (20 octets, 192-bit KEK), each direction (the KWP vector rides in the same two tests) | RFC 4493 section 4; SP 800-38C appendix C.3; RFC 3394 section 4.1 and RFC 5649 section 6 |
 | 2: SHA-1, SHA-256, SHA-512 (which cover SHA-224, SHA-384) | `sha1`, `sha256`, `sha512` | a digest | `hashlib` |
 | 3: one FIPS 202 function | `shake256` | SHAKE256, 32 octets | `hashlib` |
 | 4: HMAC with one underlying hash | `hmac` | HMAC-SHA-256 (SHA-1 in a build without SHA-2) | RFC 4231 section 4.2; RFC 2202 case 1 |
@@ -61,12 +62,15 @@ in the mode of the first use of each algorithm.
 | SHA-1, SHA-256, SHA-512, SHAKE256 | under 0.001 each | ECDH P-256 | 0.11 |
 | HMAC, HKDF | under 0.002 each | DH ffdhe2048 | 0.42 |
 | AES, AES-GCM | under 0.005 each | ML-KEM-512 (three) | 0.02, 0.03, 0.07 |
+| AES-CMAC, AES-CCM (two), key wrap (two), measured 2026-12-18 | see `docs/notes/cipher.md`, "Timing": 11.6 us (key wrap, 32 octets), 4.1 us (CCM seal, 64 octets), about 0.5 ms per 16 KiB of CMAC | | |
 | RSA sign, verify | 3.9, 0.04 | ML-DSA-44 (three) | 0.07, 0.45, 0.09 |
 | ECDSA sign, deterministic, verify | 0.11, 0.13, 0.14 | HSS (keygen, sign, verify) | 56, 107, 2.5 |
 | Ed25519 sign, verify (measured separately) | 0.13, 0.13 | XMSS^MT (keygen, sign, verify) | 50, 195, 1.4 |
 | Ed448 key from a seed, sign, verify (a 100-octet message; 2026-12-16, same kind of machine) | 0.28, 0.36, 0.71 | | |
 
 All 34 together: about 400 ms, of which the four HSS and XMSS^MT generation and signing tests are nearly all.
+
+All 38 together: about 400 ms, of which the four HSS and XMSS^MT generation and signing tests are nearly all.
 
 ## The FIPS mode
 
@@ -115,6 +119,7 @@ the error state or, where marked "always", on every call in the mode:
 | `ed25519::SecretKey::from_seed`, `sign` | error state; `from_seed` also when its pair-wise consistency test fails |
 | `ed448::SecretKey::from_seed`, `sign`, `sign_with_context` | the same |
 | `md5::md5` and `Md5` `finalize` | always |
+| `des::Des` and `des::TripleDes` `encrypt_blocks`, `decrypt_blocks` (and so `encrypt_block`, `decrypt_block`) | always, also for a key made before the mode was entered |
 | `chacha::chacha20_block`, `Poly1305::new`, `Poly1305::finalize`, `poly1305`, `poly1305_key_gen` | always |
 | `x25519::x25519`, `x25519::SecretKey::public_key` | always |
 | `rsa::RsaPrivateKey::decrypt_pkcs1_v15_fixed` | always |
@@ -130,6 +135,7 @@ module hash other than SHA-256, for one), or if another thread latches the error
 | Refused in the mode | Ground |
 |---|---|
 | ChaCha20, Poly1305, ChaCha20-Poly1305 | not an approved algorithm; the IG does not mention it |
+| DES and Triple DES: the key (`Des::new`, `TripleDes::new` return `Error::Fips`), the block functions, and every mode over them (`cbc`, `ctr`, `Cmac::new`, `cts` and the rest return it through `BlockCipher::mode_gate`) | SP 800-67 Rev. 2 is withdrawn; SP 800-131A Rev. 2 section 2, Table 1: two-key TDEA encryption disallowed, three-key TDEA encryption disallowed after 2023, decryption "legacy use" only. Not built: a decrypt-only Triple DES key, which that legacy allowance would need, and a self-test for it |
 | MD5, and HMAC or HKDF over it | not a hash of FIPS 180-4 or FIPS 202 |
 | X25519 | IG C.K: not compliant with SP 800-56A r3 |
 | X448 | the same ground as X25519: SP 800-56A r3 appendix D table 24 lists no Curve448 (no later revision is served) |
@@ -263,3 +269,22 @@ statement that the algorithm is disapproved.
 
 `tests/fips_mode.rs::the_derivations_and_extra_hashes_in_the_mode` pins each row, and was broken once by hand (`restrict(false` to
 `restrict(true` in `kbkdf`), which it caught.
+
+## Block cipher modes in the mode (2026-12-18)
+
+Approved and gated: AES-CMAC (SP 800-38B), AES-CCM (SP 800-38C), AES key wrap and key wrap with padding (SP 800-38F). Each
+runs its self-test, and the AES test under it, before first use (`fips::needs::CMAC`, `CCM_ENCRYPT`, `CCM_DECRYPT`,
+`KW_WRAP`, `KW_UNWRAP`), and refuses in the error state: `Cmac::new`, `Ccm::seal_detached` and `open_detached`, `wrap*`
+and `unwrap*` return `Error::Fips`. CTR (SP 800-38A) and ciphertext stealing (its addendum) are not new algorithms to
+test: they are the AES forward and inverse cipher under XOR, gated by those tests, and in the error state `Ctr::apply` and
+`cts::*` return the refusal. Ciphertext stealing with Triple DES is refused with the cipher.
+
+* **CCM with a caller's nonce is allowed in the mode.** IG C.H, which makes AES-GCM encryption with a caller's IV
+  unavailable, was read for GCM only (`docs/sources.md`); whether it or another IG item says the same of CCM was **not
+  read**, so this is an unverified choice, taken because the specification (SP 800-38C section 5.3) only requires the
+  nonce to be unique. A deployment that wants it refused uses `Policy` or does not enable the mode.
+* **Short tags.** SP 800-38C does not allow under 32 bits and CCM here does not; CMAC's `verify` takes 1 to a block octets
+  (SP 800-38B appendix A leaves the length to the caller). The mode does not floor either.
+* **Key wrap output sizes and the KWP maximum** are the specification's (`2^32 - 1` octets).
+* The new tests are in the corrupted-vector sweep (`a_corrupted_symmetric_vector_is_detected_and_latched`): a bit flipped in
+  every input and expected value of each of the five fails and latches.

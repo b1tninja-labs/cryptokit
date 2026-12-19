@@ -190,6 +190,17 @@ impl<const N: usize, const M: usize> Wipe for [[u64; N]; M] {
     }
 }
 
+/// A boxed secret: the key schedules of `aes`-like ciphers live on the heap so that moving the owner moves a pointer.
+impl<T: Wipe> Wipe for alloc::boxed::Box<T> {
+    fn wipe(&mut self) {
+        (**self).wipe();
+    }
+    #[cfg(test)]
+    fn is_zero(&self) -> bool {
+        (**self).is_zero()
+    }
+}
+
 impl Wipe for alloc::vec::Vec<u8> {
     fn wipe(&mut self) {
         #[cfg(test)]

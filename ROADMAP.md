@@ -43,12 +43,17 @@ document; the section citations travel with the moved code and are recorded in `
 | Status | Obligation | Anchor | Test |
 |---|---|---|---|
 | [ok] | `cipher.aes`: AES-128, AES-192, AES-256 block encryption and decryption without secret-indexed tables | FIPS 197 | `tests/cipher.rs::aes` |
-| [ok] | `cipher.cbc`: CBC mode | SP 800-38A | `tests/cipher.rs::cbc` |
-| [open] | `cipher.ctr`: CTR mode (M4) | SP 800-38A; RFC 4344 | `tests/cipher.rs::ctr` |
+| [ok] | `cipher.blockcipher`: the `BlockCipher` trait (8 and 16 octet blocks, batch entry points, a key schedule wiped on drop), implemented by AES, DES and Triple DES; the modes below are generic over it | FIPS 197; FIPS 46-3 | `tests/cipher.rs::blockcipher` |
+| [ok] | `cipher.cbc`: CBC mode, generic over the cipher | SP 800-38A | `tests/cipher.rs::cbc` |
+| [ok] | `cipher.ctr`: CTR mode with a counter of any width from 1 to the block size, a counter that would wrap refused (M4) | SP 800-38A section 6.5 and appendix B.1; RFC 3686; RFC 4344 | `tests/cipher.rs::ctr` |
+| [ok] | `cipher.cts`: CBC with ciphertext stealing, CBC-CS1, CBC-CS2 and CBC-CS3 (Kerberos) | SP 800-38A addendum; RFC 3962 section 5 | `tests/cipher.rs::cts` |
+| [ok] | `cipher.cmac`: CMAC over AES and Triple DES, truncated tags, AES-CMAC-PRF-128 | SP 800-38B; RFC 4493; RFC 4615 | `tests/cipher.rs::cmac` |
+| [ok] | `cipher.ccm`: CCM with every nonce length (7 to 13) and tag length (4 to 16, even) of the specifications; a bad tag releases no plaintext | SP 800-38C; RFC 3610; RFC 5116 section 5.3; RFC 6655 | `tests/cipher.rs::ccm` |
+| [ok] | `cipher.keywrap`: AES key wrap and key wrap with padding; a bad integrity value releases no key | SP 800-38F; RFC 3394; RFC 5649 | `tests/cipher.rs::keywrap` |
 | [ok] | `cipher.gcm`: AES-GCM; a bad tag releases no plaintext | SP 800-38D | `tests/cipher.rs::gcm` |
 | [ok] | `cipher.chacha20poly1305`: ChaCha20, Poly1305 and the AEAD; a bad tag releases no plaintext | RFC 8439 | `tests/cipher.rs::chacha20poly1305` |
-| [open] | `cipher.rc4`: RC4, legacy and opt-in (M5) | RFC 6229 (vectors) | `tests/cipher.rs::rc4` |
-| [open] | `cipher.des`: DES, legacy and opt-in (M5) | FIPS 46-3 (withdrawn) | `tests/cipher.rs::des` |
+| [open] | `cipher.rc4`: RC4, legacy and opt-in (M5); **blocked on text**: the algorithm is in no served source (RFC 6229 has vectors only, MS-NLMP and MS-RDPBCGR cite RC4 and Schneier), so invariant 3 forbids writing it | RFC 6229 (vectors) | `tests/cipher.rs::rc4` |
+| [ok] | `cipher.des`: DES and Triple DES (two and three keys), legacy and opt-in, with a constant-time bitsliced S-box evaluation; refused in the FIPS mode (M5) | FIPS 46-3 (withdrawn); SP 800-67 Rev. 2 (withdrawn); SP 800-20 appendix A | `tests/cipher.rs::des` |
 
 ## Public key (M3, M4)
 

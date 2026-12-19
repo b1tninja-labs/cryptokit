@@ -28,8 +28,8 @@ use crate::random::{Random, RandomError};
 use crate::rsa::{HashAlg, RsaPrivateKey};
 use crate::sha2::Sha256;
 use crate::{
-    aes, cbc, ecdsa, ed448, ed25519, ffdhe, gcm, hkdf, hmac, lms, mldsa, mlkem, p224, p256, sha1,
-    sha2, sha3, xmss,
+    aes, cbc, ccm, cmac, ctr, ecdsa, ed448, ed25519, ffdhe, gcm, hkdf, hmac, keywrap, lms, mldsa,
+    mlkem, p224, p256, sha1, sha2, sha3, xmss,
 };
 
 const CHILD: &str = "CRYPTOKIT_FIPS_CHILD";
@@ -132,6 +132,31 @@ fn each_service_runs_its_self_test_before_first_use() {
             cipher
                 .open_detached(v.nonce, v.aad, &mut data, v.tag)
                 .unwrap();
+        });
+        first(&[Test::CmacAes], &|| {
+            let _ = cmac::Cmac::new(&key).unwrap();
+        });
+        let c = &vectors::AES128_CCM;
+        first(&[Test::CcmEncrypt], &|| {
+            let ccm = ccm::Ccm::from_aes_key(c.key).unwrap();
+            let mut data = c.plaintext.to_vec();
+            let mut tag = vec![0; c.tag.len()];
+            ccm.seal_detached(c.nonce, c.aad, &mut data, &mut tag)
+                .unwrap();
+        });
+        first(&[Test::CcmDecrypt], &|| {
+            let ccm = ccm::Ccm::from_aes_key(c.key).unwrap();
+            let mut data = c.ciphertext.to_vec();
+            ccm.open_detached(c.nonce, c.aad, &mut data, c.tag).unwrap();
+        });
+        let w = &vectors::AES_KEY_WRAP;
+        first(&[Test::KwWrap], &|| {
+            let kek = aes::Aes::new(w.kek).unwrap();
+            let _ = keywrap::wrap(&kek, w.key).unwrap();
+        });
+        first(&[Test::KwUnwrap], &|| {
+            let kek = aes::Aes::new(w.kek).unwrap();
+            let _ = keywrap::unwrap(&kek, w.wrapped).unwrap();
         });
         first(&[Test::RsaSign, Test::RsaVerify], &|| {
             let v = &vectors::RSA2048;
@@ -333,6 +358,23 @@ fn a_failed_pair_wise_test_blocks_every_operation() {
         );
         assert_eq!(data, g.ciphertext, "no plaintext");
         refused("GCM key setup", gcm::Aes128Gcm::new(g.key));
+        refused("CMAC key setup", cmac::Cmac::new(&aes));
+        let ccm_key = ccm::Ccm::new(&aes);
+        refused(
+            "CCM seal",
+            ccm_key.seal_detached(&[0; 12], b"", &mut [0; 16], &mut [0; 16]),
+        );
+        refused(
+            "CCM open",
+            ccm_key.open_detached(&[0; 12], b"", &mut [0; 16], &[0; 16]),
+        );
+        refused("key wrap", keywrap::wrap(&aes, &[0; 16]));
+        refused("key unwrap", keywrap::unwrap(&aes, &[0; 24]));
+        refused("padded key wrap", keywrap::wrap_with_padding(&aes, &[0; 5]));
+        refused(
+            "CTR",
+            ctr::apply_in_place(&aes, &[0; 16], 128, &mut [0; 16]),
+        );
 
         refused("RSA sign", rsa.sign_pkcs1_v15(HashAlg::Sha256, r.digest));
         refused(

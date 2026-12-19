@@ -69,6 +69,8 @@ struct Setup {
     ed448: (ed448::SecretKey, [u8; 114]),
     short_hmac: Hmac<Sha256>,
     outside_hmac: Hmac<OutsideHash>,
+    des: cryptokit::des::Des,
+    tdes: cryptokit::des::TripleDes,
 }
 
 /// SHA-256 reached through a `Hash` of a caller: the same digests, but not a hash of the module.
@@ -144,6 +146,8 @@ fn build() -> Setup {
         },
         short_hmac: Hmac::new(&[0; 13]),
         outside_hmac: Hmac::new(&KEY),
+        des: cryptokit::des::Des::new(&KEY[..8]).unwrap(),
+        tdes: cryptokit::des::TripleDes::new(&KEY[..24]).unwrap(),
     }
 }
 
@@ -311,6 +315,79 @@ fn algorithms_that_are_not_approved_are_refused() {
         x25519::diffie_hellman(&setup.x25519, &KEY),
         Err(Error::Fips(_))
     ));
+}
+
+/// DES and Triple DES are refused: a key is not made, and one made before the mode is entered is refused when it is used,
+/// by the block functions (which cannot return an error and panic) and by every mode. SP 800-67 Rev. 2 is withdrawn and
+/// SP 800-131A Rev. 2 allows two-key TDEA no encryption and three-key TDEA none after 2023 (decryption of old data only,
+/// "legacy use"); this crate has no self-test for DES and no decrypt-only key, so the mode refuses it all.
+#[test]
+fn des_and_triple_des_are_refused() {
+    use cryptokit::blockcipher::BlockCipher;
+    use cryptokit::des::{Des, TripleDes};
+    let setup = enter();
+    assert!(matches!(Des::new(&KEY[..8]), Err(Error::Fips(_))));
+    assert!(matches!(TripleDes::new(&KEY[..24]), Err(Error::Fips(_))));
+    assert!(matches!(TripleDes::new(&KEY[..16]), Err(Error::Fips(_))));
+    // a key of the wrong length is refused for that reason first only outside the mode; here the mode answers
+    assert!(matches!(Des::new(&KEY[..7]), Err(Error::Fips(_))));
+    let mut block = [[1u8; 8]];
+    panics("DES encrypt", || setup.des.encrypt_blocks(&mut block));
+    panics("DES decrypt", || setup.des.decrypt_blocks(&mut block));
+    panics("3DES encrypt", || setup.tdes.encrypt_blocks(&mut block));
+    panics("3DES decrypt", || setup.tdes.decrypt_blocks(&mut block));
+    // the modes ask the cipher first, so they return the refusal and do not panic
+    let mut data = [0u8; 16];
+    refused(cryptokit::cbc::encrypt_in_place(
+        &setup.tdes,
+        &[0; 8],
+        &mut data,
+    ));
+    refused(cryptokit::cbc::decrypt_in_place(
+        &setup.des, &[0; 8], &mut data,
+    ));
+    refused(cryptokit::ctr::apply_in_place(
+        &setup.tdes,
+        &[0; 8],
+        64,
+        &mut data,
+    ));
+    refused(cryptokit::cmac::Cmac::new(&setup.tdes));
+}
+
+/// CMAC, CCM and key wrap over AES are approved (SP 800-38B, SP 800-38C, SP 800-38F) and each runs its self-test; CTR and
+/// the three variants of ciphertext stealing rest on the AES tests. A caller's nonce is accepted for CCM: the IG that
+/// forbids it for GCM (C.H) was read for GCM only (`docs/notes/fips-selftests.md`).
+#[test]
+fn cmac_ccm_key_wrap_ctr_and_cts_work_over_aes() {
+    use cryptokit::{ccm, cmac, ctr, cts, keywrap};
+    let _ = enter();
+    let aes = Aes::new(&KEY).unwrap();
+    let mac = cmac::Cmac::new(&aes).unwrap();
+    assert_eq!(mac.mac(b"abc").len(), 16);
+    let ccm = ccm::Ccm::new(&aes);
+    let mut data = *b"sixteen bytes!!!";
+    let mut tag = [0u8; 8];
+    ccm.seal_detached(&NONCE, b"hdr", &mut data, &mut tag)
+        .unwrap();
+    ccm.open_detached(&NONCE, b"hdr", &mut data, &tag).unwrap();
+    assert_eq!(&data, b"sixteen bytes!!!");
+    let wrapped = keywrap::wrap(&aes, &KEY[..16]).unwrap();
+    assert_eq!(keywrap::unwrap(&aes, &wrapped).unwrap(), &KEY[..16]);
+    let padded = keywrap::wrap_with_padding(&aes, &KEY[..13]).unwrap();
+    assert_eq!(
+        keywrap::unwrap_with_padding(&aes, &padded).unwrap(),
+        &KEY[..13]
+    );
+    let mut stream = [3u8; 40];
+    ctr::apply_in_place(&aes, &[1; 16], 128, &mut stream).unwrap();
+    ctr::apply_in_place(&aes, &[1; 16], 128, &mut stream).unwrap();
+    assert_eq!(stream, [3; 40]);
+    let mut text = [4u8; 21];
+    cts::encrypt_in_place(&aes, &[0; 16], cts::Variant::Cs3, &mut text).unwrap();
+    cts::decrypt_in_place(&aes, &[0; 16], cts::Variant::Cs3, &mut text).unwrap();
+    assert_eq!(text, [4; 21]);
+    assert_eq!(fips::status(), Ok(()));
 }
 
 #[test]

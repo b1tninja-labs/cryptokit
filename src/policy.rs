@@ -125,6 +125,20 @@ pub enum Alg {
     AesCbc,
     /// ChaCha20-Poly1305.
     ChaCha20Poly1305,
+    /// AES in counter mode (SP 800-38A section 6.5; RFC 3686, RFC 4344).
+    AesCtr,
+    /// AES-CMAC (SP 800-38B, RFC 4493) and the CMAC-based functions over it.
+    AesCmac,
+    /// AES-CCM (SP 800-38C, RFC 3610).
+    AesCcm,
+    /// AES key wrap and key wrap with padding (SP 800-38F, RFC 3394, RFC 5649).
+    AesKeyWrap,
+    /// AES in CBC with ciphertext stealing (the addendum to SP 800-38A, RFC 3962).
+    AesCts,
+    /// Single DES (FIPS 46-3), withdrawn.
+    Des,
+    /// Triple DES (the TDEA of SP 800-67 Rev. 2), withdrawn.
+    TripleDes,
 }
 
 bit_set! {
@@ -393,6 +407,8 @@ impl Policy {
     /// digest, an HMAC key of at least 112 bits (14 octets). It adds nothing the mode does not already say; the mode's
     /// self-tests, error state and refusal of caller-chosen nonces are not part of it and stay in `crate::fips`.
     ///
+    /// DES and Triple DES are not approved either (`docs/notes/fips-selftests.md`).
+    ///
     /// ChaCha20-Poly1305 and MD5 are not approved, so they are not in the sets; the AEAD tag floor is left at the
     /// permissive 4 octets because the mode itself only offers 16-octet tags and nothing read here set another floor.
     pub const FIPS: Self = Self {
@@ -402,7 +418,9 @@ impl Policy {
             .without(Alg::X448)
             .without(Alg::RsaPkcs1Encryption)
             .without(Alg::RsaPkcs1Raw)
-            .without(Alg::ChaCha20Poly1305),
+            .without(Alg::ChaCha20Poly1305)
+            .without(Alg::Des)
+            .without(Alg::TripleDes),
         sign_hashes: FIPS_SIGN_HASHES,
         verify_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
         mac_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),

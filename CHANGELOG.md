@@ -55,6 +55,17 @@
 - `bignum`: `Uint::is_probable_prime`, and crate-private fixed-width helpers so that a private exponent or a DSA nonce never
   becomes a trimmed integer.
 
+- **Block ciphers and their modes** (owner rule of 2026-12-16: a protocol's algorithm is supported, policy refuses):
+  `blockcipher::BlockCipher` (8 and 16 octet blocks, batch entry points, schedule wiped on drop), implemented by `Aes`.
+  `cbc::{encrypt_in_place, decrypt_in_place}` are generic over it with no change in behaviour; the `cbc` module is now
+  compiled for `aes` or `des`. New features (all in `default` and `full`, each taking `aes`): `ctr` (any counter width,
+  RFC 3686 counter block, a wrapping counter refused), `cmac` (AES and Triple DES, RFC 4493, RFC 4615), `ccm` (RFC 3610,
+  every nonce and tag length, `AesCcm`, `AesCcm8`), `kw` (`keywrap`: RFC 3394, RFC 5649), `cts` (CBC-CS1, CS2, CS3,
+  RFC 3962). New feature `des` (legacy: in `full`, never in `default`): `des::{Des, TripleDes}`, bitsliced and constant
+  time. `policy::Alg` gains `AesCtr`, `AesCmac`, `AesCcm`, `AesKeyWrap`, `AesCts`, `Des` and `TripleDes` (`Policy::FIPS`
+  refuses the last two). **`selftest::TESTS` has five more entries** (`cmac_aes`, `ccm_encrypt`, `ccm_decrypt`,
+  `kw_wrap`, `kw_unwrap`); the FIPS mode refuses DES and Triple DES (SP 800-131A Rev. 2). Wycheproof `aes_ccm`,
+  `aes_cmac`, `aes_kwp` and `aes_wrap` are run (1,282 cases). RC4 is **not built**: no served source gives the algorithm.
 - **Policy, not preference** (owner rule of 2026-12-16): a primitive accepts what a published protocol uses, and what a
   deployment refuses is a `cryptokit::policy::Policy`, a `Copy`, `no_std`, allocation-free value with the profiles
   `PERMISSIVE` (the default of every function without a policy argument), `FIPS` (the input limits of `fips-mode`, which

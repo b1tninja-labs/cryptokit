@@ -45,7 +45,7 @@ a specification.
 | RFC 8391, XMSS | XMSS | Status: informational |
 | RFC 8439, ChaCha20 and Poly1305 | `chacha` | Status: informational |
 | RFC 8554, LMS | LMS | Status: informational |
-| FIPS 46-3, DES | DES | Unverified: `nist_info` knows the id `fips46-3`; withdrawn status not read |
+| FIPS 46-3, DES | `des` | Status: withdrawn (`nist_info`). Read 2026-12-18: the whole specification (lines 359 to 871 of the served text): the permutations IP, IP-1, E, P, PC-1, PC-2, the shift schedule and the eight selection functions, and the TDEA of the body. See "Block cipher modes and DES (2026-12-18)" below for how the damaged S-box layout was reassembled |
 | OpenSSH `bcrypt_pbkdf.c` | `kdf.bcrypt_pbkdf` | Unverified: source code, not a specification (`sshkit/docs/extras.md`) |
 | Blowfish | `bcrypt_pbkdf` | Unverified: no source identified |
 
@@ -166,3 +166,40 @@ agreement).
 Not read, so not claimed: FIPS 186-4; SP 800-56A §5.5.1.1 and §5.6.2.4; RFC 2631 (X9.42 DH key generation, which RFC 6955
 cites for the `q` rule); RFC 3279 §2.2.2 (the DER `Dss-Sig-Value`, built from RFC 6955 §5.4's use of the same structure and
 Wycheproof's files, not from RFC 3279's text); RFC 4253 §8.2 (group14); the SSH algorithm registry.
+
+## Block cipher modes and DES (2026-12-18)
+
+Read for `src/blockcipher.rs`, `des.rs`, `ctr.rs`, `cmac.rs`, `ccm.rs`, `keywrap.rs`, `cts.rs` and `docs/notes/cipher.md`.
+"Read" means the text was returned by the `primarysource` tools (`nist_read`, `rfc_read`, `rfc_grep`) on that day; "oracle"
+means a value computed by Python `cryptography` 46.0.7 over OpenSSL 3.5.6, used only as a differential check.
+
+| Document | Read | Used for |
+|---|---|---|
+| FIPS 46-3 | the body (the cipher function, E, P, IP, IP-1, the TDEA definition) and appendix 1 (the S-boxes, P, PC-1, the shift table, PC-2). The served text has the S-box and some permutation rows split across lines (for example `S1` rows end in `0 7` printed as `07`, `S5` is in three fragments). Each S-box row was reassembled by position and checked to be a permutation of 0 to 15 (`des::tests::every_row_of_every_sbox_is_a_permutation_of_0_to_15`), `IP-1` was checked to invert `IP`, `S1(011011) = 0101` is the document's own example, and the 171 known answers below (which touch every S-box entry through table A.4) all pass | the DES tables |
+| SP 800-67 Rev. 2 (withdrawn) | section 3.1 (TDEA forward `FKey3(IKey2(FKey1(d)))`, inverse; two-key TDEA is `Key3 = Key1` and "for legacy use only"; a bundle "shall not consist of three identical keys"), 3.3.2 (weak, semi-weak and possibly weak keys), 3.4 (the `2^20`-block limit) | `TripleDes`; none of the three restrictions is enforced (a policy's business) |
+| SP 800-131A Rev. 2 | section 2, table 1 and the text under it: two-key TDEA encryption disallowed, three-key TDEA encryption deprecated through 2023 and disallowed after, TDEA decryption "legacy use" | why the FIPS mode refuses DES and TDEA (`docs/notes/fips-selftests.md`) |
+| SP 800-20 (withdrawn) | appendix A, tables A.1 to A.4 (171 single-DES known answers) and the note that they work for Triple DES with `KEY1 = KEY2 = KEY3` | `tests/data/sp800_20_des.tsv`; the 14 rows 0 to 13 of table A.4 are interleaved with the key lines in the text and were paired with their keys in order of appearance, which every one of them confirms |
+| RFC 3961 | section 5.1 (`DR` is `K1 | K2 | K3 ...` with `K1 = E(Key, n-fold(Constant))`, `Ki+1 = E(Key, Ki)`), section 6.3.1, appendix A.3 (nine `DR`/`DK` rows under independent keys; erratum 207 is about a code point in A.2 and does not touch them) | the three-key Triple DES check in `tests/cipher.rs::des`: `K2 = E(K1)` and `K3 = E(K2)` for the nine `DR` values |
+| SP 800-38A section 6.5, appendix B.1, appendix E, F.5 | CTR (counter blocks, the standard incrementing function on `m` bits, `n <= 2^m`), "the CTR mode of the TDEA" is a mode of TDEA, the CTR-AES vectors | `ctr` |
+| RFC 3686 | section 4 (the counter block: nonce, IV, block counter beginning at 1, 32-bit big-endian), section 6 (nine vectors) | `ctr::rfc3686_counter_block`, `tests/data/rfc3686_ctr.txt` |
+| RFC 4344 | not re-read: the 128-bit big-endian increment of the whole block is `counter_bits = 128` | `ctr` |
+| SP 800-38B | sections 5.3 (`R_128`, `R_64`, subkeys secret), 6.1, 6.2, 6.3. Appendix D (examples) is a reference to a web page: no example is served | `cmac` |
+| RFC 4493 | section 4 (the subkeys and four messages) | `cmac` |
+| RFC 4615 | section 3 and the three vectors of section 4 | `cmac::aes_cmac_prf_128` |
+| SP 800-38C | sections 5.3, 5.4, 6.1, 6.2, appendix A (formatting, counter blocks, `t`, `q`, `n`), appendix C (four examples) | `ccm` |
+| RFC 3610 | sections 2.1 to 2.6 and packet vectors 1 to 4 of section 8 (vectors 5 to 24 not read). Its erratum on file (unverified) was not read | `ccm` |
+| SP 800-38F | sections 5.3, 6.1 (W, W^-1), 6.2 (KW), 6.3 (KWP). Section 7 (TKW) was not read and TKW is not built | `keywrap` |
+| RFC 3394 | sections 2, 2.2 (both forms of wrap and unwrap), 2.2.3 and the six vectors of section 4. Errata 3671, 5777 and 6942 are editorial and verified; none touches a value | `keywrap` |
+| RFC 5649 | sections 3, 4.1, 4.2, 6 (two examples) and its verified erratum 6943 (plaintext 1 to `2^32 - 1` octets) | `keywrap` |
+| SP 800-38A addendum | the whole text: CBC-CS1, CS2 and CS3 encrypt and decrypt | `cts` |
+| RFC 3962 | section 5 (ciphertext stealing, one block, the IV carried to the next message), section 6, appendix B (the six CBC-CS3 vectors with the next IV; the PBKDF2 part is not used here) | `cts` |
+| RFC 8009 | not read (the abstract names CBC-CS3 for the AES-SHA2 types) | the mention in `cts` |
+| RFC 6229, RFC 4757, RFC 7465, RFC 8429, RFC 6649 | searched and grepped for the RC4 key schedule and PRGA (`rfc_search`, `rfc_grep` `swap|KSA|PRGA|S\[|schedul` in RFC 6229): none gives the algorithm, which RFC 7465 attributes to Schneier | `cipher.rc4` is **not built** |
+| MS-NLMP section 3.1.5.1, MS-RDPELE 5.1.3, 5.1.4, MS-RDPBCGR 5.3.5.1 | searched with `openspecs_search`; they define how RC4 is used and cite Schneier and `[MSDN-RC4]`, not the algorithm | same |
+| Wycheproof `c0cfeee` | `aes_ccm_test.json`, `aes_cmac_test.json`, `aes_kwp_test.json`, `aes_wrap_test.json` (their `notes` fields read) | `tests/wycheproof_modes.rs` |
+
+**Not read, or unverified.** FIPS 46-3 figures 1 to 3 (the text has the tables and equations they illustrate). ANSI X9.52
+(the TDEA modes; SP 800-38A appendix E says which are equivalent to SP 800-38A modes). The 3DES-CBC, 3DES-CTR and 3DES-CMAC
+values in `tests/data/oracle_des_modes.tsv` are oracle values, not published ones; CMAC over Triple DES has no
+published vector in the served corpus (SP 800-38B appendix D is a link). SP 800-38C section 6.2 step 1 returns INVALID when
+`Clen <= Tlen`; RFC 3610 section 2.1 allows an empty message and so does this crate (`ccm` module documentation).

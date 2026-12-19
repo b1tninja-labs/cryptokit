@@ -21,6 +21,7 @@ pub mod aes;
 pub mod bignum;
 #[cfg(feature = "blake2")]
 pub mod blake2;
+pub mod blockcipher;
 #[cfg(feature = "brainpool")]
 pub mod bp224r1;
 #[cfg(feature = "brainpool")]
@@ -31,13 +32,23 @@ pub mod bp320r1;
 pub mod bp384r1;
 #[cfg(feature = "brainpool")]
 pub mod bp512r1;
-#[cfg(feature = "aes")]
+#[cfg(any(feature = "aes", feature = "des"))]
 pub mod cbc;
+#[cfg(feature = "ccm")]
+pub mod ccm;
 #[cfg(feature = "chacha")]
 pub mod chacha;
+#[cfg(feature = "cmac")]
+pub mod cmac;
 #[cfg(feature = "cshake")]
 pub mod cshake;
 pub mod ct;
+#[cfg(feature = "ctr")]
+pub mod ctr;
+#[cfg(feature = "cts")]
+pub mod cts;
+#[cfg(feature = "des")]
+pub mod des;
 #[cfg(feature = "ffdh")]
 pub mod dh;
 #[cfg(feature = "dsa")]
@@ -64,6 +75,8 @@ pub mod hmac;
 pub mod ikeprf;
 #[cfg(feature = "kbkdf")]
 pub mod kbkdf;
+#[cfg(feature = "kw")]
+pub mod keywrap;
 #[cfg(feature = "lms")]
 pub mod lms;
 #[cfg(feature = "md2")]

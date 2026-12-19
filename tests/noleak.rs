@@ -509,6 +509,31 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
     ),
     ("aes.rs", "Aes", Class::Secret, "expanded round keys"),
     (
+        "cmac.rs",
+        "Cmac",
+        Class::Secret,
+        "the cipher and the subkeys K1 and K2",
+    ),
+    (
+        "cmac.rs",
+        "CmacStream",
+        Class::Secret,
+        "the chaining value and the last block of the message so far",
+    ),
+    (
+        "ctr.rs",
+        "Ctr",
+        Class::Secret,
+        "the unused tail of the keystream",
+    ),
+    ("des.rs", "Des", Class::Secret, "the sixteen round keys"),
+    (
+        "des.rs",
+        "TripleDes",
+        Class::Secret,
+        "the round keys of three DES keys",
+    ),
+    (
         "bignum.rs",
         "Uint",
         Class::Secret,
@@ -812,6 +837,51 @@ fn primitives(cov: &mut Coverage) {
     assert_debug_clean("Aes-256", &Aes::new(&k32).unwrap(), &s32);
     assert_debug_clean("Aes-192", &Aes::new(&k24).unwrap(), &[("key24", &k24)]);
     cov.hit("aes.rs", "Aes");
+    {
+        // the modes that hold a cipher, a subkey or a keystream: none prints it
+        let aes = Aes::new(&k16).unwrap();
+        let cmac = cryptokit::cmac::Cmac::new(&aes).unwrap();
+        assert_debug_clean("Cmac", &cmac, &s16);
+        let mut stream = cmac.stream();
+        stream.update(&marked(40, 20));
+        assert_debug_clean("CmacStream", &stream, &s16);
+        cov.hit("cmac.rs", "Cmac");
+        cov.hit("cmac.rs", "CmacStream");
+        let counter = [7u8; 16];
+        let mut ctr = cryptokit::ctr::Ctr::new(&aes, &counter, 128).unwrap();
+        let mut data = marked(41, 21);
+        ctr.apply(&mut data).unwrap();
+        assert_debug_clean("Ctr", &ctr, &s16);
+        cov.hit("ctr.rs", "Ctr");
+        assert_debug_clean(
+            "Ccm",
+            &cryptokit::ccm::Ccm::from_aes_key(&k16).unwrap(),
+            &s16,
+        );
+        assert_debug_clean("AeadCcm", &cryptokit::ccm::AesCcm::new(&k16).unwrap(), &s16);
+        let k8: [u8; 8] = arr(42);
+        assert_debug_clean(
+            "Des",
+            &cryptokit::des::Des::new(&k8).unwrap(),
+            &[("des key", &k8)],
+        );
+        cov.hit("des.rs", "Des");
+        let k24b = marked(43, 24);
+        assert_debug_clean(
+            "TripleDes",
+            &cryptokit::des::TripleDes::new(&k24b).unwrap(),
+            &[("3des key", &k24b)],
+        );
+        cov.hit("des.rs", "TripleDes");
+        // the errors of the new modes carry fixed strings
+        let e = cryptokit::des::Des::new(&k24b).unwrap_err();
+        assert_error_clean("Des::new", &e, &[("3des key", &k24b)]);
+        let e = cryptokit::ccm::Ccm::from_aes_key(&k16)
+            .unwrap()
+            .open_detached(&k24b, &k16, &mut data, &k16)
+            .unwrap_err();
+        assert_error_clean("Ccm::open", &e, &[("key16", &k16), ("3des key", &k24b)]);
+    }
     assert_debug_clean("Aes128Gcm", &Aes128Gcm::new(&k16).unwrap(), &s16);
     assert_debug_clean("Aes256Gcm", &Aes256Gcm::new(&k32).unwrap(), &s32);
     cov.hit("gcm.rs", "$name");
@@ -1302,6 +1372,11 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("lms.rs", "LevelSeed", Via("lms.rs", "Secret")),
     ("lms.rs", "HssPrivateKey", ViaGeneric("lms.rs", "Secret")),
     ("aes.rs", "Aes", Own),
+    ("cmac.rs", "Cmac", Via("ct.rs", "Secret")),
+    ("cmac.rs", "CmacStream", Via("ct.rs", "Secret")),
+    ("ctr.rs", "Ctr", Via("ct.rs", "Secret")),
+    ("des.rs", "Des", Via("ct.rs", "Secret")),
+    ("des.rs", "TripleDes", Via("ct.rs", "Secret")),
     ("bignum.rs", "Uint", Own),
     ("chacha.rs", "ChaCha20Poly1305", Own),
     ("chacha.rs", "Poly1305", Own),

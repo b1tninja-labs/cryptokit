@@ -287,7 +287,13 @@ AArch64 application cores).
 |---|---|---|
 | `ct::eq`, `is_zero_u8`, `mask_u64`, `select_*`, `zeroize*` | CT | length compare returns early (public); barrier is `black_box` |
 | `aes` (bitsliced, no table, no mask) | CT | `Aes::new` branches on key length (public); a bitsliced multiply-and-reduce on `u64` planes |
-| `cbc` encrypt, decrypt | CT | chaining is xor only; decrypt batches 32 blocks through the 4-lane bitsliced core |
+| `cbc` encrypt, decrypt | CT | chaining is xor only; decrypt batches 32 blocks through the batch entry point of the cipher |
+| `des` (`Des`, `TripleDes`) | CT, slow for one block | bitsliced over 64 lanes: the permutations are public re-indexing, the S-boxes are multiplexer trees over constant truth tables (no table indexed by data), the key mixing is an xor with a mask built from a key bit; the key schedule moves key bits by public tables; one block costs as much as 64 |
+| `ctr` | CT | a public counter incremented without a branch on its value; xor with the keystream; refuses a counter that would wrap, by public counts |
+| `cmac` | CT | subkeys by a shift and a masked xor of `R_b`; the message only xored and enciphered; `verify` is `ct::eq`; branches on the length of the message in the last block (public) |
+| `ccm` | CT | CBC-MAC and counter mode over the cipher; formatting by public lengths; `open` decrypts, compares the tag with `ct::eq` and re-applies the keystream on a mismatch (the outcome is public) |
+| `keywrap` (KW, KWP) | CT | 6n cipher calls in a fixed loop; the integrity checks of KW (`ct::eq`) and of KWP (initial value, length field range by `lt`, padding octets under a mask) are combined without a branch before the one refusal |
+| `cts` | CT | `cbc` on all but the last two blocks and one cipher call each for the last two; the branches are on the public length and the public variant |
 | `gcm` | CT | carry-less product by `u64` multiplies over bit-masked operands (no table, no per-bit mask); tag compare is `ct::eq`; plaintext released only after the tag check |
 | `chacha`, `poly1305` | CT | add, rotate, xor, 32x32 to 64 multiplies (platform); final reduction by a mask behind `black_box` |
 | `sha1`, `sha2`, `Block` | CT | indices are round numbers and lengths; the only tables are `K256`/`K512`, indexed by round number |
@@ -344,7 +350,70 @@ Table lookups: none. `Backend::BitslicedConstantTime` matches the code. Early re
 
 | Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
 |---|---|---|---|---|
-| `encrypt_in_place`, `decrypt_in_place` | plaintext, key | xor, `Aes` block calls, 32-block batches; `len % 16` check | branch on length only | public; the stack batch holding plaintext is wiped, the `prev`/`block` temporaries are not (hygiene) |
+| `encrypt_in_place`, `decrypt_in_place` | plaintext, key | xor, `BlockCipher` calls, 32-block batches; `len % BLOCK_LEN` check; generic over the cipher since the `ctr` work, with the same behaviour | branch on length only | public; the stack batch holding plaintext is wiped, the `prev`/`block` temporaries are not (hygiene) |
+
+### `blockcipher`
+
+| Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
+|---|---|---|---|---|
+| `BlockCipher` (trait), the `&T` impl | block, key | forwards | no | |
+| `Buf`, `Batch` (`Wipe`) | a block, a batch of blocks | `ct::zeroize` | no | the guards of the modes |
+| `xor_into` | two buffers | xor over the common length | length only (public) | |
+
+### `des` (`Des`, `TripleDes`)
+
+| Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
+|---|---|---|---|---|
+| `sbox` | six input planes | for each of 4 output bits, fold the 64-entry constant truth table by the six planes: `mux(sel, hi, lo) = lo ^ (sel & (lo ^ hi))` | no; the arrays are indexed by loop counters | no table is indexed by data: the constants are all-ones or all-zero masks folded by `and` and `xor` |
+| `key_mask` | a round key bit | `0 - ((k >> (47 - i)) & 1)` | no | arithmetic, no branch |
+| `des_planes` | planes, round keys | IP, E, P and IP-1 as re-indexing by the public tables, the 16 rounds, `keys[round]` | `decrypt` and `round` are public | |
+| `pack`, `unpack` | blocks | shifts and ors by loop counters | no | |
+| `schedule` | the key | one bit per octet in a `[u8; 64]`, moved by `PC1` and `PC2` (public tables), `rotate_left` by the public shift | no | the arrays are wiped |
+| `Des::new`, `TripleDes::new` | key | length `match`, `schedule` | on the key length (public) | the round keys are in a `Secret<Box<..>>` |
+| `run` | blocks | `chunks_mut(64)`, pack, rounds, unpack | the group count is public | the planes are wiped after the call, and the round state arrays after each round |
+
+### `ctr`
+
+| Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
+|---|---|---|---|---|
+| `increment` | the counter block (public) | add with carry over the low `bits` bits, masks and shifts | `remaining == 0` ends the loop (public width); none on the value | the counter is public anyway; it is built without a branch on it |
+| `Ctr::apply` | the keystream, the data | batches of up to 32 counter blocks through `encrypt_blocks`, xor | on lengths and the stream position (public); `blocks > blocks_left` refuses before any octet is touched | the keystream batch and the partial block kept between calls are `Secret` guards |
+
+### `cmac`
+
+| Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
+|---|---|---|---|---|
+| `double` | `L`, `K1` | shift by one over the octets, `R_b & 0u8.wrapping_sub(msb)` | no | |
+| `Cmac::new_unchecked` | the cipher | `E(0^b)`, `double`, `double` | no | `K1` and `K2` are `Secret` guards, the cipher wipes its own schedule |
+| `CmacStream::update`, `finalize` | the message (may be secret), the chaining value | xor, `encrypt_block`; `len == BLOCK_LEN` selects `K1` or `K2` | on the length of the last block (public) | the state is in `Secret` guards |
+| `Cmac::verify_parts` | the expected tag | `ct::eq` over the first `tag.len()` octets | on the compare's outcome and on the tag length (public) | the full tag is in a guard |
+| `Cmac::verify_under_policy`, `new_aes_under_policy` | none | `policy.check_*`, then the plain function | on public lengths and names | reads no secret |
+| `aes_cmac_prf_128` | the variable-length key | `AES-CMAC(0^128, VK)` for a key that is not 16 octets, else the key | on the key length (public) | the derived key is a `Secret` |
+
+### `ccm`
+
+| Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
+|---|---|---|---|---|
+| `format_block` | none (nonce, lengths) | copies | no | |
+| `CbcMac` | the plaintext, the chaining value | xor, `encrypt_block` | on lengths (public) | `Secret` guards |
+| `Ccm::check` | none | nonce, tag and length bounds | yes, public | |
+| `Ccm::seal_unchecked` | plaintext, key | MAC, `Ctr`, `S_0`, xor | no | `S_0` and `T` are guards |
+| `Ccm::open_unchecked` | key, the unauthenticated plaintext | `Ctr`, MAC, `ct::eq`, and the keystream once more on a mismatch | on the compare's outcome | a failed tag is public (the peer sees the alert); the plaintext of a forgery stays in the caller's buffer only for the length of the call and is then ciphertext again |
+
+### `keywrap`
+
+| Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
+|---|---|---|---|---|
+| `wrap_registers`, `unwrap_registers` | the key being wrapped, the KEK | `6n` rounds of `encrypt_block` or `decrypt_block` over the `A`, `R[i]` registers, `t` XORed in | loop counts are public | the block is wiped |
+| `unwrap_unchecked` | the unwrapped key | `ct::eq` of `A` and the initial value | on the outcome | nothing of a rejected key is returned: the working copy is a `Secret` |
+| `unwrap_with_padding_unchecked` | `A`, the padded key | the three checks of RFC 5649 section 3 as masks (`ct::eq`, `lt`, the padding octets under `lt(i, pad)`) and one `if ok != 1` | on the combined outcome | the length of a successful result is the MLI, which the caller learns anyway |
+
+### `cts`
+
+| Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
+|---|---|---|---|---|
+| `encrypt_in_place`, `decrypt_in_place` | plaintext, key | `cbc` on the first `n - 1` blocks, one more block, a copy into the order of the variant | on the length and the variant (public) | `C_n`, `D(C_n)` and the stolen part are `Secret` guards |
+| `cs3_next_iv` | none | copies a ciphertext block | no | |
 
 ### `gcm`
 
@@ -629,18 +698,24 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | File | Class | Branch sites | `ct::eq` sites |
 |---|---|---|---|
 | `src/aead.rs` | public | - | 0 |
-| `src/aes.rs` | secret | 11 | 0 |
+| `src/aes.rs` | secret | 13 | 0 |
 | `src/bignum.rs` | secret | 148 | 2 |
 | `src/blake2.rs` | secret | 11 | 0 |
-| `src/cbc.rs` | secret | 7 | 0 |
-| `src/chacha.rs` | secret | 28 | 1 |
-| `src/cshake.rs` | secret | 17 | 1 |
-| `src/ct.rs` | secret | 13 | 0 |
+| `src/blockcipher.rs` | secret | 3 | 0 |
 | `src/bp224r1.rs` | secret | 0 | 0 |
 | `src/bp256r1.rs` | secret | 0 | 0 |
 | `src/bp320r1.rs` | secret | 0 | 0 |
 | `src/bp384r1.rs` | secret | 0 | 0 |
 | `src/bp512r1.rs` | secret | 0 | 0 |
+| `src/cbc.rs` | secret | 6 | 0 |
+| `src/ccm.rs` | secret | 46 | 1 |
+| `src/chacha.rs` | secret | 28 | 1 |
+| `src/cmac.rs` | secret | 21 | 1 |
+| `src/cshake.rs` | secret | 17 | 1 |
+| `src/ct.rs` | secret | 13 | 0 |
+| `src/ctr.rs` | secret | 19 | 0 |
+| `src/cts.rs` | secret | 15 | 0 |
+| `src/des.rs` | secret | 14 | 0 |
 | `src/dh.rs` | secret | 102 | 3 |
 | `src/dsa.rs` | secret | 199 | 0 |
 | `src/ecdsa.rs` | secret | 52 | 0 |
@@ -655,6 +730,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/hmac.rs` | secret | 10 | 2 |
 | `src/ikeprf.rs` | secret | 6 | 0 |
 | `src/kbkdf.rs` | secret | 35 | 0 |
+| `src/keywrap.rs` | secret | 33 | 2 |
 | `src/lib.rs` | plan | - | 0 |
 | `src/lms.rs` | secret | 139 | 2 |
 | `src/md2.rs` | secret | 4 | 0 |
@@ -674,7 +750,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/prf.rs` | secret | 0 | 0 |
 | `src/random.rs` | public | - | 0 |
 | `src/rsa.rs` | secret | 159 | 4 |
-| `src/selftest.rs` | public | - | 32 |
+| `src/selftest.rs` | public | - | 40 |
 | `src/sha1.rs` | secret | 1 | 0 |
 | `src/sha2.rs` | secret | 10 | 0 |
 | `src/sha3.rs` | secret | 17 | 0 |

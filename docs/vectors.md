@@ -19,6 +19,7 @@ thinning). Upstream HEAD may have moved since.
 | PBES2 (PBKDF2 with AES-CBC) | 15 | not counted | 0 | composite; needs `pbkdf2` and `cbc` |
 | AES-GCM | 1 | 316 | 1 | filtered |
 | AES-CBC | 1 | 216 | 0 | |
+| AES-CCM, AES-CMAC, AES key wrap, key wrap with padding | 4 | 552, 311, 165, 254 | 0 | `tests/wycheproof_modes.rs`, every case (2026-12-18): CCM 405 valid and 81 invalid computed, 66 refused (nonce or tag length CCM does not define); CMAC 306 computed, 5 refused (key size); KWP 254; key wrap 162, and 3 `acceptable` 8-octet wraps refused |
 | ChaCha20-Poly1305 | 1 | 325 | 1 | filtered |
 | X25519 | 4 | 2,104 | 1 | three are ASN.1, JWK and PEM wrappings |
 | Ed25519 | 2 | 244 | 0 | `ed25519_test` run (210 cases); the conversion to X25519 is not built |
@@ -115,3 +116,22 @@ refused, and `judge(.., Some(false))` says so. Every other case of every file is
 **Not found:** NIST CAVP or ACVP DSA vectors (`docs/extras.md`: the `cavp` collection has no data on this machine, and no
 DSA set is in `tests/data/acvp`); a Wycheproof DH or FFDHE file at the pinned commit. The DH constants are checked by
 formula and primality instead (`tests/dh.rs`), and the key agreement by RFC 5114 appendix A and by `ffdhe`.
+
+## Vector sets added with the block cipher modes (2026-12-18)
+
+Everything but the oracle set is a published value, read through `primarysource`; `docs/sources.md` lists the sections.
+
+| Set | File or place | Cases | Source |
+|---|---|---|---|
+| Single DES known answers | `tests/data/sp800_20_des.tsv` | 171: table A.1 (64, every plaintext bit), A.2 (56, every key bit), A.3 (32, the permutation test), A.4 (19, the substitution tables) | NIST SP 800-20 appendix A, text of the withdrawn document as served; the 14 rows 0 to 13 of A.4 are interleaved with their keys in that text and were paired in order of appearance, which all 14 confirm. The tables were run with `KEY1 = KEY2 = KEY3`, so each row is also run as Triple DES with the key three times |
+| Three-key Triple DES | `tests/cipher.rs::des` | 9 `DR` values | RFC 3961 appendix A.3: `K2 = E(K1)` and `K3 = E(K2)` under nine independent key bundles (the first block needs n-fold, not built) |
+| Triple DES ECB, CBC, CTR, CMAC | `tests/data/oracle_des_modes.tsv` | 50 (8, 8, 17, 16 and 1 extra counter that wraps) | **Oracle, not published**: Python `cryptography` 46.0.7 over OpenSSL 3.5.6 for ECB, CBC and CMAC with 24-octet and 16-octet keys, and for CTR its ECB over the counter blocks (the oracle has no 3DES-CTR). No standard in the served corpus gives a Triple DES CBC, CTR or CMAC vector |
+| AES-CTR | `tests/data/rfc3686_ctr.txt`; `tests/cipher.rs::ctr` | 9; 3 | RFC 3686 section 6; SP 800-38A F.5.1, F.5.3, F.5.5 |
+| AES-CMAC, AES-CMAC-PRF-128 | `tests/cipher.rs::cmac` | 4 and 3 | RFC 4493 section 4; RFC 4615 section 4 |
+| AES-CCM | `tests/cipher.rs::ccm` | 4 and 4 | SP 800-38C appendix C.1 to C.4 (C.4 has 65 536 octets of additional data, built from the 256-octet pattern the document describes); RFC 3610 section 8, packet vectors 1 to 4 |
+| AES key wrap, with padding | `tests/cipher.rs::keywrap` | 6 and 2 | RFC 3394 section 4; RFC 5649 section 6 |
+| CBC-CS3 | `tests/cipher.rs::cts` | 6 | RFC 3962 appendix B (lengths 17, 31, 32, 47, 48, 64, with the IV carried on). CS1 and CS2 have no published vector here: they are checked against a construction from plain CBC that follows the text of the addendum |
+
+The Wycheproof files `aes_ccm_test`, `aes_cmac_test`, `aes_kwp_test` and `aes_wrap_test` were moved from `excluded` to
+`run` in `tests/data/wycheproof/manifest/cipher.tsv`; they are the upstream bytes (their SHA-256 is the pin of
+`UPSTREAM.tsv`). Wycheproof has no DES, Triple DES or CTS file at that commit.

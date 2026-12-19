@@ -9,6 +9,14 @@ main branch takes them from this crate.
 One feature per primitive. Everything except the legacy `sha1`, `md5`, `md4` and `md2` and the self-tests is on by default; take only
 what you need with `default-features = false`.
 
+One feature per primitive. Everything except the legacy `sha1`, `md5` and `des` and the self-tests is on by default; take
+only what you need with `default-features = false`.
+
+Block cipher modes are generic over `cryptokit::blockcipher::BlockCipher` (AES; with `des`, DES and Triple DES): `cbc`,
+`ctr`, `cmac`, `ccm`, `keywrap` (feature `kw`) and `cts`. DES is legacy and constant time by bitslicing (one pass costs 6 us for one block and 10 us for 64, see
+`docs/notes/cipher.md`). RC4 is not built: its algorithm is in no source this project
+can read (`docs/notes/cipher.md`).
+
 ## Policy
 
 cryptokit is an implementation, not a preference: a primitive accepts what a published protocol uses (a 512-bit RSA key

@@ -41,7 +41,13 @@ parameter-set floors. `0` and `usize::MAX` mean "no limit from the policy".
 | `chacha` | key and nonce lengths, the 32-bit counter wrap, the 16-octet tag | RFC 8439 defines them |
 | `hkdf` | `okm` over 255 blocks; a PRK shorter than the hash output | RFC 5869 2.3 (the PRK rule: see section 3) |
 | `hmac` | an empty or over-long truncated tag in `verify_truncated` | an empty tag matches everything |
-| `aes`, `cbc` | key lengths other than 16, 24, 32; input not a multiple of 16 | not AES |
+| `aes`, `cbc` | key lengths other than 16, 24, 32; input not a multiple of the block length | not AES |
+| `ctr` | a counter width of 0 or over the block size; a call that needs more than `2^m` counter blocks | SP 800-38A section 6.5, appendix B.1: a repeated counter block is a repeated keystream |
+| `cmac` | a tag of 0 or over a block length octets to verify | an empty tag matches everything |
+| `ccm` | a nonce not of 7 to 13 octets, a tag not of 4, 6, ..., 16, a message that does not fit the `15 - n` length octets | SP 800-38C appendix A.1; RFC 3610 section 2.1 |
+| `keywrap` | KW under 16 or not a multiple of 8 octets; KWP empty or over `2^32 - 1` | SP 800-38F section 5.3.1; RFC 5649 erratum 6943 |
+| `cts` | an input under one block | the addendum to SP 800-38A: the algorithms need `len >= b` |
+| `des` | a key not of 8 (DES) or 16, 24 (TDEA) octets | not DES |
 
 ## 2. Moved into a policy (a preference or a strength floor)
 
@@ -57,6 +63,8 @@ parameter-set floors. `0` and `usize::MAX` mean "no limit from the policy".
 | any algorithm could be called | `Policy::algs`; `Policy::curves`; `Policy::ffdh_min_prime_bits`; ML-KEM and ML-DSA parameter floors | a deployment's choice |
 | (new) DSA of any `(L, N)` | `Alg::Dsa`; `Policy::dsa_min_{sign,verify}_{l,n}`; `Policy::FIPS` refuses every DSA signature (FIPS 186-5 4) and verifies from `(512, 160)`; `Policy::CNSA2` has no DSA | SP 800-131A Rev. 2 table 2: sign `(2048, 224)`, `(2048, 256)`, `(3072, 256)` under FIPS 186-4, verify legacy from 512 and 160 |
 | (new) any finite-field group, the Oakley, MODP and RFC 5114 groups | `dh` and `modp`; `Policy::ffdh_min_prime_bits` is the only floor, and the `fips-mode` allows only the safe-prime groups of SP 800-56A appendix D | RFC 2409, RFC 3526, RFC 5114, RFC 4419 |
+
+| any algorithm could be called | `Policy::algs` (new `Alg::AesCtr`, `AesCmac`, `AesCcm`, `AesKeyWrap`, `AesCts`, `Des`, `TripleDes`; `Policy::FIPS` refuses the last two and `Policy::CNSA2` lists none of them); `Policy::curves`; `Policy::ffdh_min_prime_bits`; ML-KEM and ML-DSA parameter floors | a deployment's choice |
 
 Weak signing: a plain `sign_*` function signs with a 512-bit key or with SHA-1 or MD5. That is the owner's rule, and the
 risk is the caller's. The `*_under_policy` variants and `fips-mode` refuse it.
@@ -93,8 +101,8 @@ modulus to sign, an exponent of at least 2^16 and at most 2^256 to sign, and an 
    `XChaCha20` are different constructions: missing.
 9. **Whether `Policy::FIPS` should carry the 16-octet tag.** The mode offers only that, but nothing read sets a floor, so
    the profile has the permissive 4. Likewise a floor for `mac_min_tag_len` (SP 800-107 was not read).
-10. **`Alg::Lms`, `Alg::Xmss`, `Alg::AesCbc`, `Alg::ChaCha20Poly1305`** are in the sets but those modules have no
-    `*_under_policy` function yet (HSS and XMSS parameter sets, `Alg::RsaPkcs1Raw` aside, were not audited for hard-coded
+10. **`Alg::Lms`, `Alg::Xmss`, `Alg::AesCbc`, `Alg::ChaCha20Poly1305`, `Alg::AesCtr`, `Alg::AesCts`, `Alg::Des`, `Alg::TripleDes`** are in the sets but those modules have no
+    `*_under_policy` function yet (the new `ccm`, `cmac` and `keywrap` have one: `Ccm::seal_detached_under_policy`, `Cmac::verify_under_policy`, `cmac::new_aes_under_policy`, `keywrap::wrap_under_policy` and its three siblings) (HSS and XMSS parameter sets, `Alg::RsaPkcs1Raw` aside, were not audited for hard-coded
     preferences). A caller applies `policy.check_alg(...)` itself until they do.
 11. **`PreHash` strength** (`is_strong_enough_for`) is not part of the policy: only `fips-mode` enforces it.
 

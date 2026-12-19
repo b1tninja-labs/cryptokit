@@ -122,6 +122,38 @@ pub(super) const AES128_GCM: Gcm<'static> = Gcm {
     tag: hx!("899d7f27beb16a9152cf765ee4390cce"),
 };
 
+#[cfg(feature = "cmac")]
+/// AES-128-CMAC, RFC 4493 section 4 (example 3, 40 octets: a partial last block, so the second subkey): key, message, tag.
+pub(super) const AES128_CMAC: Cmac<'static> = Cmac {
+    key: hx!("2b7e151628aed2a6abf7158809cf4f3c"),
+    data: hx!("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411"),
+    tag: hx!("dfa66747de9ae63030ca32611497c827"),
+};
+
+#[cfg(feature = "ccm")]
+/// AES-128-CCM, NIST SP 800-38C appendix C.3 (example 3: nonce 12 octets, 20 octets of associated data, 24 of payload, an
+/// 8-octet tag): key, nonce, associated data, payload, ciphertext, tag.
+pub(super) const AES128_CCM: Ccm<'static> = Ccm {
+    key: hx!("404142434445464748494a4b4c4d4e4f"),
+    nonce: hx!("101112131415161718191a1b"),
+    aad: hx!("000102030405060708090a0b0c0d0e0f10111213"),
+    plaintext: hx!("202122232425262728292a2b2c2d2e2f3031323334353637"),
+    ciphertext: hx!("e3b201a9f5b71a7a9b1ceaeccd97e70b6176aad9a4428aa5"),
+    tag: hx!("484392fbc1b09951"),
+};
+
+#[cfg(feature = "kw")]
+/// AES key wrap: RFC 3394 section 4.1 (a 128-bit key under a 128-bit KEK) and key wrap with padding, RFC 5649 section 6
+/// (the first example: 20 octets under a 192-bit KEK).
+pub(super) const AES_KEY_WRAP: KeyWrap<'static> = KeyWrap {
+    kek: hx!("000102030405060708090a0b0c0d0e0f"),
+    key: hx!("00112233445566778899aabbccddeeff"),
+    wrapped: hx!("1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5"),
+    kwp_kek: hx!("5840df6e29b02af1ab493b705bf16ea1ae8338f4dcc176a8"),
+    kwp_key: hx!("c37b7e6492584340bed12207808941155068f738"),
+    kwp_wrapped: hx!("138bdeaa9b8fa7fc61f97742e72248ee5ae6ae5360d1ae6a5f54f373fa543b6a"),
+};
+
 #[cfg(feature = "rsa")]
 /// RSASSA-PKCS1-v1_5, 2048-bit modulus, SHA-256: Wycheproof `rsa_pkcs1_2048_sig_gen_test.json` (commit `c0cfeee`,
 /// Apache-2.0), tcId 83; `digest` is SHA-256 of its message. Checked with Python integers: the signature, and

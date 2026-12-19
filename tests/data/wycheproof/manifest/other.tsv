@@ -6,8 +6,6 @@ aead_aes_siv_cmac_test.json	excluded	the algorithm is not implemented
 aegis128_test.json	excluded	the algorithm is not implemented
 aegis128L_test.json	excluded	the algorithm is not implemented
 aegis256_test.json	excluded	the algorithm is not implemented
-aes_ccm_test.json	excluded	the algorithm is not implemented
-aes_cmac_test.json	excluded	the algorithm is not implemented
 aes_eax_test.json	excluded	the algorithm is not implemented
 aes_ff1_base10_test.json	excluded	the algorithm is not implemented
 aes_ff1_base16_test.json	excluded	the algorithm is not implemented
@@ -32,9 +30,7 @@ aes_ff1_radix65535_test.json	excluded	the algorithm is not implemented
 aes_ff1_radix65536_test.json	excluded	the algorithm is not implemented
 aes_ff1_radix85_test.json	excluded	the algorithm is not implemented
 aes_gcm_siv_test.json	excluded	the algorithm is not implemented
-aes_kwp_test.json	excluded	the algorithm is not implemented
 aes_siv_cmac_test.json	excluded	the algorithm is not implemented
-aes_wrap_test.json	excluded	the algorithm is not implemented
 aes_xts_test.json	excluded	the algorithm is not implemented
 aria_cbc_pkcs5_test.json	excluded	the algorithm is not implemented
 aria_ccm_test.json	excluded	the algorithm is not implemented
