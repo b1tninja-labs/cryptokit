@@ -668,7 +668,7 @@ impl KtreeSa {
     ///
     /// # Errors
     ///
-    /// [`Error::Invalid`] when the ICV is wrong; the errors of MGM.
+    /// [`Error::Invalid`] when the ICV is wrong or is not [`KtreeCipher::icv_len`] octets; the errors of MGM.
     pub fn open(
         &self,
         i: &KtreeIndex,
@@ -676,6 +676,11 @@ impl KtreeSa {
         data: &mut [u8],
         icv: &[u8],
     ) -> Result<(), Error> {
+        // The ICV length is fixed by the SA (`KtreeCipher::icv_len`); MGM alone would take any tag of 4 octets up to a
+        // block, and a 4-octet prefix of the right ICV is a 2^32 forgery. The length is public: same error as a bad ICV.
+        if icv.len() != self.cipher.icv_len() {
+            return Err(Error::Invalid("authentication failed"));
+        }
         let nonce = self.nonce_checked(i)?;
         let k = self.leaf_key(i)?;
         match self.cipher {

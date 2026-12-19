@@ -27,6 +27,15 @@
   gates the forward cipher (GCM never decrypts a block). `streebog`: the copies of `N`, `Sigma` and `h` made in `finish` are wiped.
   New `Policy` fields are a source-breaking change for code that builds a `Policy` with a struct literal.
 
+- **Round 10: robustness and property tests** (`tests/fuzz_{aead,rsa,ec,pq,kdf,props,misc}.rs`, harness
+  `tests/common/fuzz.rs`; `CRYPTOKIT_FUZZ_ITERS` and `CRYPTOKIT_FUZZ_SEED` scale and reseed them; `docs/notes/fuzz-round10.md`).
+  Three findings, each with a test: `pbes::pbmac1_pkcs12` allocated an attacker-chosen `keyLength` (now
+  `pbes::MAX_MAC_KEY_LEN`, `Error::TooLong`); `gostsym::KtreeSa::open` accepted an ICV of 4 octets up to a block where RFC 9227
+  section 4.5 fixes it (now exactly `KtreeCipher::icv_len()`); and a `Policy` could not bound KDF work in time. New:
+  `Policy::kdf_max_iterations` (default `u64::MAX`, no change of behaviour; checked by `check_kdf`), and
+  `kerberos::{aes_sha1_string_to_key_under_policy, aes_sha2_string_to_key_under_policy}` and
+  `kerberos_camellia::string_to_key_under_policy`, which refuse a hostile four-octet iteration parameter before the PBKDF2.
+
 - **GOST, the older generation, and the GOST symmetric protocols** (round 9; features `gost28147`, `gost341194` and `gostsym`,
   in `default` and `full`; `kerberos-camellia` in `full` only, as `kerberos`). `gost28147`: GOST 28147-89 (RFC 5830) as a
   `BlockCipher` with the eight S-box sets of RFC 4357 section 11 (constant time: `sbox::lookup_small` over the 4-bit boxes),

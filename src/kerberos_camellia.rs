@@ -154,6 +154,35 @@ pub fn string_to_key(
     kdf_feedback_cmac(&Key::new(&tkey), b"kerberos", enctype.key_bits())
 }
 
+/// [`string_to_key`] after the rules of `policy`: [`crate::policy::Alg::Kerberos`] allowed, and the iteration count of the
+/// parameters between `kdf_min_iterations` and `kdf_max_iterations` before any of the work is done.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`string_to_key`].
+pub fn string_to_key_under_policy(
+    enctype: CamelliaEnctype,
+    password: &[u8],
+    salt: &[u8],
+    params: Option<[u8; 4]>,
+    policy: &crate::policy::Policy,
+) -> Result<Key, Error> {
+    let iterations = match params {
+        None => 32768,
+        Some(p) => match u32::from_be_bytes(p) {
+            0 => 1 << 32,
+            n => u64::from(n),
+        },
+    };
+    policy.check_kdf(
+        crate::policy::Alg::Kerberos,
+        salt.len(),
+        iterations,
+        enctype.key_len(),
+    )?;
+    string_to_key(enctype, password, salt, params)
+}
+
 /// `Kc`, `Ke` and `Ki` for one key usage (RFC 6803 section 6: `KDF-FEEDBACK-CMAC (base-key, usage | 0x99, 0xAA, 0x55)`).
 pub struct UsageKeys {
     /// The checksum key.

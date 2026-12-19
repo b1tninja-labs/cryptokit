@@ -445,3 +445,13 @@ curve, `[n]G` the identity, decimal and hex `n` equal) and, for `n`, against the
 | MS-CFB | section 2.6.4 (per-UTF-16-code-unit simple case conversion for directory names, surrogates never uppercased) | read; **not used**: a different protocol |
 | RFC 9879 | sections 5 and 9 (already cited): `keyLength` required | `pbmac1_pkcs12_under_policy` |
 | Test fixtures (computed) | the strong pseudoprimes to the first k prime bases (1373653, 25326001, 3215031751, 2152302898747, 3474749660383, 341550071728321, 3825123056546413051, 318665857834031151167461) and their factorisations were **computed** with Python integer arithmetic and `sympy.factorint`, not read from a served text | `tests/round10_open.rs` |
+
+## Robustness and property tests (round 10, `docs/notes/fuzz-round10.md`)
+
+| Document | Read | Used for |
+|---|---|---|
+| RFC 9227 | section 4.5 (the ICV is 96 bits for the Kuznyechik transforms and the full block, 64 bits, for Magma; the MGM tag length "MUST be fixed" per RFC 9058 section 4) | `KtreeSa::open` refuses an ICV of any other length |
+| RFC 3962 | section 8 (the iteration count multiplies the work of the legitimate user as well; chosen by the site) | the reason `kerberos::aes_sha1_string_to_key_under_policy` bounds the count |
+
+No test vector is new: the fuzz targets reuse the fixtures already cited (`tests/data/rfc6979_dsa.tsv`, the key generator of
+`tests/common/cross_rsa.rs`) and compute the rest from the library's own round trips and from a schoolbook reference.

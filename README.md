@@ -108,5 +108,7 @@ built (no text served). `docs/notes/hybrid.md`.
     cargo doc --no-deps
 
 Mutation testing and Miri run weekly; what they cover and do not is in `docs/notes/assurance.md`.
+The `tests/fuzz_*.rs` targets (deterministic, seedable, scalable with `CRYPTOKIT_FUZZ_ITERS`) feed every opener, verifier and
+parser random, mutated, truncated and hostile-length input and check streaming against one-shot; see `docs/notes/fuzz-round10.md`.
 
 Minimum supported Rust version: 1.85 (see `docs/msrv.md`). Contributing: `CONTRIBUTING.md`.

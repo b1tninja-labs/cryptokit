@@ -334,6 +334,24 @@ pub fn aes_sha1_string_to_key(
     aes_dk(&Key::new(&tkey), KERBEROS)
 }
 
+/// [`aes_sha1_string_to_key`] after the rules of `policy`: [`Alg::Kerberos`] allowed, and the iteration count the
+/// parameters ask for (2^32 for `00 00 00 00`) between `kdf_min_iterations` and `kdf_max_iterations` before any of the
+/// work is done. The four octets come from the KDC's pre-authentication reply, so a hostile one is hours of PBKDF2.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`aes_sha1_string_to_key`].
+pub fn aes_sha1_string_to_key_under_policy(
+    password: &[u8],
+    salt: &[u8],
+    params: Option<[u8; 4]>,
+    key_len: usize,
+    policy: &Policy,
+) -> Result<Key, Error> {
+    policy.check_kdf(Alg::Kerberos, salt.len(), iterations(params, 4096), key_len)?;
+    aes_sha1_string_to_key(password, salt, params, key_len)
+}
+
 /// The AES-SHA2 encryption types of RFC 8009.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AesSha2 {
@@ -426,6 +444,27 @@ pub fn aes_sha2_string_to_key(
     }
     let bits = u32::try_from(8 * kind.key_len()).map_err(|_| Error::TooLong("key"))?;
     kdf_hmac_sha2(kind, &tkey, KERBEROS, None, bits)
+}
+
+/// [`aes_sha2_string_to_key`] after the rules of `policy`; see [`aes_sha1_string_to_key_under_policy`].
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`aes_sha2_string_to_key`].
+pub fn aes_sha2_string_to_key_under_policy(
+    kind: AesSha2,
+    password: &[u8],
+    salt: &[u8],
+    params: Option<[u8; 4]>,
+    policy: &Policy,
+) -> Result<Key, Error> {
+    policy.check_kdf(
+        Alg::Kerberos,
+        salt.len(),
+        iterations(params, 32768),
+        kind.key_len(),
+    )?;
+    aes_sha2_string_to_key(kind, password, salt, params)
 }
 
 /// The PRF of RFC 8009 section 5: `KDF-HMAC-SHA2 (input-key, "prf", octet-string, 256 or 384)`.

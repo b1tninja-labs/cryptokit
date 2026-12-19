@@ -227,6 +227,11 @@ pub fn pbes2_key_under_policy(
 /// RFC 9879 section 9: key lengths under this many octets are RECOMMENDED to be rejected.
 pub const RECOMMENDED_MIN_MAC_KEY_LEN: usize = 20;
 
+/// The longest `keyLength` [`pbmac1_pkcs12`] allocates: 64 KiB. The value comes from the file being opened, and the key is
+/// allocated before the derivation runs, so a `keyLength` of 2^40 would be an allocation the caller never agreed to. An
+/// HMAC key over the block length of its hash is hashed down to the digest length, so a longer key adds no strength.
+pub const MAX_MAC_KEY_LEN: usize = 1 << 16;
+
 /// PBMAC1 (RFC 8018 7.1) with PBKDF2 and HMAC, as the RFC 9879 profile for PKCS #12 has it: `DK = PBKDF2 (P, S, c, dkLen)`
 /// and `T = HMAC (DK, message)`. `params.key_length` is **required** (RFC 9879 section 5: implementations "MUST NOT
 /// accept PBKDF2 KDF with PBKDF2-params that omit the keyLength field") and is `dkLen`; it is refused under `min_key_len`
@@ -235,7 +240,8 @@ pub const RECOMMENDED_MIN_MAC_KEY_LEN: usize = 20;
 ///
 /// # Errors
 ///
-/// [`Error::Invalid`] for a missing, zero or too short `keyLength`; otherwise as [`pbkdf2`].
+/// [`Error::Invalid`] for a missing, zero or too short `keyLength`; [`Error::TooLong`] for one over
+/// [`MAX_MAC_KEY_LEN`], before anything is allocated; otherwise as [`pbkdf2`].
 pub fn pbmac1_pkcs12(
     params: &Pbkdf2Params<'_>,
     mac: Prf,
@@ -250,6 +256,9 @@ pub fn pbmac1_pkcs12(
     };
     if len == 0 || len < min_key_len {
         return Err(Error::Invalid("PBMAC1 keyLength under the allowed minimum"));
+    }
+    if len > MAX_MAC_KEY_LEN {
+        return Err(Error::TooLong("PBMAC1 keyLength over the bound"));
     }
     let mut dk = ct::Secret::new(alloc::vec![0u8; len]);
     params

@@ -33,6 +33,14 @@ bodies of the engines outside the sites above. There was no disassembly and no `
 code is the timing measurement of `docs/notes/constant-time.md`, which is one machine, one compiler, a few input
 classes, and cannot see cache-line effects of a table that fits in L1 (the harness was shown not to see one).
 
+## Round 10: branch sites added by the fuzz findings
+
+Read against the questions below (2026-12-19). Every new branch is on a public value, none on a key, a tag or a plaintext:
+`gostsym.rs` (+2) the ICV length of `KtreeSa::open` against `KtreeCipher::icv_len` (a length on the wire; the failure is the
+same error as a wrong ICV); `pbes.rs` (+2) the PBMAC1 `keyLength` against `MAX_MAC_KEY_LEN` (a field of the file);
+`kerberos.rs` (+2) and `kerberos_camellia.rs` (+3) the string-to-key iteration parameter (four public octets of the KDC's
+reply) read for the policy check and, in the camellia copy, the `00 00 00 00` case.
+
 ## Round 8: the modes and AEADs added after the move (`ecb`, `cfb`, `ofb`, `xcbc`, `ocb`, `siv`, `gcmsiv`, `Gmac` in `gcm`)
 
 Read in full against the questions below (2026-12-19). What each branch site is:
@@ -830,8 +838,8 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/gost3410_params.rs` | public | - | 0 |
 | `src/gost28147.rs` | secret | 40 | 2 |
 | `src/gost341194.rs` | secret | 4 | 0 |
-| `src/gostsym.rs` | secret | 101 | 2 |
-| `src/kerberos_camellia.rs` | secret | 50 | 1 |
+| `src/gostsym.rs` | secret | 103 | 2 |
+| `src/kerberos_camellia.rs` | secret | 53 | 1 |
 | `src/selftest.rs` | public | - | 47 |
 | `src/hash.rs` | secret | 6 | 1 |
 | `src/hkdf.rs` | secret | 13 | 0 |
@@ -839,7 +847,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/hmac.rs` | secret | 10 | 2 |
 | `src/ikeprf.rs` | secret | 9 | 0 |
 | `src/kbkdf.rs` | secret | 38 | 0 |
-| `src/kerberos.rs` | secret | 112 | 4 |
+| `src/kerberos.rs` | secret | 114 | 4 |
 | `src/keywrap.rs` | secret | 33 | 2 |
 | `src/lib.rs` | plan | - | 0 |
 | `src/kuznyechik.rs` | secret | 18 | 0 |
@@ -859,7 +867,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/p256.rs` | secret | 0 | 0 |
 | `src/p384.rs` | secret | 0 | 0 |
 | `src/p521.rs` | secret | 0 | 0 |
-| `src/pbes.rs` | secret | 26 | 2 |
+| `src/pbes.rs` | secret | 28 | 2 |
 | `src/pbkdf2.rs` | secret | 18 | 0 |
 | `src/pkcs12.rs` | secret | 16 | 0 |
 | `src/policy.rs` | public | - | 0 |

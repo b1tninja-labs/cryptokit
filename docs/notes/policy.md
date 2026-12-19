@@ -151,6 +151,9 @@ anywhere. **Treat it as a documented stub to be completed from the advisory.**
   `FIPS` and `CNSA2` set 0 and `usize::MAX` (no floor, no ceiling: a deployment sets them). `check_memory_kdf` checks them after
   `check_kdf`. The primitives set no floor, and `scrypt_bounded` and `argon2_bounded` take a ceiling of their own so that a
   hostile parameter set is refused before the allocation.
+* `Policy::kdf_max_iterations` (round 10) is the time counterpart: a ceiling on the iteration count (PBKDF2, PKCS#12, the
+  Kerberos string-to-key; for scrypt `N*p`, for Argon2 `t`), `u64::MAX` in all three profiles, checked by `check_kdf`. A count
+  read from a file (PBES2, PKCS#12, a Kerberos pre-authentication reply) is otherwise hours of work.
 * The `FIPS` profile removes `Scrypt`, `Argon2`, `Kerberos`, `Ntlm`, `RdpStandardSecurity` and `Pkcs12Kdf` and keeps
   `Sp80056c`; `fips-mode` refuses all of them anyway because none has a self-test here.
 * No credential appears in a `Debug` or an error (`tests/noleak.rs`, `kdf_keys`).
