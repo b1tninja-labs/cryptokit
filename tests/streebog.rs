@@ -1,5 +1,5 @@
 //! GOST R 34.11-2012 "Streebog" (feature `streebog`): the vectors of RFC 6986 section 10, and, through the generic
-//! HMAC, TLS PRF and IKEv2 `prf+` of this crate, the vectors of RFC 7836 appendix B (`HMAC_GOSTR3411_2012_256`,
+//! HMAC, TLS PRF and `IKEv2` `prf+` of this crate, the vectors of RFC 7836 appendix B (`HMAC_GOSTR3411_2012_256`,
 //! `_512`, `PRF_TLS_GOSTR3411_2012_*`, `PRF_IPSEC_PRFPLUS_GOSTR3411_2012_*`).
 #![cfg(feature = "streebog")]
 #![allow(clippy::pedantic, clippy::too_many_lines)]
