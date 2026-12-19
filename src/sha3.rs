@@ -19,7 +19,7 @@
 //!   is the one long output), with one-shot [`shake128`] and [`shake256`]. ML-KEM (FIPS 203) and ML-DSA (FIPS 204)
 //!   use exactly this incremental interface.
 //!
-//! `cSHAKE`, `KMAC` and `TupleHash` (SP 800-185) are in [`crate::cshake`]; `ParallelHash` is not provided, nor is
+//! `cSHAKE`, `KMAC` and `TupleHash` (SP 800-185) are in `cshake`; `ParallelHash` is not provided, nor is
 //! bit-granular input (every message here is a
 //! whole number of octets, the byte-aligned case of Table 6).
 //!

@@ -1,13 +1,13 @@
 //! X448 (RFC 7748 section 5): the Montgomery ladder over GF(2^448 - 2^224 - 1), with the all-zero shared-secret
 //! rejection that TLS 1.3 requires (RFC 9846 7.4.2; RFC 7748 6.2).
 //!
-//! It follows [`crate::x25519`] line for line with the constants of RFC 7748: 56-octet scalars and u-coordinates, 448
+//! It follows `x25519` line for line with the constants of RFC 7748: 56-octet scalars and u-coordinates, 448
 //! ladder steps, `a24 = 39081`, the scalar clamping of `decodeScalar448` (clear the two low bits of the first octet,
 //! set the top bit of the last) and, unlike X25519, no masking of the top bit of `u`. Non-canonical `u`, from
 //! `p = 2^448 - 2^224 - 1` to `2^448 - 1`, is processed as if reduced (RFC 7748 section 5), which is what the
 //! Montgomery form does on entry.
 //!
-//! The prime is the one of [`crate::ed448`]: this module builds its own constant rather than reaching into that one,
+//! The prime is the one of `ed448`: this module builds its own constant rather than reaching into that one,
 //! so that the `x448` feature does not need SHAKE256; a unit test checks the two agree when both features are on.
 //! Field arithmetic is the crate's generic Montgomery code at seven limbs, the ladder swaps with masks and performs
 //! the same field operations for every scalar (see `mont.rs` for what Rust does and does not promise).

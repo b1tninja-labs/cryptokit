@@ -554,7 +554,7 @@ sha2!(
 /// `t` is a positive integer below 512 and not 384 (SHA-384 has its own initial value). `t` need not be a multiple of 8:
 /// the digest has `ceil(t / 8)` octets and the unused low-order bits of the last octet are zero. SHA-512/224 and
 /// SHA-512/256 are [`Sha512_224`] and [`Sha512_256`], which implement [`Hash`]; this type is for the other values (the
-/// registries name SHA-512/t as a family) and takes `t` at run time, so it is not a [`Hash`] and an [`crate::hmac::Hmac`]
+/// registries name SHA-512/t as a family) and takes `t` at run time, so it is not a [`Hash`] and an `hmac::Hmac`
 /// cannot be built over it. In the FIPS mode only `t` of 224 and 256 are accepted: the standard approves only those.
 #[derive(Clone)]
 pub struct Sha512T {
