@@ -502,7 +502,8 @@ impl Blake3Reader {
             let bytes = self.root.root_block(block);
             let take = (BLOCK_LEN - skip).min(out.len());
             out[..take].copy_from_slice(&bytes[skip..skip + take]);
-            self.position += take as u64;
+            // the output is defined for 2^64 octets (section 5.4); past the last one the position wraps rather than aborts
+            self.position = self.position.wrapping_add(take as u64);
             out = &mut out[take..];
         }
     }
