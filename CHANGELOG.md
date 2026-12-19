@@ -12,6 +12,21 @@
   BLAKE2, scrypt, Argon2, GCM/GMAC generation with a caller's IV, DSA signing. `selftest::run` now latches the error state if a
   test panics (a drop guard; the IG is silent, AS10.07 is the reading). Evidence: `docs/notes/fips-selftests.md` "Round 10"
   (vectors, IG readings, mutation table). Not FIPS validated.
+
+- **Round 10: the open review items** (`docs/notes/review-round10.md`). `policy`: `Policy::kdf_max_iterations` and
+  `kdf_max_output_len`, checked by `check_kdf` before any allocation (`FIPS` and `CNSA2` cap the derived key at 1024 octets, an
+  operational bound; no profile caps iterations); new `pbes::pbmac1_pkcs12_under_policy`, `pbmac1_pkcs12_verify_under_policy` and
+  `pkcs12::mac_under_policy`, for an untrusted PKCS #12 file. `bignum`: `Uint::is_probable_prime` takes the prime bases
+  2 to 37 in order (then the number-seeded stream) and says in its documentation what that does not prove against an
+  adversary; new `Uint::is_probable_prime_random` (bases from the caller's `Random`, FIPS 186-5 B.3.1), `dh::Group::validate_strong_random`
+  and `dsa::Parameters::validate_strong_random`. New feature `sign-verify` (in `default` and `full`): ECDSA (prime and binary
+  curves), DSA, Ed25519 and Ed448 verify the signature they just made before returning it (an error, or a panic for the EdDSA
+  functions that return an array); about 3.5 times the signing time for ECDSA and EdDSA (measured). FIPS mode: ECDSA verification
+  refuses a digest whose length is no approved hash output (20, 28, 32, 48 or 64 octets are accepted; it was "20 or more").
+  `ntlm`: `uppercase_user_unicode` (the named default of `ntowf_v2`) and `ntowf_v2_with_uppercased_user`. `gcm::GcmWith::open_detached`
+  gates the forward cipher (GCM never decrypts a block). `streebog`: the copies of `N`, `Sigma` and `h` made in `finish` are wiped.
+  New `Policy` fields are a source-breaking change for code that builds a `Policy` with a struct literal.
+
 - **GOST, the older generation, and the GOST symmetric protocols** (round 9; features `gost28147`, `gost341194` and `gostsym`,
   in `default` and `full`; `kerberos-camellia` in `full` only, as `kerberos`). `gost28147`: GOST 28147-89 (RFC 5830) as a
   `BlockCipher` with the eight S-box sets of RFC 4357 section 11 (constant time: `sbox::lookup_small` over the 4-bit boxes),

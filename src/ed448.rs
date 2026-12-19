@@ -446,6 +446,11 @@ impl SecretKey {
             &big_s,
             &mut signature[PUBLIC_KEY_LEN..PUBLIC_KEY_LEN + WIDTH],
         );
+        #[cfg(test)]
+        if crate::fault::armed() {
+            signature[PUBLIC_KEY_LEN + 8] ^= 1;
+        }
+        self_check(&self.public, flag, context, message, &signature);
         signature
     }
 
@@ -619,6 +624,32 @@ pub(crate) fn verify_unchecked(
     verify_flagged(public, 0, context, message, signature)
 }
 
+/// The `sign-verify` check: the signature just made verifies under the public key of the signer. `EdDSA` signing returns an
+/// array, not a `Result`, so a fault in the signing computation stops here with a panic instead of releasing the
+/// signature. Without the feature it does nothing.
+///
+/// # Panics
+///
+/// When the signature does not verify.
+#[cfg_attr(not(feature = "sign-verify"), allow(unused_variables))]
+fn self_check(
+    public: &[u8; PUBLIC_KEY_LEN],
+    flag: u8,
+    context: &[u8],
+    message: &[u8],
+    signature: &[u8; SIGNATURE_LEN],
+) {
+    #[cfg(test)]
+    if crate::fault::check_skipped() {
+        return;
+    }
+    #[cfg(feature = "sign-verify")]
+    assert!(
+        verify_flagged(public, flag, context, message, signature).is_ok(),
+        "signature failed its self-check"
+    );
+}
+
 /// The verification with `dom4(flag, context)`; `message` is `PH(M)` for Ed448ph.
 fn verify_flagged(
     public: &[u8; PUBLIC_KEY_LEN],
@@ -660,6 +691,7 @@ fn verify_flagged(
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
     use crate::mont::{add_n, trace};
 
@@ -1027,7 +1059,9 @@ mod tests {
     fn signing_performs_the_same_operations_for_every_secret() {
         let message = [0x5a; 100];
         let run = |fill: u8| {
-            let (ops, sig) = trace::of(|| SecretKey::from_seed([fill; 57]).sign(&message));
+            let (ops, sig) = trace::of(|| {
+                crate::fault::without_check(|| SecretKey::from_seed([fill; 57]).sign(&message))
+            });
             (ops, sig)
         };
         let (first, sig) = run(0);
@@ -1048,7 +1082,7 @@ mod tests {
         // power table and the running power behind it.
         assert_eq!(observe::nonzero_drops() - before, 7);
         let before = observe::nonzero_drops();
-        let _ = key.sign(b"message");
+        let _ = crate::fault::without_check(|| key.sign(b"message"));
         // The nonce digest; the ten values of its reduction (`reduce_wide`: the three parts, their three Montgomery
         // forms, a second form of the top part, the two partial sums), the last being the nonce; the nonce as
         // octets; the running point and selected entry of [r]B; [r]B; the inverse of its `Z`, the power table and
@@ -1059,5 +1093,27 @@ mod tests {
         let before = observe::nonzero_drops();
         drop(key);
         assert_eq!(observe::nonzero_drops() - before, 2);
+    }
+
+    /// A fault in the signing computation (the injected flip of one bit of `S`) is not released under `sign-verify`: the
+    /// signing function panics, because it returns an array. Without the feature the faulty signature comes out and does
+    /// not verify.
+    #[test]
+    fn a_faulty_signature_is_not_released() {
+        let key = SecretKey::from_seed([0x42; SEED_LEN]);
+        let good = key.sign(b"msg");
+        assert!(verify_unchecked(&key.public_key(), &[], b"msg", &good).is_ok());
+        #[cfg(feature = "sign-verify")]
+        {
+            let r = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
+                crate::fault::inject(|| key.sign(b"msg"))
+            }));
+            assert!(r.is_err(), "the faulty signature was returned");
+        }
+        #[cfg(not(feature = "sign-verify"))]
+        {
+            let bad = crate::fault::inject(|| key.sign(b"msg"));
+            assert!(verify_unchecked(&key.public_key(), &[], b"msg", &bad).is_err());
+        }
     }
 }

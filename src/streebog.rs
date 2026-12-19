@@ -217,11 +217,12 @@ impl<const OUT: usize> Streebog<OUT> {
         add512(&mut self.n, &bits);
         add512(&mut self.sigma, &m);
         let zero = [0u64; 8];
-        let n = self.n;
+        // copies of the chaining state: secret when Streebog keys an HMAC, so each is in a guard that wipes it
+        let n = ct::Secret::new(self.n);
         g(&zero, &mut self.h, &n);
-        let sigma = self.sigma;
+        let sigma = ct::Secret::new(self.sigma);
         g(&zero, &mut self.h, &sigma);
-        let hb = to_bytes(&self.h);
+        let hb = ct::Secret::new(to_bytes(&self.h));
         let d = Digest::from_bytes(&hb[BLOCK - OUT..]);
         ct::zeroize(&mut block);
         crate::ct::zeroize_u64(&mut m);
@@ -336,6 +337,26 @@ mod tests {
             && h.sigma == [0; 8]
             && h.used == 0
             && h.buf.iter().all(|&b| b == 0)
+    }
+
+    /// The copies of the chaining state that `finish` makes (`N`, `Sigma` and the output bytes of `h`) are in guards that
+    /// wipe them: three guards that held a non-zero value when they dropped. (They are secret when Streebog keys an
+    /// HMAC.) A copy kept in a plain local would not count.
+    #[test]
+    fn finish_wipes_its_copies_of_the_state() {
+        for out in [32usize, 64] {
+            let before = ct::observe::nonzero_drops();
+            if out == 32 {
+                let mut h = Streebog256::new();
+                h.update(b"abc");
+                let _ = h.finalize();
+            } else {
+                let mut h = Streebog512::new();
+                h.update(b"abc");
+                let _ = h.finalize();
+            }
+            assert_eq!(ct::observe::nonzero_drops() - before, 3, "{out}");
+        }
     }
 
     /// `finalize_reset` gives what `finalize` gives at lengths around the block boundary and leaves a fresh state.

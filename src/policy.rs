@@ -458,6 +458,12 @@ pub struct Policy {
     pub kdf_min_salt_len: usize,
     /// The smallest iteration count of a password-based derivation.
     pub kdf_min_iterations: u64,
+    /// The largest iteration count of a password-based derivation: the bound a hostile parameter set (an untrusted
+    /// PKCS #12 or PKCS #8 file names its own count) meets. For scrypt it is compared with `N * p`, for Argon2 with `t`.
+    pub kdf_max_iterations: u64,
+    /// The largest derived key of a password-based derivation, in bytes: checked before the output is allocated, so a
+    /// hostile `keyLength` is refused instead of allocated.
+    pub kdf_max_output_len: usize,
     /// The shortest derived key of a password-based derivation, in bytes.
     pub kdf_min_output_len: usize,
     /// The least working memory of a memory-hard derivation (scrypt, Argon2), in bytes.
@@ -514,6 +520,8 @@ impl Policy {
         mldsa_min_param: 0,
         kdf_min_salt_len: 0,
         kdf_min_iterations: 0,
+        kdf_max_iterations: u64::MAX,
+        kdf_max_output_len: usize::MAX,
         kdf_min_output_len: 0,
         kdf_min_memory_bytes: 0,
         kdf_max_memory_bytes: usize::MAX,
@@ -591,6 +599,10 @@ impl Policy {
         // "recommended", not required) and section 5 (kLen at least 112 bits)
         kdf_min_salt_len: 16,
         kdf_min_iterations: 1000,
+        // No ceiling is read from SP 800-132, which sets none for the count; 1024 octets is an operational bound (no
+        // key or MAC key of an approved scheme is longer), not a specification value.
+        kdf_max_iterations: u64::MAX,
+        kdf_max_output_len: 1024,
         kdf_min_output_len: 14,
         kdf_min_memory_bytes: 0,
         kdf_max_memory_bytes: usize::MAX,
@@ -647,6 +659,8 @@ impl Policy {
         mldsa_min_param: 87,
         kdf_min_salt_len: 0,
         kdf_min_iterations: 0,
+        kdf_max_iterations: u64::MAX,
+        kdf_max_output_len: 1024, // operational bound, as in FIPS
         kdf_min_output_len: 0,
         kdf_min_memory_bytes: 0,
         kdf_max_memory_bytes: usize::MAX,
@@ -733,8 +747,14 @@ impl Policy {
         if iterations < self.kdf_min_iterations {
             return Err(Error::Policy("iteration count under the policy minimum"));
         }
+        if iterations > self.kdf_max_iterations {
+            return Err(Error::Policy("iteration count over the policy maximum"));
+        }
         if out_len < self.kdf_min_output_len {
             return Err(Error::Policy("derived key under the policy minimum"));
+        }
+        if out_len > self.kdf_max_output_len {
+            return Err(Error::Policy("derived key over the policy maximum"));
         }
         Ok(())
     }

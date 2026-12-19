@@ -431,3 +431,17 @@ curve, `[n]G` the identity, decimal and hex `n` equal) and, for `n`, against the
 | RFC 6979 | A.2.2 (DSA 2048/256, SHA-256 "sample", `tests/data/rfc6979_dsa.tsv`) | the DSA verification vector |
 | Project Wycheproof | `pbkdf2_hmacsha256_test.json` tcId 6; `kmac128_no_customization_test.json` tcId 2; `rsa_oaep_2048_sha256_mgf1sha256_test.json` | the PBKDF2 vector; the `fips_mode.rs` KMAC and OAEP tests |
 | RFC 5246 section 5, RFC 7296 section 2.13 | the TLS 1.2 PRF and IKEv2 `prf+` definitions | **no published vector found** (rfc_search); the `TlsPrf12` and `IkePrfPlus` vectors, and the `KdfTwoStep` one, are computed by an independent Python `hmac` implementation and are labelled so in `src/selftest/vectors.rs` |
+
+## Round 10 (open review items)
+
+| Document | Read | Used for |
+|---|---|---|
+| FIPS 186-5 | appendix B.3 and B.3.1 (Miller-Rabin with `iterations` bases "obtained from a DRBG", `1 < b < w - 1`, redrawn when out of range; Table B.1); appendix C.1 (`p_k,t <= 4^-t` for `k >= 51` "under the same assumptions", which are candidates chosen uniformly at random and randomly generated bases; the warning that a validator's probability is another quantity) | `Uint::is_probable_prime_random`; what `Uint::is_probable_prime` does not prove. Rabin's bound of one quarter of the bases is textbook and **not read in a served text** |
+| FIPS 186-5 | section 6.4 (an approved hash function or XOF; XOF output 256 and 512 bits; the leftmost `n` bits); section 3.3 (the verifier digests with the hash of the generation) | the digest lengths the FIPS mode accepts for ECDSA verification |
+| SP 800-131A rev. 2 | section 9, table 8 (SHA-1: signature generation disallowed, verification "Legacy use"; SHA-2 and SHA-3 acceptable) | 20 octets stay accepted for verification |
+| MS-NLMP | section 6 (`UpperCase(string)` is "the uppercase representation of string": no table); sections 3.3.1 and 3.3.2 | `ntowf_v2`; the mapping is not specified |
+| MS-FSCC | section 5.3 (`$UpCase` named, "table of uppercase characters used for collating"; no table) | the table is not served |
+| MS-UCODEREF | not served (only its errata topic is) | why no Windows upcase table is in the crate |
+| MS-CFB | section 2.6.4 (per-UTF-16-code-unit simple case conversion for directory names, surrogates never uppercased) | read; **not used**: a different protocol |
+| RFC 9879 | sections 5 and 9 (already cited): `keyLength` required | `pbmac1_pkcs12_under_policy` |
+| Test fixtures (computed) | the strong pseudoprimes to the first k prime bases (1373653, 25326001, 3215031751, 2152302898747, 3474749660383, 341550071728321, 3825123056546413051, 318665857834031151167461) and their factorisations were **computed** with Python integer arithmetic and `sympy.factorint`, not read from a served text | `tests/round10_open.rs` |

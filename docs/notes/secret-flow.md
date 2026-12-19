@@ -777,7 +777,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/aes.rs` | secret | 13 | 0 |
 | `src/argon2.rs` | secret | 43 | 0 |
 | `src/aria.rs` | secret | 7 | 0 |
-| `src/bignum.rs` | secret | 148 | 2 |
+| `src/bignum.rs` | secret | 161 | 2 |
 | `src/blake2.rs` | secret | 12 | 0 |
 | `src/blockcipher.rs` | secret | 3 | 0 |
 | `src/bp224r1.rs` | secret | 0 | 0 |
@@ -805,10 +805,10 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/ctr.rs` | secret | 19 | 0 |
 | `src/cts.rs` | secret | 15 | 0 |
 | `src/des.rs` | secret | 14 | 0 |
-| `src/dh.rs` | secret | 102 | 3 |
-| `src/dsa.rs` | secret | 200 | 0 |
-| `src/ecdsa.rs` | secret | 52 | 0 |
-| `src/ecdsa_binary.rs` | secret | 90 | 0 |
+| `src/dh.rs` | secret | 106 | 3 |
+| `src/dsa.rs` | secret | 209 | 0 |
+| `src/ecdsa.rs` | secret | 57 | 0 |
+| `src/ecdsa_binary.rs` | secret | 95 | 0 |
 | `src/gf2m.rs` | secret | 67 | 0 |
 | `src/secp256k1.rs` | public | - | 0 |
 | `src/sectk233.rs` | public | - | 0 |
@@ -819,10 +819,11 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/sectb409.rs` | public | - | 0 |
 | `src/sectk571.rs` | public | - | 0 |
 | `src/sectb571.rs` | public | - | 0 |
-| `src/ed25519.rs` | secret | 33 | 0 |
-| `src/ed448.rs` | secret | 31 | 0 |
+| `src/ed25519.rs` | secret | 36 | 0 |
+| `src/ed448.rs` | secret | 34 | 0 |
 | `src/error.rs` | public | - | 0 |
 | `src/ffdhe.rs` | secret | 34 | 1 |
+| `src/fault.rs` | public | - | 0 |
 | `src/fips.rs` | public | - | 0 |
 | `src/gcm.rs` | secret | 46 | 1 |
 | `src/gost3410.rs` | secret | 112 | 1 |
@@ -858,9 +859,9 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/p256.rs` | secret | 0 | 0 |
 | `src/p384.rs` | secret | 0 | 0 |
 | `src/p521.rs` | secret | 0 | 0 |
-| `src/pbes.rs` | secret | 19 | 1 |
+| `src/pbes.rs` | secret | 26 | 2 |
 | `src/pbkdf2.rs` | secret | 18 | 0 |
-| `src/pkcs12.rs` | secret | 14 | 0 |
+| `src/pkcs12.rs` | secret | 16 | 0 |
 | `src/policy.rs` | public | - | 0 |
 | `src/prf.rs` | secret | 0 | 0 |
 | `src/random.rs` | public | - | 0 |
@@ -1197,4 +1198,13 @@ the cache-timing leak of table AES. Each one scans the whole table with masks th
 the log table of the RFC. The justification per cipher is in `docs/notes/constant-time.md` (Block ciphers of round 8). The
 cost is speed, which is listed there. No disassembly was read, so what the optimiser did with the masks is unverified.
 
-Round 10 (2026-12-19), re-read: the branches added to `dsa.rs`, `ikeprf.rs`, `kbkdf.rs`, `pbkdf2.rs`, `sp80056c.rs`, `sshkdf.rs` and `tlsprf.rs` are the FIPS-mode gates (`cfg(fips-mode)`): they test public lengths (salt, key, Z), the identity of the hash or PRF type, and whether a derivation is one-step or two-step; none tests a secret value. The six added `ct::eq` sites of `selftest.rs` compare public test vectors.
+## Round 10 additions to the inventory
+
+Re-read for this table, all on public values: `bignum.rs` (+13): the Miller-Rabin set-up, the fixed-base lookup and the random-base loop of
+`is_probable_prime` and `is_probable_prime_random`, which test a number the caller published (a group's `p`, `q`; documented variable time).
+`dh.rs` and `dsa.rs` (+4, +9): `validate_strong_random` (the primality verdict on public numbers) and, in `dsa.rs`, the `sign-verify`
+check, which branches on whether the signature just made verifies (a public verdict about public bytes) and, in test builds, on the fault
+flag. `ecdsa.rs`, `ecdsa_binary.rs`, `ed25519.rs`, `ed448.rs` (+5, +5, +3, +3): the same check, the test-only fault flag and the digest
+length of the FIPS verification gate (`approved_digest_len`, a public length). `pbes.rs` (+7, one `ct::eq`) and `pkcs12.rs` (+2): the policy
+forms: the comparison of the MAC is `ct::eq`; the branches are on policy fields and public parameter sizes. `fault.rs` is test-only
+(thread-local flags) and holds no secret.

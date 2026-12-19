@@ -717,43 +717,31 @@ impl Uint {
     }
 
     /// Miller-Rabin probable-prime test (FIPS 186-5 B.3.1) after trial division by the primes below 100, with `rounds`
-    /// bases: base 2 first, then bases drawn from a deterministic stream seeded by the tested number itself. **Variable
-    /// time: for public numbers only** (a group's `p` and `q`, a modulus under validation).
+    /// bases, **deterministic** (no randomness source): the bases are the primes 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31
+    /// and 37 in that order, and from the thirteenth round on bases drawn from a stream seeded by the tested number
+    /// itself. `rounds` is therefore the number of bases (zero is one: base 2). **Variable time: for public numbers
+    /// only** (a group's `p` and `q`, a modulus under validation).
     ///
-    /// This crate has no randomness source, so the bases are not independent of the input. A composite that was *chosen*
-    /// to pass base 2 still has to pass `rounds - 1` bases it cannot predict without choosing the number first, so the
-    /// error bound of `4^-rounds` of FIPS 186-5 C.1 holds for numbers that were not built against this function; a
-    /// caller that validates an adversary's number and wants more may raise `rounds`. Zero rounds tests nothing beyond
-    /// trial division and base 2 (one round is always run).
+    /// # What this does and does not prove
+    ///
+    /// FIPS 186-5 B.3.1 draws every base at random from a DRBG, and the error bound `4^-t` of C.1 (read in the same
+    /// document: "for sufficiently large k (e.g., k >= 51)", under the assumption that "candidates selected for testing
+    /// will be chosen uniformly at random") is a statement about randomly chosen candidates and randomly generated
+    /// bases. Neither holds here against an adversary: the bases are a fixed, public sequence, so a composite can be
+    /// **built** to pass them. The smallest strong pseudoprime to the first twelve prime bases (computed; see
+    /// `tests/round10_open.rs`) is 318665857834031151167461 = 399165290221 * 798330580441, and this function accepts it
+    /// at 12 rounds. Use it for numbers nobody chose against it (a published group, a number you generated); for a
+    /// number a stranger sent, use [`Uint::is_probable_prime_random`], whose bases the sender cannot predict. For an
+    /// odd composite at most a quarter of the bases in `[2, n - 2]` are strong liars (Rabin's theorem, textbook; not
+    /// read in a served text), so with bases the adversary does not know `rounds` independent rounds err with
+    /// probability at most `4^-rounds`.
     #[must_use]
     pub fn is_probable_prime(&self, rounds: usize) -> bool {
-        const SMALL: [u64; 25] = [
-            2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83,
-            89, 97,
-        ];
-        if self.bits() < 2 {
-            return false;
-        }
-        for sp in SMALL {
-            let sp_u = Self::from_u64(sp);
-            if *self == sp_u {
-                return true;
-            }
-            match self.rem(&sp_u) {
-                Ok(r) if !r.is_zero() => {}
-                _ => return false,
-            }
-        }
-        let one = Self::one();
-        let Ok(n_minus_1) = self.sub(&one) else {
-            return false;
+        const FIXED: [u64; 12] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
+        let Some(setup) = self.mr_setup() else {
+            return self.mr_settled_verdict();
         };
-        let mut a = 0usize;
-        while !n_minus_1.bit(a) {
-            a += 1;
-        }
-        let d = n_minus_1.shr(a);
-        // The deterministic stream of bases: splitmix64 seeded by the low limb and the width of the number.
+        // The deterministic stream of later bases: splitmix64 seeded by the low limb and the width of the number.
         let mut state = self.limbs[0] ^ ((self.bits() as u64) << 32) ^ 0x9e37_79b9_7f4a_7c15;
         let mut next = || {
             state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -766,8 +754,8 @@ impl Uint {
             return false;
         };
         for round in 0..rounds.max(1) {
-            let base = if round == 0 {
-                Self::from_u64(2)
+            let base = if let Some(&b) = FIXED.get(round) {
+                Self::from_u64(b)
             } else {
                 let octets: Vec<u8> = (0..self.bits().div_ceil(8) + 8)
                     .map(|_| next().to_be_bytes()[0])
@@ -781,31 +769,115 @@ impl Uint {
                     Err(_) => return false,
                 }
             };
-            let Ok(mut z) = base.mod_exp(&d, self) else {
-                return false;
-            };
-            if z.is_one() || z == n_minus_1 {
-                continue;
-            }
-            let mut witness = true;
-            for _ in 1..a {
-                let Ok(sq) = z.mod_mul(&z, self) else {
-                    return false;
-                };
-                z = sq;
-                if z == n_minus_1 {
-                    witness = false;
-                    break;
-                }
-                if z.is_one() {
-                    break;
-                }
-            }
-            if witness {
+            if self.mr_round_is_composite(&base, &setup) != Some(false) {
                 return false;
             }
         }
         true
+    }
+
+    /// Miller-Rabin as FIPS 186-5 B.3.1 has it: `rounds` bases **drawn from `rng`**, each uniform in `[2, n - 2]` (a
+    /// draw of `bits(n)` bits, redrawn when out of range, step 4.2), after the same trial division as
+    /// [`Uint::is_probable_prime`]. Zero rounds is one. Because the tested number's author cannot know the bases,
+    /// an odd composite is accepted with probability at most `4^-rounds` (Rabin's bound, textbook; FIPS 186-5 C.1
+    /// states `4^-t` for validation under its assumptions) **whoever chose the number**: this is the form for a number
+    /// a stranger sent (`Group::validate_strong_random`, `Parameters::validate_strong_random`). The bases are public
+    /// values, so the source need not be secret, only unpredictable to the sender. Variable time, public numbers only.
+    /// Numbers settled by trial division consume no randomness.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::random::RandomError`] when `rng` fails, or when it gives no base in range after 1000 draws (a source
+    /// that returns constants); never a silent fall back to the deterministic bases.
+    pub fn is_probable_prime_random(
+        &self,
+        rounds: usize,
+        rng: &mut dyn crate::random::Random,
+    ) -> core::result::Result<bool, crate::random::RandomError> {
+        let Some(setup) = self.mr_setup() else {
+            return Ok(self.mr_settled_verdict());
+        };
+        let width = self.bits();
+        let one = Self::one();
+        let mut buf = alloc::vec![0u8; width.div_ceil(8)];
+        for _ in 0..rounds.max(1) {
+            let mut tries = 0usize;
+            let base = loop {
+                rng.fill(&mut buf)?;
+                buf[0] &= 0xff >> (8 * buf.len() - width);
+                let Ok(b) = Self::from_be_bytes(&buf) else {
+                    return Ok(false);
+                };
+                if b > one && b < setup.n_minus_1 {
+                    break b;
+                }
+                tries += 1;
+                if tries > 1000 {
+                    return Err(crate::random::RandomError);
+                }
+            };
+            if self.mr_round_is_composite(&base, &setup) != Some(false) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// `Some(setup)` when `self` is odd and above the small primes, so Miller-Rabin rounds are to be run; `None` when
+    /// trial division or the size settled it (then [`Self::mr_settled_verdict`] is the answer).
+    fn mr_setup(&self) -> Option<MrSetup> {
+        if self.bits() < 2 || self.is_small_prime() || self.has_small_factor() {
+            return None;
+        }
+        let n_minus_1 = self.sub(&Self::one()).ok()?;
+        let mut a = 0usize;
+        while !n_minus_1.bit(a) {
+            a += 1;
+        }
+        let d = n_minus_1.shr(a);
+        Some(MrSetup { n_minus_1, a, d })
+    }
+
+    const SMALL_PRIMES: [u64; 25] = [
+        2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89,
+        97,
+    ];
+
+    fn is_small_prime(&self) -> bool {
+        Self::SMALL_PRIMES
+            .iter()
+            .any(|&sp| *self == Self::from_u64(sp))
+    }
+
+    fn has_small_factor(&self) -> bool {
+        Self::SMALL_PRIMES.iter().any(|&sp| {
+            // a failed division is not a proof of anything: treat as a factor so that the number is refused
+            self.rem(&Self::from_u64(sp)).map_or(true, |r| r.is_zero())
+        })
+    }
+
+    /// The answer when `mr_setup` returned `None`: true only for a small prime.
+    fn mr_settled_verdict(&self) -> bool {
+        self.bits() >= 2 && self.is_small_prime()
+    }
+
+    /// One Miller-Rabin round with `base`: `Some(true)` when `base` proves `self` composite, `Some(false)` when it is
+    /// passed, `None` when the arithmetic failed (taken as not prime by the callers).
+    fn mr_round_is_composite(&self, base: &Self, setup: &MrSetup) -> Option<bool> {
+        let mut z = base.mod_exp(&setup.d, self).ok()?;
+        if z.is_one() || z == setup.n_minus_1 {
+            return Some(false);
+        }
+        for _ in 1..setup.a {
+            z = z.mod_mul(&z, self).ok()?;
+            if z == setup.n_minus_1 {
+                return Some(false);
+            }
+            if z.is_one() {
+                break;
+            }
+        }
+        Some(true)
     }
 
     /// The DSA signature scalar `s = k^-1 (h + x r) mod q` (FIPS 186 / RFC 6979 2.4) for a **secret** nonce `k` and
@@ -1272,6 +1344,13 @@ impl Mont {
     fn finish(&self, x: &[u64], scratch: &mut [u64]) -> Result<Uint> {
         Uint::from_limbs(self.finish_fixed(x, scratch))
     }
+}
+
+/// The numbers a Miller-Rabin round needs: `n - 1 = d * 2^a` with `d` odd.
+struct MrSetup {
+    n_minus_1: Uint,
+    a: usize,
+    d: Uint,
 }
 
 #[cfg(test)]

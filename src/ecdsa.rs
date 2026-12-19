@@ -7,6 +7,17 @@
 //! 6.4.1 step 2, RFC 6979 2.3.2). Signatures are the raw fixed-width `r || s` (the form of DNSSEC, RFC 6605 section
 //! 4, and of SSH-less P1363) or the DER `ECDSA-Sig-Value` (RFC 3279 2.2.3, RFC 5480), parsed here by hand under strict
 //! DER rules.
+//!
+//! **Malleability.** `(r, s)` and `(r, n - s)` verify for the same message: this module checks the ranges `1 <= r, s <=
+//! n - 1` of FIPS 186-5 section 6.4.2 and nothing more, and **does not normalise `s` to the lower half** (the "low-s"
+//! rule of Bitcoin's BIP 62 and 146 is a rule of that protocol, not of FIPS 186-5 or RFC 6979, so signing here produces
+//! whichever `s` the algorithm gives). A protocol that needs a unique signature adds the rule itself; a caller must not
+//! use the signature bytes as an identifier.
+//!
+//! **Fault check.** With the `sign-verify` feature (on by default) every signature is verified under the public key of
+//! the signer before it is returned; a signature that does not verify is an `Error::Invalid`, not an output. A faulty ECDSA
+//! signature can reveal the private key, so the check costs one fixed-base multiplication and one verification (see
+//! `docs/notes/review-round10.md` for the measured cost).
 
 use alloc::vec::Vec;
 
@@ -29,6 +40,16 @@ pub trait Hmac {
     fn output_len(&self) -> usize;
     /// HMAC of the concatenation of `parts` under `key`.
     fn mac(&self, key: &[u8], parts: &[&[u8]]) -> Vec<u8>;
+}
+
+/// Whether `len` octets is the output length of a hash function (or XOF at its ECDSA length) that FIPS 186-5 section 6.4
+/// and SP 800-131A rev. 2 table 8 allow for **verification**: SHA-1 (legacy use, 20), SHA-224, SHA-512/224 and SHA3-224
+/// (28), SHA-256, SHA-512/256, SHA3-256 and SHAKE128 at 256 bits (32), SHA-384 and SHA3-384 (48), SHA-512, SHA3-512 and
+/// SHAKE256 at 512 bits (64). A digest alone cannot say which function made it, so this is the most the FIPS mode can
+/// check of it; any other length is not the digest of an approved hash.
+#[cfg(feature = "fips-mode")]
+const fn approved_digest_len(len: usize) -> bool {
+    matches!(len, 20 | 28 | 32 | 48 | 64)
 }
 
 /// Generates the ECDSA API of one curve as a module of this one.
@@ -114,7 +135,31 @@ macro_rules! ecdsa_curve {
                 if is_zero_bit(&s) == 1 {
                     return None;
                 }
+                #[cfg(test)]
+                let s = {
+                    let mut s = s;
+                    if crate::fault::armed() {
+                        s[0] ^= 1;
+                    }
+                    s
+                };
                 Some((r, s))
+            }
+
+            /// The `sign-verify` check: the signature just made verifies under the public key of `key`. A fault in
+            /// the signing computation (a flipped bit in `r` or `s`) makes this fail, and a faulty signature of ECDSA
+            /// leaks the private key, so the signature is not released. Without the feature it does nothing.
+            #[cfg_attr(not(feature = "sign-verify"), allow(clippy::unnecessary_wraps, unused_variables))]
+            fn self_check(
+                key: &SecretKey,
+                digest: &[u8],
+                signature: [u8; SIGNATURE_LEN],
+            ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                #[cfg(feature = "sign-verify")]
+                if verify_unchecked(&key.public_key_unchecked(), digest, &signature).is_err() {
+                    return Err(Error::Invalid("signature failed its self-check"));
+                }
+                Ok(signature)
             }
 
             fn pack(r: &[u64; $n], s: &[u64; $n]) -> [u8; SIGNATURE_LEN] {
@@ -150,6 +195,15 @@ macro_rules! ecdsa_curve {
 
             /// [`sign_with_nonce`] without the gate of the FIPS mode: for that mode's own self-tests and checks.
             pub(crate) fn sign_with_nonce_unchecked(
+                key: &SecretKey,
+                digest: &[u8],
+                k: &[u8],
+            ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                self_check(key, digest, sign_with_nonce_core(key, digest, k)?)
+            }
+
+            /// [`sign_with_nonce_unchecked`] without the `sign-verify` check: what the wipe and trace tests measure.
+            fn sign_with_nonce_core(
                 key: &SecretKey,
                 digest: &[u8],
                 k: &[u8],
@@ -215,6 +269,15 @@ macro_rules! ecdsa_curve {
                 digest: &[u8],
                 hmac: &H,
             ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                self_check(key, digest, sign_deterministic_core(key, digest, hmac)?)
+            }
+
+            /// [`sign_deterministic_unchecked`] without the `sign-verify` check: what the wipe tests measure.
+            fn sign_deterministic_core<H: Hmac>(
+                key: &SecretKey,
+                digest: &[u8],
+                hmac: &H,
+            ) -> Result<[u8; SIGNATURE_LEN], Error> {
                 let hlen = hmac.output_len();
                 if hlen == 0 {
                     return Err(Error::Unsupported("zero-length HMAC"));
@@ -261,7 +324,7 @@ macro_rules! ecdsa_curve {
             /// when `r` or `s` is outside `[1, n-1]` or the signature does not verify.
             pub fn verify(key: &PublicKey, digest: &[u8], signature: &[u8]) -> Result<(), Error> {
                 #[cfg(feature = "fips-mode")]
-                crate::fips::restrict(digest.len() >= 20, "FIPS mode: the digest is not from an approved hash")?;
+                crate::fips::restrict(super::approved_digest_len(digest.len()), "FIPS mode: the digest is not the length of the output of an approved hash (FIPS 186-5 section 6.4, SP 800-131A rev. 2 table 8)")?;
                 #[cfg(feature = "fips-mode")]
                 crate::fips::restrict(
                     $fips_verify,
@@ -405,6 +468,31 @@ macro_rules! ecdsa_curve {
                     super::SecretKey::from_bytes(&d).expect("in range")
                 }
 
+                /// A fault in the signing computation (the injected flip of one bit of `s`) is not released: both signing
+                /// paths return an error under `sign-verify`, and without the feature the faulty signature comes out
+                /// and does not verify (which is what the check is there to prevent).
+                #[test]
+                fn a_faulty_signature_is_not_released() {
+                    let key = test_key();
+                    let digest = [0x42u8; 32];
+                    let mut k = [0x33u8; $len];
+                    k[0] = 0x01;
+                    let by_nonce = crate::fault::inject(|| super::sign_with_nonce(&key, &digest, &k));
+                    let by_rfc6979 = crate::fault::inject(|| super::sign_deterministic(&key, &digest, &FakeMac));
+                    #[cfg(feature = "sign-verify")]
+                    {
+                        assert_eq!(by_nonce, Err(super::Error::Invalid("signature failed its self-check")));
+                        assert_eq!(by_rfc6979, Err(super::Error::Invalid("signature failed its self-check")));
+                    }
+                    #[cfg(not(feature = "sign-verify"))]
+                    for sig in [by_nonce.unwrap(), by_rfc6979.unwrap()] {
+                        assert!(super::verify(&key.public_key(), &digest, &sig).is_err());
+                    }
+                    // and with no fault the check passes
+                    let sig = super::sign_with_nonce(&key, &digest, &k).unwrap();
+                    assert!(super::verify(&key.public_key(), &digest, &sig).is_ok());
+                }
+
                 /// The secret values `sign_deterministic` holds are in wiping guards: the copy of the private
                 /// scalar, the nonce, its inverse, `d`, `r d`, `e + r d` and the product in Montgomery form, and
                 /// the point `k * G`. Each guard that drops holding a non-zero value is counted (see `ct::observe`), so
@@ -427,11 +515,11 @@ macro_rules! ecdsa_curve {
                     for fill in 0xa5u8..0xe5 {
                         let digest = [fill; 32];
                         let before = crate::ct::observe::nonzero_drops();
-                        let sig = super::sign_deterministic(&key, &digest, &FakeMac).expect("signs");
+                        let sig = super::sign_deterministic_core(&key, &digest, &FakeMac).expect("signs");
                         let wiped = crate::ct::observe::nonzero_drops() - before;
                         assert!(wiped >= expected, "guards that held a secret when dropped: {wiped} for {expected}");
                         if wiped == expected {
-                            let again = super::sign_deterministic(&key, &digest, &FakeMac).expect("signs");
+                            let again = super::sign_deterministic_core(&key, &digest, &FakeMac).expect("signs");
                             assert_eq!(sig, again, "deterministic");
                             assert!(super::verify(&key.public_key(), &digest, &sig).is_ok());
                             checked = true;
@@ -447,7 +535,7 @@ macro_rules! ecdsa_curve {
                     let mut k = [0x33u8; $len];
                     k[0] = 0x01;
                     let before = crate::ct::observe::nonzero_drops();
-                    let sig = super::sign_with_nonce(&key, &[7u8; 32], &k).expect("signs");
+                    let sig = super::sign_with_nonce_core(&key, &[7u8; 32], &k).expect("signs");
                     let wiped = crate::ct::observe::nonzero_drops() - before;
                     // kl, rp, the two of `Curve::mul`, x, y, the inverse of Z with its power table and running
                     // power, km, kinv with its power table and running power, dm and its `limbs()`, r d, e + r d, sm.
@@ -499,7 +587,7 @@ macro_rules! ecdsa_curve {
                     let shapes = shapes();
                     let peer = test_key().public_key();
                     let digest = [0x42u8; 32];
-                    let (sign_ref, _) = trace::of(|| super::sign_with_nonce(&test_key(), &digest, &shapes[2]).unwrap());
+                    let (sign_ref, _) = trace::of(|| super::sign_with_nonce_core(&test_key(), &digest, &shapes[2]).unwrap());
                     let (ecdh_ref, _) = trace::of(|| crate::$curve::ecdh(&test_key(), &peer).unwrap());
                     let (pub_ref, _) = trace::of(|| test_key().public_key());
                     assert!(sign_ref.0 > 1000 && ecdh_ref.0 > 1000 && pub_ref.0 > 1000, "the trace must see the multiplier");
@@ -510,13 +598,13 @@ macro_rules! ecdsa_curve {
                         let (t, _) = trace::of(|| key.public_key());
                         assert_eq!(t, pub_ref, "public_key, scalar {d:?}");
                         for k in &shapes {
-                            let (t, r) = trace::of(|| super::sign_with_nonce(&key, &digest, k));
+                            let (t, r) = trace::of(|| super::sign_with_nonce_core(&key, &digest, k));
                             r.expect("signs");
                             assert_eq!(t, sign_ref, "sign, key {d:?} nonce {k:?}");
                         }
                     }
                     for dg in [&[0u8; 32][..], &[0xffu8; 32][..], &[1u8][..], &[]] {
-                        let (t, r) = trace::of(|| super::sign_with_nonce(&test_key(), dg, &shapes[5]));
+                        let (t, r) = trace::of(|| super::sign_with_nonce_core(&test_key(), dg, &shapes[5]));
                         r.expect("signs");
                         assert_eq!(t, sign_ref, "digest {dg:?}");
                     }

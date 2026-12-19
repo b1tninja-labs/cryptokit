@@ -410,7 +410,8 @@ impl<C: BlockCipher<Block = [u8; 16]>> GcmWith<C> {
         data: &mut [u8],
         tag: &[u8],
     ) -> Result<(), Error> {
-        self.0.aes.mode_gate(true)?;
+        // GCM decrypts with the forward cipher only (`E(K, counter)`), so the direction gated is the encrypting one
+        self.0.aes.mode_gate(false)?;
         self.0.open(nonce, aad, data, tag)
     }
 }

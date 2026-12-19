@@ -238,9 +238,12 @@ impl Group {
     }
 
     /// [`Group::validate`] plus a Miller-Rabin test of `p` and, if known, `q` with `rounds` rounds each
-    /// ([`Uint::is_probable_prime`]; FIPS 186-5 C.1 gives `4^-rounds` as the bound for numbers not built against the
-    /// test, so 40 rounds is the usual choice for a number a stranger sent). Variable time and slow for large `p`
-    /// (seconds at 8192 bits): this is what RFC 6955 5.3 steps 1 to 3 ask a verifier to do with unknown parameters.
+    /// ([`Uint::is_probable_prime`]). **The bases are a fixed public sequence** (the primes 2, 3, 5, ... and then a stream
+    /// seeded by the number), so this proves nothing against a group *built* to pass them: a composite strong
+    /// pseudoprime to those bases is accepted, and more rounds do not help (see [`Uint::is_probable_prime`] for the
+    /// worked example). Use it for a published group or one you made. For a group a stranger sent, use
+    /// [`Group::validate_strong_random`], whose bases come from your randomness source. Variable time and slow for large
+    /// `p` (seconds at 8192 bits): this is what RFC 6955 5.3 steps 1 to 3 ask a verifier to do with unknown parameters.
     ///
     /// # Errors
     ///
@@ -253,6 +256,33 @@ impl Group {
             if !q.is_probable_prime(rounds) {
                 return Err(Error::Invalid("dh q is not prime"));
             }
+        }
+        self.validate()
+    }
+
+    /// [`Group::validate_strong`] with Miller-Rabin bases drawn from `rng` ([`Uint::is_probable_prime_random`], FIPS 186-5
+    /// B.3.1): the form for a group a stranger sent. The deterministic [`Group::validate_strong`] uses a fixed public
+    /// sequence of bases, which a composite can be built to pass; here the sender cannot predict the bases, so a
+    /// composite passes with probability at most `4^-rounds`. Variable time.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] naming the first failed test, or `"random source failed"`.
+    pub fn validate_strong_random(
+        &self,
+        rounds: usize,
+        rng: &mut dyn crate::random::Random,
+    ) -> Result<()> {
+        let prime = |n: &Uint, what: &'static str, rng: &mut dyn crate::random::Random| match n
+            .is_probable_prime_random(rounds, rng)
+        {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Error::Invalid(what)),
+            Err(_) => Err(Error::Invalid("random source failed")),
+        };
+        prime(&self.p, "dh p is not prime", rng)?;
+        if let Some(q) = &self.q {
+            prime(q, "dh q is not prime", rng)?;
         }
         self.validate()
     }

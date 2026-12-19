@@ -19,8 +19,9 @@
 //! for this note: unverified.)
 //!
 //! **Strings.** `UNICODE(s)` is UTF-16 little-endian without a byte order mark (MS-NLMP section 6). `Uppercase(User)` is
-//! done with [`str::to_uppercase`] (Unicode case mapping); Windows uses its own upcase table, and the two can differ for
-//! unusual characters, which is unverified. `LMOWFv1` upper-cases ASCII only and takes the password as the OEM octets
+//! done by [`uppercase_user_unicode`] (Unicode case mapping, [`str::to_uppercase`]); MS-NLMP names no table, Windows uses
+//! its own, and the two can differ for unusual characters, which is unverified: [`ntowf_v2_with_uppercased_user`] takes
+//! the caller's mapping. `LMOWFv1` upper-cases ASCII only and takes the password as the OEM octets
 //! the caller chose.
 //!
 //! **Secrets.** Every key is a [`Key`], wiped when it drops and printing nothing in `Debug`; the UTF-16 password, the MD4
@@ -119,15 +120,42 @@ pub fn ntowf_v1(password: &str) -> Key {
     md4_of(&pw)
 }
 
-/// `NTOWFv2 (Passwd, User, UserDom) = HMAC_MD5 (MD4 (UNICODE (Passwd)), UNICODE (Uppercase (User) || UserDom))` (3.3.2).
+/// `Uppercase (User)` of `NTOWFv2` as this crate takes it by default: the full Unicode case mapping of
+/// [`str::to_uppercase`] (`\u{df}` becomes `SS`, an expansion). **This is not shown to be the mapping of Windows.**
+/// MS-NLMP section 6 says only "the uppercase representation of string" and names no table; the Windows protocol
+/// reference for the table (MS-UCODEREF) is not served here and MS-FSCC names the `$UpCase` volume table without
+/// giving it. A user name with a character whose full mapping differs from a per-UTF-16-code-unit mapping (the sharp s,
+/// some ligatures, Greek with ypogegrammeni, a letter outside the BMP) can derive a different key from a server. Names
+/// of ASCII letters are exact. When the server's mapping is known, compute the upper-cased UTF-16 yourself and call
+/// [`ntowf_v2_with_uppercased_user`].
+#[must_use]
+pub fn uppercase_user_unicode(user: &str) -> alloc::string::String {
+    user.to_uppercase()
+}
+
+/// `NTOWFv2 (Passwd, User, UserDom) = HMAC_MD5 (MD4 (UNICODE (Passwd)), UNICODE (Uppercase (User) || UserDom))` (3.3.2),
+/// with `Uppercase (User)` taken by [`uppercase_user_unicode`] (see there for what that does and does not establish).
 /// `LMOWFv2` is the same function.
 #[must_use]
 pub fn ntowf_v2(password: &str, user: &str, user_domain: &str) -> Key {
+    let upper: Vec<u16> = uppercase_user_unicode(user).encode_utf16().collect();
+    ntowf_v2_with_uppercased_user(password, &upper, user_domain)
+}
+
+/// [`ntowf_v2`] with `Uppercase (User)` already applied by the caller, as the UTF-16 code units that go on the wire
+/// (little-endian, no byte order mark). The mapping is the caller's: a server's own table, the operating system's
+/// `CharUpperW` per code unit, or [`uppercase_user_unicode`].
+#[must_use]
+pub fn ntowf_v2_with_uppercased_user(
+    password: &str,
+    user_uppercased: &[u16],
+    user_domain: &str,
+) -> Key {
     let nt = ntowf_v1(password);
     let mut id = ct::Secret::new(Vec::new());
-    for u in user
-        .to_uppercase()
-        .encode_utf16()
+    for u in user_uppercased
+        .iter()
+        .copied()
         .chain(user_domain.encode_utf16())
     {
         id.extend_from_slice(&u.to_le_bytes());

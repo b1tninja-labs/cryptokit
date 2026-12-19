@@ -258,6 +258,57 @@ pub fn pbmac1_pkcs12(
     Ok(mac.hmac(&dk, message))
 }
 
+/// [`pbmac1_pkcs12`] after the rules of `policy`, checked **before** the derived key is allocated: [`crate::policy::Alg::Pbkdf2`]
+/// allowed, the PRF's hash and the MAC's hash in `mac_hashes`, and the salt, the iteration count and `keyLength` within
+/// the policy's minima and maxima (`kdf_max_output_len` bounds the allocation a hostile `keyLength` asks for;
+/// `kdf_max_iterations` bounds the work). The caller of an untrusted PKCS #12 file should use this form.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`pbmac1_pkcs12`].
+pub fn pbmac1_pkcs12_under_policy(
+    params: &Pbkdf2Params<'_>,
+    mac: Prf,
+    min_key_len: usize,
+    password: &[u8],
+    message: &[u8],
+    policy: &Policy,
+) -> Result<Digest, Error> {
+    if let Some(len) = params.key_length {
+        policy.check_kdf(
+            crate::policy::Alg::Pbkdf2,
+            params.salt.len(),
+            params.iterations,
+            len,
+        )?;
+    }
+    policy.check_mac_hash(params.prf.hash_id())?;
+    policy.check_mac_hash(mac.hash_id())?;
+    pbmac1_pkcs12(params, mac, min_key_len, password, message)
+}
+
+/// [`pbmac1_pkcs12_verify`] after the rules of `policy`, as [`pbmac1_pkcs12_under_policy`].
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`pbmac1_pkcs12_verify`].
+pub fn pbmac1_pkcs12_verify_under_policy(
+    params: &Pbkdf2Params<'_>,
+    mac: Prf,
+    min_key_len: usize,
+    password: &[u8],
+    message: &[u8],
+    expected: &[u8],
+    policy: &Policy,
+) -> Result<(), Error> {
+    let tag = pbmac1_pkcs12_under_policy(params, mac, min_key_len, password, message, policy)?;
+    if ct::eq(tag.as_bytes(), expected) {
+        Ok(())
+    } else {
+        Err(Error::Invalid("PBMAC1 MAC does not match"))
+    }
+}
+
 /// [`pbmac1_pkcs12`] compared in constant time with `expected`, the whole MAC.
 ///
 /// # Errors

@@ -255,6 +255,30 @@ pub fn derive_under_policy<H: Hash>(
     derive::<H>(id, password, salt, iterations, out)
 }
 
+/// [`mac()`](fn@mac) after the rules of `policy`: [`crate::policy::Alg::Pkcs12Kdf`] allowed, `H` in `mac_hashes`, and the
+/// salt, the iteration count (an untrusted PFX names its own: `kdf_max_iterations` bounds the work) and the key length
+/// `H::OUTPUT_LEN` within the policy's limits.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`mac()`](fn@mac).
+pub fn mac_under_policy<H: Hash>(
+    password: &[u8],
+    salt: &[u8],
+    iterations: u64,
+    data: &[u8],
+    policy: &crate::policy::Policy,
+) -> Result<Digest, Error> {
+    policy.check_kdf(
+        crate::policy::Alg::Pkcs12Kdf,
+        salt.len(),
+        iterations,
+        H::OUTPUT_LEN,
+    )?;
+    policy.check_mac_hash_type::<H>()?;
+    mac::<H>(password, salt, iterations, data)
+}
+
 #[cfg(all(test, feature = "sha2"))]
 mod tests {
     use super::*;

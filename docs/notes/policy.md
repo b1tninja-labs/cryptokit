@@ -163,3 +163,14 @@ anywhere. **Treat it as a documented stub to be completed from the advisory.**
   section 4.6.2 would allow more (one approved component), which is deliberately not taken. A composite signature needs
   `Alg::CompositeSig`, `Alg::MlDsa` at its floor and `Ed25519` or `Ed448`; `Policy::FIPS` removes `CompositeSig`. `Policy::CNSA2` lists
   neither new member (no CNSA 2.0 text read allows a hybrid or a composite).
+
+## Round 10: ceilings on hostile KDF parameters
+
+* `Policy::kdf_max_iterations` (default `u64::MAX`; for scrypt it is compared with `N * p`, for Argon2 with `t`) and
+  `Policy::kdf_max_output_len` (`usize::MAX` in `PERMISSIVE`, 1024 in `FIPS` and `CNSA2`: an operational bound, not a value
+  from SP 800-132, which sets no ceiling for the count and none that was read for the key) are checked in `check_kdf`, so
+  `pbkdf2_under_policy`, `pbes2_key_under_policy`, `pkcs12::derive_under_policy`, `scrypt_under_policy` and
+  `argon2_under_policy` all enforce them. `pbmac1_pkcs12_under_policy`, `pbmac1_pkcs12_verify_under_policy` and
+  `pkcs12::mac_under_policy` are the forms for an untrusted PKCS #12 file: the check precedes the allocation of the
+  attacker-named `keyLength`. The old `pbmac1_pkcs12` and `pkcs12::mac` stay (no policy, as every function without a policy
+  argument). `pbes1_key_iv` has no policy form: `Alg` has no PBKDF1 member and PBES1 is legacy.

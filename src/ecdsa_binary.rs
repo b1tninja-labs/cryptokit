@@ -190,7 +190,30 @@ macro_rules! ecdsa_binary_curve {
                 if is_zero_bit(&s) == 1 {
                     return None;
                 }
+                #[cfg(test)]
+                let s = {
+                    let mut s = s;
+                    if crate::fault::armed() {
+                        s[0] ^= 1;
+                    }
+                    s
+                };
                 Some((r, s))
+            }
+
+            /// The `sign-verify` check: the signature just made verifies under the public key of `key` (see the
+            /// prime-curve `ecdsa`). Without the feature it does nothing.
+            #[cfg_attr(not(feature = "sign-verify"), allow(clippy::unnecessary_wraps, unused_variables))]
+            fn self_check(
+                key: &SecretKey,
+                digest: &[u8],
+                signature: [u8; SIGNATURE_LEN],
+            ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                #[cfg(feature = "sign-verify")]
+                if verify_unchecked(&key.public_key_unchecked(), digest, &signature).is_err() {
+                    return Err(Error::Invalid("signature failed its self-check"));
+                }
+                Ok(signature)
             }
 
             fn pack(r: &[u64; $n], s: &[u64; $n]) -> [u8; SIGNATURE_LEN] {
@@ -226,6 +249,15 @@ macro_rules! ecdsa_binary_curve {
 
             /// [`sign_with_nonce`] without the gate of the FIPS mode.
             pub(crate) fn sign_with_nonce_unchecked(
+                key: &SecretKey,
+                digest: &[u8],
+                k: &[u8],
+            ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                self_check(key, digest, sign_with_nonce_core(key, digest, k)?)
+            }
+
+            /// [`sign_with_nonce_unchecked`] without the `sign-verify` check: what the wipe tests measure.
+            fn sign_with_nonce_core(
                 key: &SecretKey,
                 digest: &[u8],
                 k: &[u8],
@@ -268,6 +300,15 @@ macro_rules! ecdsa_binary_curve {
 
             /// [`sign_deterministic`] without the gate of the FIPS mode.
             pub(crate) fn sign_deterministic_unchecked<H: Hmac>(
+                key: &SecretKey,
+                digest: &[u8],
+                hmac: &H,
+            ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                self_check(key, digest, sign_deterministic_core(key, digest, hmac)?)
+            }
+
+            /// [`sign_deterministic_unchecked`] without the `sign-verify` check: what the wipe tests measure.
+            fn sign_deterministic_core<H: Hmac>(
                 key: &SecretKey,
                 digest: &[u8],
                 hmac: &H,
@@ -509,12 +550,12 @@ macro_rules! ecdsa_binary_curve {
                     v[0] = ($top >> 1) & 0x01;
                     shapes.push(v);
                     let (reference, _) =
-                        trace::of(|| super::sign_with_nonce(&test_key(), &digest, &shapes[2]).unwrap());
+                        trace::of(|| super::sign_with_nonce_core(&test_key(), &digest, &shapes[2]).unwrap());
                     assert!(reference.0 > 1000, "the trace must see the multiplier");
                     for d in &shapes {
                         let key = SecretKey::from_bytes(d).expect("in range");
                         for k in &shapes {
-                            let (t, r) = trace::of(|| super::sign_with_nonce(&key, &digest, k));
+                            let (t, r) = trace::of(|| super::sign_with_nonce_core(&key, &digest, k));
                             r.expect("signs");
                             assert_eq!(t, reference, "sign, key {d:?} nonce {k:?}");
                         }
@@ -542,15 +583,37 @@ macro_rules! ecdsa_binary_curve {
                     let mut k = [0x33u8; $len];
                     k[0] = ($top >> 1) & 0x01;
                     let before = crate::ct::observe::nonzero_drops();
-                    let sig = super::sign_with_nonce(&key, &[7u8; 32], &k).expect("signs");
+                    let sig = super::sign_with_nonce_core(&key, &[7u8; 32], &k).expect("signs");
                     let wiped = crate::ct::observe::nonzero_drops() - before;
                     assert_eq!(wiped, WIPED_BY_SIGN_WITH_NONCE, "guards that held a secret when dropped");
                     assert!(super::verify(&key.public_key(), &[7u8; 32], &sig).is_ok());
                     let before = crate::ct::observe::nonzero_drops();
-                    let sig = super::sign_deterministic(&key, &[9u8; 32], &FakeMac).expect("signs");
+                    let sig = super::sign_deterministic_core(&key, &[9u8; 32], &FakeMac).expect("signs");
                     let wiped = crate::ct::observe::nonzero_drops() - before;
                     assert!(wiped >= WIPED_BY_SIGN_WITH_NONCE + 8, "{wiped} guards: the signing core plus the key copy, K, V and the candidate buffer");
                     assert!(super::verify(&key.public_key(), &[9u8; 32], &sig).is_ok());
+                }
+
+                /// A fault in the signing computation is not released under `sign-verify` (see the prime-curve test).
+                #[test]
+                fn a_faulty_signature_is_not_released() {
+                    let key = test_key();
+                    let digest = [0x42u8; 32];
+                    let mut k = [0x33u8; $len];
+                    k[0] = ($top >> 1) & 0x01;
+                    let by_nonce = crate::fault::inject(|| super::sign_with_nonce(&key, &digest, &k));
+                    let by_rfc6979 = crate::fault::inject(|| super::sign_deterministic(&key, &digest, &FakeMac));
+                    #[cfg(feature = "sign-verify")]
+                    {
+                        assert_eq!(by_nonce, Err(super::Error::Invalid("signature failed its self-check")));
+                        assert_eq!(by_rfc6979, Err(super::Error::Invalid("signature failed its self-check")));
+                    }
+                    #[cfg(not(feature = "sign-verify"))]
+                    for sig in [by_nonce.unwrap(), by_rfc6979.unwrap()] {
+                        assert!(super::verify(&key.public_key(), &digest, &sig).is_err());
+                    }
+                    let sig = super::sign_with_nonce(&key, &digest, &k).unwrap();
+                    assert!(super::verify(&key.public_key(), &digest, &sig).is_ok());
                 }
 
                 const WIPED_BY_SIGN_WITH_NONCE: usize = 17;

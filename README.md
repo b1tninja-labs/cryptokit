@@ -12,6 +12,9 @@ what you need with `default-features = false`.
 One feature per primitive. Everything except the legacy `sha1`, `md5`, `des`, `rc2`, `cast128` and `rc5` and the self-tests is on by default; take
 only what you need with `default-features = false`.
 
+`sign-verify` (on by default) makes ECDSA, DSA, Ed25519 and Ed448 verify each signature they make before returning it, as a defence against
+faults in the signing computation; it costs about 3.5 times the signing time of ECDSA and EdDSA (RSA always checks its private operation).
+
 Password and key derivation (features `scrypt`, `argon2`, `sp80056c`, `pbes`, `pkcs12` and `crc32`, all on by default):
 scrypt (RFC 7914), Argon2d/i/id (RFC 9106), the SP 800-56C one-step, two-step and Concat KDFs, the PBES1, PBES2 and PBMAC1 key
 derivations without ASN.1 (RFC 8018, RFC 9879) and the PKCS #12 derivation (RFC 7292). The Windows and Kerberos functions

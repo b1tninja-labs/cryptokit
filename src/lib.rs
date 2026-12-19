@@ -88,6 +88,8 @@ pub mod ed25519;
 #[cfg(feature = "ed448")]
 pub mod ed448;
 pub mod error;
+#[cfg(test)]
+pub(crate) mod fault;
 #[cfg(feature = "ffdh")]
 pub mod ffdhe;
 #[cfg(feature = "fips-mode")]

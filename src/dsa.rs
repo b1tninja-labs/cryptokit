@@ -150,8 +150,9 @@ impl Parameters {
         })
     }
 
-    /// Miller-Rabin tests of `p` and `q` with `rounds` rounds each (RFC 6955 5.3 steps 1 and 2; see
-    /// [`Uint::is_probable_prime`] for what the bound is). Variable time.
+    /// Miller-Rabin tests of `p` and `q` with `rounds` rounds each (RFC 6955 5.3 steps 1 and 2). The bases are a fixed
+    /// public sequence, so a composite built against them passes whatever `rounds` is (see [`Uint::is_probable_prime`]);
+    /// for parameters a stranger sent use [`Parameters::validate_strong_random`]. Variable time.
     ///
     /// # Errors
     ///
@@ -162,6 +163,31 @@ impl Parameters {
         }
         if !self.q.is_probable_prime(rounds) {
             return Err(Error::Invalid("dsa q is not prime"));
+        }
+        Ok(())
+    }
+
+    /// [`Parameters::validate_strong`] with Miller-Rabin bases drawn from `rng` ([`Uint::is_probable_prime_random`], FIPS
+    /// 186-5 B.3.1): the form for parameters a stranger sent, since the bases of the deterministic form are a fixed
+    /// public sequence a composite can be built to pass. Variable time.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] for a composite number, or `"random source failed"`.
+    pub fn validate_strong_random(
+        &self,
+        rounds: usize,
+        rng: &mut dyn crate::random::Random,
+    ) -> Result<()> {
+        for (n, what) in [
+            (&self.p, "dsa p is not prime"),
+            (&self.q, "dsa q is not prime"),
+        ] {
+            match n.is_probable_prime_random(rounds, rng) {
+                Ok(true) => {}
+                Ok(false) => return Err(Error::Invalid(what)),
+                Err(_) => return Err(Error::Invalid("random source failed")),
+            }
         }
         Ok(())
     }
@@ -598,10 +624,43 @@ fn sign_scalar(key: &SecretKey, h: &Uint, k: &[u8]) -> Result<Option<Signature>>
     if ct_is_zero_be(&s) {
         return Ok(None);
     }
-    Ok(Some(Signature {
+    #[cfg(test)]
+    let mut s = s;
+    #[cfg(test)]
+    if crate::fault::armed() {
+        let last = s.len() - 1;
+        s[last] ^= 1;
+    }
+    let signature = Signature {
         r: r.to_be_bytes_padded(params.q_len)?,
         s: s.to_vec(),
-    }))
+    };
+    self_check(key, h, &signature)?;
+    Ok(Some(signature))
+}
+
+/// The `sign-verify` check: the signature just made verifies under the public key of `key` (`g^x mod p` is one more
+/// modular exponentiation, and the check two more). A fault in the signing computation makes it fail, and a faulty DSA
+/// signature leaks the private key, so the signature is not released. Without the feature it does nothing.
+#[cfg_attr(
+    not(feature = "sign-verify"),
+    allow(clippy::unnecessary_wraps, unused_variables)
+)]
+fn self_check(key: &SecretKey, h: &Uint, signature: &Signature) -> Result<()> {
+    #[cfg(test)]
+    if crate::fault::check_skipped() {
+        return Ok(());
+    }
+    #[cfg(feature = "sign-verify")]
+    {
+        let mut both = Vec::with_capacity(signature.r.len() + signature.s.len());
+        both.extend_from_slice(&signature.r);
+        both.extend_from_slice(&signature.s);
+        if verify_scalar(&key.public_key(), h, &both).is_err() {
+            return Err(Error::Invalid("signature failed its self-check"));
+        }
+    }
+    Ok(())
 }
 
 /// `k` as exactly `scalar_len` octets in `[1, q - 1]`, by a fixed-width compare.
@@ -1101,9 +1160,14 @@ mod tests {
         // deterministic signing: the same sequence once a candidate is accepted (the first is, here); the HMAC calls are
         // the caller's and are not in the trace
         let h = TestMac;
-        let (t1, _) = trace::of(|| sign_deterministic(&key, &digests[0], &h).unwrap());
+        let (t1, _) = trace::of(|| {
+            crate::fault::without_check(|| sign_deterministic(&key, &digests[0], &h).unwrap())
+        });
         let (t2, _) = trace::of(|| {
-            sign_deterministic(&key_with(&params, &shapes(&params)[3]), &digests[1], &h).unwrap()
+            crate::fault::without_check(|| {
+                sign_deterministic(&key_with(&params, &shapes(&params)[3]), &digests[1], &h)
+                    .unwrap()
+            })
         });
         assert_eq!(t1, t2);
         assert_eq!(t1, reference);
@@ -1115,7 +1179,8 @@ mod tests {
         k: &[u8],
     ) -> Result<Signature> {
         let h = key.params.digest_to_scalar(digest)?;
-        sign_integer_unchecked(key, &h, k)
+        // the wipe and trace tests measure the signing core; the `sign-verify` check has its own test
+        crate::fault::without_check(|| sign_integer_unchecked(key, &h, k))
     }
 
     /// The nonce, the key copy of deterministic signing, `K`, `V` and `T`, and every intermediate of the exponentiation and
@@ -1158,9 +1223,47 @@ mod tests {
         // deterministic signing wipes its key copy, `K`, `V` (each when replaced and at the end) and `T` and `k`
         let h = TestMac;
         let before = observe::nonzero_drops();
-        let _ = sign_deterministic(&key, &[0x42; 20], &h).unwrap();
+        let _ = crate::fault::without_check(|| sign_deterministic(&key, &[0x42; 20], &h).unwrap());
         let det = observe::nonzero_drops() - before;
         // x copy (1); K, V replaced: 2 initial values of 0x01/0x00 (V is nonzero, K zero) + the HMAC outputs; T and k
         assert!(det >= 1 + 10 + 19 + 1 + 6, "{det}");
+    }
+
+    /// A fault in the signing computation (the injected flip of one bit of `s`) is not released under `sign-verify`;
+    /// without the feature the faulty signature comes out and does not verify.
+    #[test]
+    fn a_faulty_signature_is_not_released() {
+        let (params, key) = rfc6979();
+        let k = shapes(&params)[3].clone();
+        let digest = [0x42u8; 20];
+        let by_nonce =
+            crate::fault::inject(|| sign_with_nonce_unchecked_for_test_checked(&key, &digest, &k));
+        let by_rfc6979 = crate::fault::inject(|| sign_deterministic(&key, &digest, &TestMac));
+        #[cfg(feature = "sign-verify")]
+        {
+            assert_eq!(
+                by_nonce.unwrap_err(),
+                Error::Invalid("signature failed its self-check")
+            );
+            assert_eq!(
+                by_rfc6979.unwrap_err(),
+                Error::Invalid("signature failed its self-check")
+            );
+        }
+        #[cfg(not(feature = "sign-verify"))]
+        for sig in [by_nonce.unwrap(), by_rfc6979.unwrap()] {
+            assert!(verify(&key.public_key(), &digest, &[sig.r(), sig.s()].concat()).is_err());
+        }
+        let sig = sign_with_nonce_unchecked_for_test_checked(&key, &digest, &k).unwrap();
+        assert!(verify(&key.public_key(), &digest, &[sig.r(), sig.s()].concat()).is_ok());
+    }
+
+    fn sign_with_nonce_unchecked_for_test_checked(
+        key: &SecretKey,
+        digest: &[u8],
+        k: &[u8],
+    ) -> Result<Signature> {
+        let h = key.params.digest_to_scalar(digest)?;
+        sign_integer_unchecked(key, &h, k)
     }
 }
