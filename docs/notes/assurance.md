@@ -87,12 +87,13 @@ the table, the seed and the `Drop` fields, as for Ed25519.
 
 ## Miri
 
-`.github/workflows/assurance-miri.yml` runs in 20 jobs. `cargo miri test --all-features -- --list` names 712 tests
-(148 in the library, 564 in the test targets) besides the doctests (2026-12-18). 38 of them are `ignore`d under Miri by
-the tests themselves (all six of `timing`, five library tests of the FIPS self-test, 14 of `constant_time`, and a few
-others); 402 run in the jobs, with the doctest run, and 272 are left out. The earlier header said 308 and 248; those
-counts predated Ed25519, Ed448, `policy` and the mutation tests, and the first GitHub run (started by hand on
-`120cf83`, 2026-12-13) had all 16 jobs pass, the longest in 121 minutes.
+`.github/workflows/assurance-miri.yml` runs in 25 jobs. `cargo miri test --all-features -- --list` names 1294 tests
+(308 in the library, 986 in the test targets) besides the two doctests (2026-12-19). 54 of them are `ignore`d under Miri
+by the tests themselves (all six of `timing`, five library tests, 14 of `constant_time`, the slowest SLH-DSA, scrypt and
+GOST vectors, and a few others); 706 run in the jobs, with the mldsa doctest, and 534 are left out. The count of
+2026-12-18 (712 tests, 402 run, 272 left out) was stale when it was written: the tree that carried it listed 982 tests,
+since the commits of that day had not been recounted. The first GitHub run (started by hand on `120cf83`, 2026-12-13)
+had all 16 jobs pass, the longest in 121 minutes.
 
 A fourth pass on 2026-12-18 (6 processes at once, 15 minutes of CPU time per test) timed what no shard named. Passed:
 the ten `ed448` unit tests that multiply a point (45 to 721 seconds, lib-slow-4 and lib-slow-5), the five `ed25519` ones
@@ -105,6 +106,20 @@ The new library tests that are not slow (policy, the in-place finishers, the sel
 The jobs added are estimated at 31, 34, 8 and 12 minutes of CPU, so under 70 minutes on a runner twice as slow; the
 length of `lib` and of the older jobs was not remeasured. The `public_key` tests ed25519, ed448, modp and rsa, and
 the tests the third pass left to be timed again, are still untimed.
+
+A fifth pass on 2026-12-19 (16 processes at once with other builds running, 15 minutes of wall time per test, so the
+times are pessimistic) timed the 314 tests that rounds 7 and 8 added to the 982 of the fourth pass. 16 are ignored under
+Miri by their own attribute. 127 passed and are in five new jobs, `tests-r8-1` to `tests-r8-5` (49 minutes of CPU each, the
+longest test 860 seconds): argon2, blockciphers, crc32, eddsa_variants, gcmsiv, gost3410, kerberos, modes_named, ntlm,
+ocb, pbes, pkcs12, rdpsec, rsa_ext, scrypt, siv, slhdsa, sp80056c and streebog. 51 new library tests (2 to 440 seconds,
+about 21 minutes in all) run in `lib` by its `--skip` form. Over 15 minutes, so left out: 83 of 84 `wycheproof_rsa` (44
+timed, the 39 older ones were never timed) and all 4 of `wycheproof_siv` (both read files, and were rerun with the
+isolation off), 16 of 27 `rsa_ext`, 11 of 23 `gost3410`, 8 of 20 `slhdsa`, 6 of 8 `streebog`, 4 of 12 `kerberos`, 4 of 12
+`scrypt`, 3 of 24 `blockciphers`, 2 of 5 `ocb`, one each of `eddsa_variants`, `pbes` and `siv`, all 32 of `fips_mode`, six
+library tests (two each in `rsa::keygen`, `slhdsa::tests` and `streebog::tests`, now skipped by `lib`) and the `slhdsa`
+doctest, which ran for an hour without finishing (the doctest run is now `--doc -- mldsa`). `rsa_ext`, `slhdsa`,
+`gost3410` and `streebog` are the large-integer, hash-based-signature and elliptic-curve work the earlier passes also
+left out. A test that passed under isolation was not run again with it off.
 
 Left out are mostly RSA, finite-field and curve arithmetic, the post-quantum and hash-based suites, the Wycheproof
 files and the `fips_mode` tests. Two `robustness` tests fail under Miri on their own 20 second wall-clock limit.

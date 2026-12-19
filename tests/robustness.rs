@@ -538,7 +538,13 @@ fn public_key_code_survives_hostile_input() {
     .unwrap();
     // A salt length that overflows `hlen + salt_len + 2` is an error, not an arithmetic panic (found by this sweep:
     // `verify_pss` added the three unchecked).
-    for salt in [usize::MAX, usize::MAX - 1, usize::MAX / 2, 1 << 40, 1 << 20] {
+    for salt in [
+        usize::MAX,
+        usize::MAX - 1,
+        usize::MAX / 2,
+        1 << (usize::BITS / 2 + 8),
+        1 << 20,
+    ] {
         let r = guard("rsa verify_pss", "huge salt length", &[], || {
             key.verify_pss(
                 &TestHasher,
