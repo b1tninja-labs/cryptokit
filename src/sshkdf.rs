@@ -58,18 +58,21 @@ pub fn derive<H: Hash>(
     let blocks = out.len().div_ceil(h);
     // allocated at its final size, so that no earlier allocation is left unwiped by growth
     let mut keys = ct::Secret::new(alloc::vec![0u8; blocks * h]);
+    // `K || H`, then every block after the first hashes `K || H || K1 || ... || Ki` (RFC 4253 section 7.2): one running
+    // hasher takes each block as it is made and a copy of it is finished, so the work is linear in `out` and not
+    // quadratic (the hasher is wiped when it drops, like the one it replaces).
+    let mut running = H::new();
+    running.update(k);
+    running.update(exchange_hash);
     for i in 0..blocks {
-        let mut hash = H::new();
-        hash.update(k);
-        hash.update(exchange_hash);
+        let mut hash = running.clone();
         if i == 0 {
             hash.update(&[letter]);
             hash.update(session_id);
-        } else {
-            hash.update(&keys[..i * h]);
         }
         let d = hash.finalize_reset();
         keys[i * h..(i + 1) * h].copy_from_slice(d.as_bytes());
+        running.update(d.as_bytes());
     }
     out.copy_from_slice(&keys[..out.len()]);
     Ok(())
@@ -96,7 +99,32 @@ pub fn derive_under_policy<H: Hash>(
 #[cfg(all(test, feature = "sha2"))]
 mod tests {
     use super::*;
+    use crate::hash::Hash;
     use crate::sha2::Sha256;
+    use alloc::{vec, vec::Vec};
+
+    /// The running hasher gives what RFC 4253 section 7.2 writes, `K_n = HASH(K || H || K_1 || ... || K_(n-1))`, built
+    /// here the long way for every length from nothing to ten blocks.
+    #[test]
+    fn the_running_hasher_is_the_rfc_construction() {
+        let (k, h, sid) = (b"shared secret K".as_slice(), [7u8; 32], [9u8; 32]);
+        let mut first = k.to_vec();
+        first.extend_from_slice(&h);
+        first.push(b'C');
+        first.extend_from_slice(&sid);
+        let mut want: Vec<u8> = Sha256::digest(&first).as_bytes().to_vec();
+        for _ in 1..10 {
+            let mut input = k.to_vec();
+            input.extend_from_slice(&h);
+            input.extend_from_slice(&want);
+            want.extend_from_slice(Sha256::digest(&input).as_bytes());
+        }
+        for len in [0, 1, 31, 32, 33, 64, 65, 100, 255, 256, 320] {
+            let mut out = vec![0u8; len];
+            derive::<Sha256>(k, &h, b'C', &sid, &mut out).unwrap();
+            assert_eq!(out, want[..len], "len {len}");
+        }
+    }
 
     /// The key so far, which is hashed into each next block and is the key material itself, is one guard of the whole
     /// length (here three blocks), and the octets wiped are exactly those.

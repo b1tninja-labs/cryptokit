@@ -81,6 +81,22 @@ fn small_primes() -> Vec<u32> {
     out
 }
 
+/// `c mod sp` for a big-endian `c`: the remainder octet by octet, taken 32 bits at a time (the leading `len % 4` octets
+/// first), which is the same number with a quarter of the divisions. It does what the octet loop did: the same early exit
+/// is the caller's, and no table is indexed by `c`.
+fn rem_be(c: &[u8], sp: u32) -> u32 {
+    let sp = u64::from(sp);
+    let head = c.len() % 4;
+    let r = c[..head]
+        .iter()
+        .fold(0u64, |r, &b| (r * 256 + u64::from(b)) % sp);
+    let r = c[head..].chunks_exact(4).fold(r, |r, w| {
+        let word = u64::from(u32::from_be_bytes([w[0], w[1], w[2], w[3]]));
+        ((r << 32) | word) % sp
+    });
+    u32::try_from(r).unwrap_or(0)
+}
+
 /// The Miller-Rabin rounds for a prime of `bits` bits: the larger column of Table B.1 of FIPS 186-5 (4 from 1536 bits,
 /// 5 at 1024), and 16 below 1024 bits, where the table has no row.
 const fn mr_rounds(bits: usize) -> usize {
@@ -207,7 +223,7 @@ fn random_prime(
         // trial division: a remainder of zero is a factor, unless the candidate is that small prime
         let mut composite = false;
         for &sp in small {
-            let r = c.iter().fold(0u32, |r, &b| (r * 256 + u32::from(b)) % sp);
+            let r = rem_be(&c, sp);
             if r == 0 && p != Uint::from_u64(u64::from(sp)) {
                 composite = true;
                 break;
@@ -325,6 +341,21 @@ impl RsaPrivateKey {
 mod tests {
     use super::*;
     use crate::random::RandomError;
+
+    /// The word-at-a-time remainder is the octet-at-a-time one, for every length mod 4 and the primes of the sieve.
+    #[test]
+    fn rem_be_matches_the_octet_loop() {
+        let mut rng = Mix(7);
+        let primes = small_primes();
+        for len in 1..40usize {
+            let mut c = vec![0u8; len];
+            rng.fill(&mut c).unwrap();
+            for &sp in &primes {
+                let want = c.iter().fold(0u32, |r, &b| (r * 256 + u32::from(b)) % sp);
+                assert_eq!(rem_be(&c, sp), want, "len {len} sp {sp}");
+            }
+        }
+    }
 
     /// `SplitMix64`: a deterministic test source, not a CSPRNG.
     struct Mix(u64);
