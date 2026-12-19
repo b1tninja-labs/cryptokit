@@ -42,6 +42,21 @@
   XChaCha20-Poly1305 and `chacha20-poly1305@openssh.com` (no readable specification), UMAC. Mutation table and what was not
   verified: `docs/notes/modes-aead.md`.
 
+- **Block ciphers of RFC and GOST origin on the `BlockCipher` trait** (owner rule: every algorithm a protocol uses is
+  implemented, refusals live in `policy` and `fips-mode`). Each is its own feature: `camellia` (RFC 3713, 128, 192 and
+  256-bit keys), `aria` (RFC 5794), `seed` (RFC 4269), `kuznyechik` (RFC 7801 with errata 6928 and 9234 applied), `magma`
+  (RFC 8891), `mgm` (the AEAD of RFC 9058 over any 64- or 128-bit `BlockCipher`), all in `default` and `full`; and the legacy
+  `rc2` (RFC 2268, keys of 1 to 128 octets, effective lengths of 1 to 1024 bits), `cast128` (RFC 2144, 5 to 16-octet keys)
+  and `rc5` (RFC 2040, RC5-32 with 0 to 255 rounds), in `full` only. `cbc`, `ctr`, `cmac`, `ccm` run over all of them;
+  `gcm::GcmWith<C>` is GCM over any 128-bit `BlockCipher` (the typed AES-GCM types are unchanged). Every table lookup that a
+  secret reaches scans the whole table (`src/sbox.rs`), and Kuznyechik's linear layer is a bit matrix: no secret-indexed
+  memory, justified per cipher in `docs/notes/constant-time.md`. Vectors: the RFC appendices (`docs/vectors.md`), the
+  RFC 2144 maintenance test of a million iterations (run once), and oracle data for the modes. Not built: RC4 (no served
+  text of the algorithm), KTREE and the re-keying of RFC 9189 and RFC 9367 (not read), RC5-64 and RC5-16 (no vectors), and
+  Twofish, Serpent, IDEA, Blowfish and SM4 (no served text); `docs/notes/protocol-coverage.md`.
+- `policy`: `Alg::{Camellia, Aria, Seed, Rc2, Cast128, Rc5, Kuznyechik, Magma, Mgm}` (refused by `Policy::FIPS`), and the
+  `AlgSet` bitset is now 64 bits wide (it was full at 32). Each new cipher has `new_under_policy`. `fips-mode` refuses all nine.
+
 - **Hashes and derivations protocols use** (owner rule of 2026-12-16, each its own feature, on by default except the legacy
   two): `md4` and `md2` (legacy, in `full` only; RFC 1320 and RFC 1319 with its erratum 555); `blake2` (RFC 7693,
   `Blake2b<NN>` and `Blake2s<NN>` for any output length, keyed, implementing `Hash`); `pbkdf2` (PBKDF2 over any `Hash`

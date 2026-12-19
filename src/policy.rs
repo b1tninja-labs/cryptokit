@@ -161,6 +161,24 @@ pub enum Alg {
     AesSiv,
     /// AES-GCM-SIV (RFC 8452): not approved.
     AesGcmSiv,
+    /// Camellia (RFC 3713), in any mode.
+    Camellia,
+    /// ARIA (RFC 5794), in any mode.
+    Aria,
+    /// SEED (RFC 4269), in any mode.
+    Seed,
+    /// RC2 (RFC 2268), legacy.
+    Rc2,
+    /// CAST-128 (RFC 2144), legacy.
+    Cast128,
+    /// RC5 (RFC 2040), legacy.
+    Rc5,
+    /// Kuznyechik (GOST R 34.12-2015, RFC 7801), in any mode.
+    Kuznyechik,
+    /// Magma (GOST R 34.12-2015, RFC 8891), in any mode.
+    Magma,
+    /// Multilinear Galois Mode (RFC 9058), the AEAD, over any cipher.
+    Mgm,
 }
 
 bit_set! {
@@ -467,7 +485,16 @@ impl Policy {
             .without(Alg::AesXcbc)
             .without(Alg::AesOcb)
             .without(Alg::AesSiv)
-            .without(Alg::AesGcmSiv),
+            .without(Alg::AesGcmSiv)
+            .without(Alg::Camellia)
+            .without(Alg::Aria)
+            .without(Alg::Seed)
+            .without(Alg::Rc2)
+            .without(Alg::Cast128)
+            .without(Alg::Rc5)
+            .without(Alg::Kuznyechik)
+            .without(Alg::Magma)
+            .without(Alg::Mgm),
         sign_hashes: FIPS_SIGN_HASHES,
         verify_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
         mac_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),

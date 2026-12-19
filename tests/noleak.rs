@@ -540,6 +540,39 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
     ),
     ("des.rs", "Des", Class::Secret, "the sixteen round keys"),
     (
+        "camellia.rs",
+        "Camellia",
+        Class::Secret,
+        "the encryption and decryption subkeys",
+    ),
+    (
+        "aria.rs",
+        "Aria",
+        Class::Secret,
+        "the encryption and decryption round keys",
+    ),
+    (
+        "seed.rs",
+        "Seed",
+        Class::Secret,
+        "the sixteen round-key pairs",
+    ),
+    (
+        "kuznyechik.rs",
+        "Kuznyechik",
+        Class::Secret,
+        "the ten round keys",
+    ),
+    ("magma.rs", "Magma", Class::Secret, "the eight key words"),
+    (
+        "cast128.rs",
+        "Cast128",
+        Class::Secret,
+        "the masking and rotation subkeys",
+    ),
+    ("rc2.rs", "Rc2", Class::Secret, "the expanded key words"),
+    ("rc5.rs", "Rc5", Class::Secret, "the expanded key table"),
+    (
         "des.rs",
         "TripleDes",
         Class::Secret,
@@ -959,6 +992,62 @@ fn primitives(cov: &mut Coverage) {
             &[("3des key", &k24b)],
         );
         cov.hit("des.rs", "TripleDes");
+        // the block ciphers of round 8: Debug prints no key octet, and a rejected key length leaves none in the error
+        {
+            let k = marked(60, 32);
+            let marks: Marks = vec![("key32", &k)];
+            assert_debug_clean(
+                "Camellia",
+                &cryptokit::camellia::Camellia::new(&k).unwrap(),
+                &marks,
+            );
+            cov.hit("camellia.rs", "Camellia");
+            assert_debug_clean("Aria", &cryptokit::aria::Aria::new(&k).unwrap(), &marks);
+            cov.hit("aria.rs", "Aria");
+            assert_debug_clean(
+                "Seed",
+                &cryptokit::seed::Seed::new(&k[..16]).unwrap(),
+                &marks,
+            );
+            cov.hit("seed.rs", "Seed");
+            assert_debug_clean(
+                "Kuznyechik",
+                &cryptokit::kuznyechik::Kuznyechik::new(&k).unwrap(),
+                &marks,
+            );
+            cov.hit("kuznyechik.rs", "Kuznyechik");
+            assert_debug_clean("Magma", &cryptokit::magma::Magma::new(&k).unwrap(), &marks);
+            cov.hit("magma.rs", "Magma");
+            assert_debug_clean(
+                "Cast128",
+                &cryptokit::cast128::Cast128::new(&k[..16]).unwrap(),
+                &marks,
+            );
+            cov.hit("cast128.rs", "Cast128");
+            assert_debug_clean("Rc2", &cryptokit::rc2::Rc2::new(&k, 128).unwrap(), &marks);
+            cov.hit("rc2.rs", "Rc2");
+            assert_debug_clean("Rc5", &cryptokit::rc5::Rc5::new(&k, 12).unwrap(), &marks);
+            cov.hit("rc5.rs", "Rc5");
+            let mgm = cryptokit::mgm::Mgm::new(cryptokit::kuznyechik::Kuznyechik::new(&k).unwrap())
+                .unwrap();
+            assert_debug_clean("Mgm", &mgm, &marks);
+            let mut data = marked(61, 5);
+            let mut tag = [0u8; 16];
+            let e = mgm
+                .seal_detached(&k[..16], &k, &mut data, &mut tag)
+                .unwrap_err();
+            assert_error_clean("Mgm::seal", &e, &marks);
+            assert_error_clean(
+                "Camellia::new",
+                &cryptokit::camellia::Camellia::new(&k[..20]).unwrap_err(),
+                &marks,
+            );
+            assert_error_clean(
+                "Rc2::new",
+                &cryptokit::rc2::Rc2::new(&k, 0).unwrap_err(),
+                &marks,
+            );
+        }
         // the errors of the new modes carry fixed strings
         let e = cryptokit::des::Des::new(&k24b).unwrap_err();
         assert_error_clean("Des::new", &e, &[("3des key", &k24b)]);
@@ -1514,6 +1603,14 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("siv.rs", "S2v", ViaGeneric("ct.rs", "Secret")),
     ("gcmsiv.rs", "Polyval", Own),
     ("des.rs", "Des", Via("ct.rs", "Secret")),
+    ("camellia.rs", "Camellia", Via("ct.rs", "Secret")),
+    ("aria.rs", "Aria", Via("ct.rs", "Secret")),
+    ("seed.rs", "Seed", Via("ct.rs", "Secret")),
+    ("kuznyechik.rs", "Kuznyechik", Via("ct.rs", "Secret")),
+    ("magma.rs", "Magma", Via("ct.rs", "Secret")),
+    ("cast128.rs", "Cast128", Via("ct.rs", "Secret")),
+    ("rc2.rs", "Rc2", Via("ct.rs", "Secret")),
+    ("rc5.rs", "Rc5", Via("ct.rs", "Secret")),
     ("des.rs", "TripleDes", Via("ct.rs", "Secret")),
     ("bignum.rs", "Uint", Own),
     ("chacha.rs", "ChaCha20Poly1305", Own),

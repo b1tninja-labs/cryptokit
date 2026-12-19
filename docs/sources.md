@@ -261,3 +261,41 @@ multiplication, the cipher-text-stealing order); IEEE 1619 is not served (`ieee8
 The Wycheproof file `aes_xts_test.json` is therefore not vendored. **XChaCha20-Poly1305**: no RFC; `draft_search` returned
 no draft for it. **`chacha20-poly1305@openssh.com`**: the OpenSSH `PROTOCOL.chacha20poly1305` text is not served. **UMAC**
 (RFC 4418): not started; time ran out, nothing was left half-built.
+
+## Block ciphers of round 8 (2026-12-19)
+
+Read for `src/camellia.rs`, `aria.rs`, `seed.rs`, `kuznyechik.rs`, `magma.rs`, `mgm.rs`, `rc2.rs`, `cast128.rs`, `rc5.rs` and
+the generic `GcmWith` of `gcm.rs`. "Read" means the RFC text was returned by `rfc_read`, `rfc_search`, `rfc_grep` or
+`rfc_errata` of the `primarysource` server; the S-boxes and permutation tables (several hundred values each) were
+extracted by script from the same RFC text as served (the local mirror `D:/reference/rfc/mirror/rfc/`), with the
+consistency checks the structure allows (a permutation is a permutation, a published inverse table inverts it, a table
+that the text prints twice agrees with itself). No constant in this change comes from memory or from a third-party
+implementation.
+
+| Document | Read | Used for |
+|---|---|---|
+| RFC 3713 | sections 2.2 to 2.4 (the key schedule with the `Sigma` constants, `F`, `FL`, `FLINV`, the S-boxes, the 18- and 24-round structure and its decryption), appendix A (three test vectors, 128, 192 and 256-bit keys). Errata: none. | `camellia` |
+| RFC 5794 | the algorithm (round function with `FO` and `FE`, the diffusion layer `A`, the key schedule and its `C1`, `C2`, `C3`, the four S-boxes and the two types of substitution layer), appendix A (three vectors). Errata: one, in the OID section only. | `aria` |
+| RFC 4269 | the algorithm (`G`, `F`, the key schedule with `KC0` to `KC15`, the S-boxes `S0`, `S1`), appendix B (four vectors with the round keys of B.1). Errata: none. | `seed` |
+| RFC 7801 | sections 4 and 5 (the substitution `Pi`, the linear map `L` and its coefficients, the constants `C1` to `C32`, the key schedule, the encryption and decryption, and the test vectors of sections 5.1 to 5.6). **Errata read: four verified.** Erratum 6928 (the coefficient `a_14` of `L`) is applied and the corrected vector is what the test asserts; erratum 9234 (decryption applies `S^-1` after `L^-1`, in that order) is applied; the two others are editorial. | `kuznyechik` |
+| RFC 8891 | the algorithm (the `t` transformation over eight 4-bit boxes, `g`, `G` and `G*`, the 32-round key schedule `K1..K8 K1..K8 K1..K8 K8..K1`), appendix A (the test vectors: `t`, `g`, the round keys and encryption and decryption). Errata: none. | `magma` |
+| RFC 9058 | the construction (the nonce with its top bit, the two counters `Z` and `Y`, multiplication in `GF(2^n)` with the polynomials of 64 and 128 bits, the length block, the tag), appendix A (four examples, two over Kuznyechik and two over Magma, with ciphertext and tag). Errata: none. | `mgm` |
+| RFC 2268 | the key expansion (`PITABLE`, `T`, `T1`, `TM`, the mash and mix rounds) and section 5 (eight vectors, including effective lengths of 63, 64, 128 and 129 bits). Appendix A (the trademark) is quoted in `docs/notes/protocol-coverage.md`. Errata: only the OID text. | `rc2` |
+| RFC 2144 | the algorithm (sections 2.1 to 2.4: the round functions `f1`, `f2`, `f3`, the key schedule `z` and `x` steps, the 12-round form for keys up to 80 bits), appendix A (the eight S-boxes) and appendix B (B.1: three vectors; B.2: the maintenance test of a million iterations). Errata: none. | `cast128` |
+| RFC 2040 | sections 2 to 6 (RC5 with `w` = 32: `P32` and `Q32`, key expansion, encryption and decryption) and section 9 (27 single-block vectors, and the RC5-CBC-Pad example). Errata read; those concern RC5-CBC-Pad, CTS and the ASN.1 module, which are not built here. | `rc5` |
+| RFC 6229, RFC 4757, RFC 7465, `draft_search` | searched for the RC4 key schedule and PRGA: nothing gives the algorithm. | RC4 is **not built** (`docs/notes/protocol-coverage.md`) |
+
+**Observed, not in the RFC.** RFC 2144 gives 12 rounds for keys of up to 80 bits, and the count follows the length of the
+key as given: a 16-octet key made of an 80-bit key and zero padding runs 16 rounds and is not the 80-bit cipher. The test
+that expects the 80-bit result for a padded key would fail; the two padded-key values in `tests/blockciphers.rs`
+(`753de29f5d167d03` for an 11-octet key and `e37ebe711cb66038` for a 12-octet one) are **oracle values** (Python
+`cryptography` 46.0.7 over OpenSSL, CAST5) and say so.
+
+**Oracle data.** `tests/data/oracle_blockciphers_modes.tsv` (151 rows) holds ECB, CBC and CMAC over Camellia (all three key
+sizes), SEED and CAST-128 (5, 10 and 16-octet keys) computed by Python `cryptography` 46.0.7 over OpenSSL, and CTR, GCM
+and CCM built in Python from that library's ECB (it has no Camellia or SEED in those modes); the Python GCM and CCM were
+first checked against the same library's AES-GCM and AES-CCM. They are differential checks, not published vectors.
+
+**Not read, so not built.** The KTREE and external re-keying of RFC 9189 and RFC 9367 (the section was not read in this
+change). Twofish, Serpent, IDEA, Blowfish and SM4 (GB/T 32907) are not in any served corpus. RC5 with 64-bit words and 16-bit
+words (no vector is served, the RFC defines `w` = 32 only for the algorithm it specifies in detail), and RC4 (above).

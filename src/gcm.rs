@@ -23,7 +23,7 @@
 //! no branch on key, data or tag bits. The tag comparison is constant time.
 //! The nonce must never repeat under one key; this type cannot enforce it (SP 800-38D section 8).
 
-use crate::{aead::Aead, aes::Aes, ct, error::Error};
+use crate::{aead::Aead, aes::Aes, blockcipher::BlockCipher, ct, error::Error};
 use alloc::boxed::Box;
 
 /// The GCM tag length used here.
@@ -199,9 +199,9 @@ impl<'a> Ghash<'a> {
     }
 }
 
-/// AES-GCM over any AES key size, shared by the typed wrappers.
-struct Gcm {
-    aes: Aes,
+/// GCM over a block cipher of 16-octet blocks (AES, for the typed wrappers), shared by them and by [`GcmWith`].
+struct Gcm<C: BlockCipher<Block = [u8; 16]> = Aes> {
+    aes: C,
     h: Box<HKey>,
 }
 
@@ -209,9 +209,14 @@ fn len_u64(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-impl Gcm {
+impl Gcm<Aes> {
     fn new(key: &[u8]) -> Result<Self, Error> {
-        let aes = Aes::new(key)?;
+        Ok(Self::from_cipher(Aes::new(key)?))
+    }
+}
+
+impl<C: BlockCipher<Block = [u8; 16]>> Gcm<C> {
+    fn from_cipher(aes: C) -> Self {
         let mut zero = [0u8; 16];
         aes.encrypt_block(&mut zero);
         let mut h = to_field(u128::from_be_bytes(zero));
@@ -219,7 +224,7 @@ impl Gcm {
         let key = HKey::new(h);
         h = 0;
         core::hint::black_box(&h);
-        Ok(Self { aes, h: key })
+        Self { aes, h: key }
     }
 
     fn check(nonce: &[u8], aad: &[u8], data: &[u8], tag_len: usize) -> Result<(), Error> {
@@ -347,9 +352,66 @@ impl Gcm {
     }
 }
 
-impl Drop for Gcm {
+impl<C: BlockCipher<Block = [u8; 16]>> Drop for Gcm<C> {
     fn drop(&mut self) {
         self.h.wipe();
+    }
+}
+
+/// GCM over any block cipher with 16-octet blocks (Camellia, ARIA, SEED, Kuznyechik).
+/// The cipher holds the key; the nonce and tag rules are those of the AES types (SP 800-38D section 5.2.1). The FIPS mode
+/// refuses it unless the cipher is one it accepts (the check of [`BlockCipher::mode_gate`]) and then only decryption, as
+/// for `Aes128Gcm`.
+pub struct GcmWith<C: BlockCipher<Block = [u8; 16]>>(Gcm<C>);
+
+impl<C: BlockCipher<Block = [u8; 16]>> core::fmt::Debug for GcmWith<C> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("GcmWith{ key: <redacted> }")
+    }
+}
+
+impl<C: BlockCipher<Block = [u8; 16]>> GcmWith<C> {
+    /// GCM over `cipher`, which holds the key. The hash subkey `H = E(K, 0^128)` is computed here.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Fips`] in the FIPS mode when the cipher is refused there.
+    pub fn new(cipher: C) -> Result<Self, Error> {
+        cipher.mode_gate(false)?;
+        Ok(Self(Gcm::from_cipher(cipher)))
+    }
+
+    /// Encrypts `data` in place and writes the tag (any of [`TAG_LENS`] octets) to `tag`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] for a nonce or tag length GCM does not allow, [`Error::TooLong`] for an over-long input,
+    /// [`Error::Fips`] when the FIPS mode refuses the cipher.
+    pub fn seal_detached(
+        &self,
+        nonce: &[u8],
+        aad: &[u8],
+        data: &mut [u8],
+        tag: &mut [u8],
+    ) -> Result<(), Error> {
+        self.0.aes.mode_gate(false)?;
+        self.0.seal(nonce, aad, data, tag)
+    }
+
+    /// Verifies `tag` and only then decrypts `data` in place.
+    ///
+    /// # Errors
+    ///
+    /// As [`GcmWith::seal_detached`], and [`Error::Invalid`] for a tag that does not verify, with `data` unchanged.
+    pub fn open_detached(
+        &self,
+        nonce: &[u8],
+        aad: &[u8],
+        data: &mut [u8],
+        tag: &[u8],
+    ) -> Result<(), Error> {
+        self.0.aes.mode_gate(true)?;
+        self.0.open(nonce, aad, data, tag)
     }
 }
 

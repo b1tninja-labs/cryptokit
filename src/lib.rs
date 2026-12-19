@@ -17,6 +17,8 @@ extern crate alloc;
 pub mod aead;
 #[cfg(feature = "aes")]
 pub mod aes;
+#[cfg(feature = "aria")]
+pub mod aria;
 #[cfg(feature = "bignum")]
 pub mod bignum;
 #[cfg(feature = "blake2")]
@@ -32,7 +34,22 @@ pub mod bp320r1;
 pub mod bp384r1;
 #[cfg(feature = "brainpool")]
 pub mod bp512r1;
-#[cfg(any(feature = "aes", feature = "des"))]
+#[cfg(feature = "camellia")]
+pub mod camellia;
+#[cfg(feature = "cast128")]
+pub mod cast128;
+#[cfg(any(
+    feature = "aes",
+    feature = "des",
+    feature = "camellia",
+    feature = "aria",
+    feature = "seed",
+    feature = "rc2",
+    feature = "cast128",
+    feature = "rc5",
+    feature = "kuznyechik",
+    feature = "magma"
+))]
 pub mod cbc;
 #[cfg(feature = "ccm")]
 pub mod ccm;
@@ -88,14 +105,20 @@ pub mod ikeprf;
 pub mod kbkdf;
 #[cfg(feature = "kw")]
 pub mod keywrap;
+#[cfg(feature = "kuznyechik")]
+pub mod kuznyechik;
 #[cfg(feature = "lms")]
 pub mod lms;
+#[cfg(feature = "magma")]
+pub mod magma;
 #[cfg(feature = "md2")]
 pub mod md2;
 #[cfg(feature = "md4")]
 pub mod md4;
 #[cfg(feature = "md5")]
 pub mod md5;
+#[cfg(feature = "mgm")]
+pub mod mgm;
 #[cfg(feature = "mldsa")]
 pub mod mldsa;
 #[cfg(feature = "mlkem")]
@@ -131,8 +154,24 @@ pub mod policy;
 #[cfg(feature = "prf")]
 pub mod prf;
 pub mod random;
+#[cfg(feature = "rc2")]
+pub mod rc2;
+#[cfg(feature = "rc5")]
+pub mod rc5;
 #[cfg(feature = "rsa")]
 pub mod rsa;
+#[cfg(any(
+    feature = "camellia",
+    feature = "aria",
+    feature = "seed",
+    feature = "cast128",
+    feature = "kuznyechik",
+    feature = "magma",
+    feature = "rc2"
+))]
+mod sbox;
+#[cfg(feature = "seed")]
+pub mod seed;
 #[cfg(feature = "selftest")]
 pub mod selftest;
 #[cfg(feature = "sha1")]

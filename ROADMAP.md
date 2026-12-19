@@ -54,6 +54,18 @@ document; the section citations travel with the moved code and are recorded in `
 | [ok] | `cipher.chacha20poly1305`: ChaCha20, Poly1305 and the AEAD; a bad tag releases no plaintext | RFC 8439 | `tests/cipher.rs::chacha20poly1305` |
 | [open] | `cipher.rc4`: RC4, legacy and opt-in (M5); **blocked on text**: the algorithm is in no served source (RFC 6229 has vectors only, MS-NLMP and MS-RDPBCGR cite RC4 and Schneier), so invariant 3 forbids writing it | RFC 6229 (vectors) | `tests/cipher.rs::rc4` |
 | [ok] | `cipher.des`: DES and Triple DES (two and three keys), legacy and opt-in, with a constant-time bitsliced S-box evaluation; refused in the FIPS mode (M5) | FIPS 46-3 (withdrawn); SP 800-67 Rev. 2 (withdrawn); SP 800-20 appendix A | `tests/cipher.rs::des` |
+| [ok] | `cipher.camellia`: Camellia with 128, 192 and 256-bit keys on the `BlockCipher` trait; the S-box is scanned, never indexed by a secret (feature `camellia`) | RFC 3713 | `tests/blockciphers.rs::rfc3713_appendix_a` |
+| [ok] | `cipher.aria`: ARIA with 128, 192 and 256-bit keys (feature `aria`) | RFC 5794 | `tests/blockciphers.rs::rfc5794_appendix_a` |
+| [ok] | `cipher.seed`: SEED (feature `seed`) | RFC 4269 | `tests/blockciphers.rs::rfc4269_appendix_b` |
+| [ok] | `cipher.kuznyechik`: Kuznyechik, the 128-bit block cipher of GOST R 34.12-2015, with a constant-time S layer and a bit-matrix L (feature `kuznyechik`) | RFC 7801 (errata 6928 and 9234 applied) | `tests/blockciphers.rs::rfc7801_section_5_5` |
+| [ok] | `cipher.magma`: Magma, the 64-bit block cipher of GOST R 34.12-2015 (feature `magma`) | RFC 8891 | `tests/blockciphers.rs::rfc8891_appendix_a` |
+| [ok] | `cipher.mgm`: MGM, the AEAD of RFC 9058, over a 64- or 128-bit block cipher; a bad tag releases no plaintext (feature `mgm`) | RFC 9058 | `tests/blockciphers.rs::rfc9058_appendix_a` |
+| [ok] | `cipher.rc2`: RC2 with keys of 1 to 128 octets and effective lengths of 1 to 1024 bits, legacy, `full` only (feature `rc2`) | RFC 2268 | `tests/blockciphers.rs::rfc2268_section_5` |
+| [ok] | `cipher.cast128`: CAST-128 with keys of 5 to 16 octets, legacy, `full` only (feature `cast128`) | RFC 2144 | `tests/blockciphers.rs::rfc2144_appendix_b1` |
+| [ok] | `cipher.rc5`: RC5-32/R/b with 0 to 255 rounds and keys of 1 to 255 octets, legacy, `full` only; RC5-64 and RC5-16 are not built (feature `rc5`) | RFC 2040 | `tests/blockciphers.rs::rfc2040_section_9` |
+| [ok] | `cipher.block_modes_over_new`: CBC, CTR, CMAC, CCM and GCM (`gcm::GcmWith`) over Camellia and SEED and CBC, CTR and CMAC over CAST-128, against oracle data | SP 800-38A to D; RFC 3610; oracle `tests/data/oracle_blockciphers_modes.tsv` | `tests/blockciphers.rs::camellia_and_seed_modes_match_the_oracle` |
+| [ok] | `policy.block_ciphers`: `Alg::{Camellia, Aria, Seed, Rc2, Cast128, Rc5, Kuznyechik, Magma, Mgm}` are refused by `Policy::FIPS` and allowed by `Policy::PERMISSIVE`; the bitset is 64 bits wide | SP 800-131A Rev. 2 | `tests/blockciphers.rs::policy_refuses_the_new_algorithms_under_fips_only` |
+| [ok] | `fips.block_ciphers_refused`: the nine new algorithms are refused in the FIPS mode: constructors return `Error::Fips`, block functions panic, modes return the refusal | SP 800-131A Rev. 2 | `tests/fips_mode.rs::the_other_block_ciphers_and_mgm_are_refused` |
 
 ## Public key (M3, M4)
 

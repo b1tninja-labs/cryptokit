@@ -743,6 +743,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 |---|---|---|---|
 | `src/aead.rs` | public | - | 0 |
 | `src/aes.rs` | secret | 13 | 0 |
+| `src/aria.rs` | secret | 7 | 0 |
 | `src/bignum.rs` | secret | 148 | 2 |
 | `src/blake2.rs` | secret | 11 | 0 |
 | `src/blockcipher.rs` | secret | 3 | 0 |
@@ -752,6 +753,8 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/bp384r1.rs` | secret | 0 | 0 |
 | `src/bp512r1.rs` | secret | 0 | 0 |
 | `src/cbc.rs` | secret | 6 | 0 |
+| `src/camellia.rs` | secret | 10 | 0 |
+| `src/cast128.rs` | secret | 11 | 0 |
 | `src/ccm.rs` | secret | 46 | 1 |
 | `src/chacha.rs` | secret | 28 | 1 |
 | `src/cmac.rs` | secret | 21 | 1 |
@@ -775,9 +778,10 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/error.rs` | public | - | 0 |
 | `src/ffdhe.rs` | secret | 34 | 1 |
 | `src/fips.rs` | public | - | 0 |
-| `src/gcm.rs` | secret | 43 | 1 |
+| `src/gcm.rs` | secret | 46 | 1 |
 | `src/gost3410.rs` | secret | 109 | 1 |
 | `src/gost3410_params.rs` | public | - | 0 |
+| `src/selftest.rs` | public | - | 41 |
 | `src/hash.rs` | secret | 6 | 1 |
 | `src/hkdf.rs` | secret | 13 | 0 |
 | `src/hmac.rs` | secret | 10 | 2 |
@@ -785,8 +789,11 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/kbkdf.rs` | secret | 35 | 0 |
 | `src/keywrap.rs` | secret | 33 | 2 |
 | `src/lib.rs` | plan | - | 0 |
+| `src/kuznyechik.rs` | secret | 18 | 0 |
 | `src/lms.rs` | secret | 139 | 2 |
 | `src/md2.rs` | secret | 4 | 0 |
+| `src/magma.rs` | secret | 7 | 0 |
+| `src/mgm.rs` | secret | 27 | 1 |
 | `src/md4.rs` | secret | 6 | 0 |
 | `src/md5.rs` | secret | 7 | 0 |
 | `src/mldsa.rs` | secret | 132 | 5 |
@@ -802,7 +809,11 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/policy.rs` | public | - | 0 |
 | `src/prf.rs` | secret | 0 | 0 |
 | `src/random.rs` | public | - | 0 |
+| `src/rc2.rs` | secret | 13 | 0 |
+| `src/rc5.rs` | secret | 9 | 0 |
 | `src/rsa.rs` | secret | 159 | 4 |
+| `src/sbox.rs` | secret | 0 | 0 |
+| `src/seed.rs` | secret | 6 | 0 |
 | `src/selftest.rs` | public | - | 41 |
 | `src/sha1.rs` | secret | 1 | 0 |
 | `src/sha2.rs` | secret | 10 | 0 |
@@ -1050,3 +1061,20 @@ the message words picked by public tables (`SIGMA`, the word order of MD4's roun
 KDF) in a `ct::Secret` that is wiped on every exit; they refuse to run in the FIPS mode, so the self-test question
 does not arise. No disassembly was read.
 
+
+## Block ciphers of round 8 (2026-12-19)
+
+Read line by line against the questions above: `camellia`, `aria`, `seed`, `kuznyechik`, `magma`, `rc2`, `cast128`, `rc5`,
+`mgm`, `sbox` and the generic `GcmWith` of `gcm`. Every branch site is on a public quantity: the key length (which picks
+the round count and the schedule), the round or position index, the direction of the call (`decrypt`), the block size
+`n` of MGM, and the length and emptiness checks of MGM. None is on a key, block, nonce or tag octet. The branches of
+`kuznyechik::gmul`, `r_step` and `matrix` run in constant evaluation only (`static L_MATRIX`, `static C`); no call of them
+is reachable at run time. `mgm` has one `ct::eq`, the tag comparison of `open_detached`, which runs before any plaintext
+is produced. `gcm` gains three branch sites (`?` in `from_cipher` and `GcmWith`); `ct::eq` is unchanged.
+
+**The table lookups are the finding.** Camellia, ARIA, SEED, CAST-128 and RC2 are defined by S-boxes or a permutation table
+of 256 entries, and Kuznyechik's S-box and Magma's eight nibble boxes by tables as well; a table read at a secret index is
+the cache-timing leak of table AES. Each one scans the whole table with masks through `src/sbox.rs`
+(`lookup8`, `lookup32`, `lookup_small`), and the linear layer of Kuznyechik is a 128 by 128 bit matrix applied by masks, not
+the log table of the RFC. The justification per cipher is in `docs/notes/constant-time.md` (Block ciphers of round 8). The
+cost is speed, which is listed there. No disassembly was read, so what the optimiser did with the masks is unverified.

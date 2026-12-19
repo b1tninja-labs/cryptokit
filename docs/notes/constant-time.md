@@ -246,3 +246,30 @@ Those are the contents of the open row `constant_time::generated_code_has_no_sec
 
 All six: no leak seen (largest real `max |t|` 2.1 against a threshold of 10; positive control 2695). An attempt costs about 80 microseconds for ML-DSA-44 and 190 for ML-DSA-87 on this machine in release. The resolution is a few hundred nanoseconds to a few microseconds, so this is a regression guard
 against a gross key-dependent cost (an early exit, a secret-indexed table), not evidence about one cache line; the argument is the source review (`docs/notes/secret-flow.md`, "ML-DSA") and the trace.
+
+## Block ciphers of round 8 (2026-12-19)
+
+Nothing below was measured with a timing harness or a disassembler: the argument is the source (no branch and no memory
+index on a key, state or data octet; `docs/notes/secret-flow.md`, "Block ciphers of round 8"), plus tests that each lookup
+helper equals plain indexing for every index (`src/sbox.rs`). What the optimiser does with a mask loop is **unverified**.
+
+The rule of the crate for a table read at a secret index is the rule of `src/aes.rs`: do not. `src/sbox.rs` reads every
+entry of the table for every lookup and keeps the one whose index matches by a mask, then passes the result through
+`black_box` so that the scan is not turned back into an indexed load. It costs the table length per lookup, which is the
+price of the choice; the numbers are in `docs/notes/blockciphers-round8.md`.
+
+| Cipher | Secret-indexed table in the specification | What this crate does |
+|---|---|---|
+| Camellia | the 256-byte `SBOX1`, and `SBOX2` to `SBOX4`, which the RFC defines as `SBOX1` with a rotated output or input | scans `SBOX1` and rotates the result or the index (as the RFC does for the other three); the `FL` and `FLINV` functions and the P layer are XOR, AND, OR and fixed rotations |
+| ARIA | four 256-byte S-boxes, two types of substitution layer | scans each of `SB1` to `SB4` (the layer type is public: it follows the round number); the diffusion `A` is XOR of fixed byte positions |
+| SEED | `S0` and `S1`, 256 bytes each, and the `G` function built from them | scans both; the masks `m0` to `m3` of `G` are the RFC's |
+| Kuznyechik | the 256-byte `Pi` and, in the RFC's reference text, a table or a GF(2^8) multiplication by the coefficients of `L` | scans `Pi` and `Pi^-1`; `L` and `L^-1` are 128 by 128 bit matrices built in constant evaluation and applied with a mask per input bit: no log table, no secret-dependent branch (`gmul` runs at compile time only) |
+| Magma | eight 4-bit S-boxes `Pi_0` to `Pi_7` of 16 entries | `sbox::lookup_small` over each 16-entry box |
+| RC2 | the 256-byte `PITABLE`, in the key schedule, and `K[j & 63]`, indexed by data in the mixing rounds | scans `PITABLE`; the data-indexed `K` word is picked by a local masked scan of the 64 words |
+| CAST-128 | eight 256-word S-boxes, four of them per round function | scans the S-box (a 256-word scan per lookup, 16 rounds); the rotation amount of the round is a key-derived value applied with `rotate_left`, a hardware rotate by a variable amount |
+| RC5 | none; the rotation amounts are data (`x <<< (y & 31)`) | `rotate_left` by a variable amount, a single hardware instruction on x86-64 and AArch64, constant time there; **on a CPU without a constant-time rotate this is not constant time**, and the cipher is legacy, `full` only |
+| MGM | none; the multiplication in GF(2^n) | a fixed-count loop of n iterations that selects by mask, no branch on the bits; `ct::eq` for the tag |
+
+The key schedules are covered by the same rule: Camellia's, ARIA's and SEED's use the cipher's own S-boxes (scanned),
+Kuznyechik's uses the encryption function, RC2's mash step and CAST-128's `z` and `x` steps scan their tables. Intermediate
+values and the schedule are held in `ct::Secret`, wiped on drop (`tests/noleak.rs` lists each type).

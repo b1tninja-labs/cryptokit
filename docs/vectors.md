@@ -184,3 +184,21 @@ RFC 5933 are not used (the last needs GOST R 34.11-94).
 
 The Wycheproof manifest (`tests/data/wycheproof/manifest/other.tsv`) moves `aes_siv_cmac_test`, `aead_aes_siv_cmac_test` and
 `aes_gcm_siv_test` from `excluded` to `run`; `aes_xts_test` and `aes_eax_test` stay excluded.
+
+## Vector sets added with the block ciphers of round 8 (2026-12-19)
+
+Everything but the oracle sets is a published value read through `primarysource` (`docs/sources.md`, "Block ciphers of round 8").
+
+| Set | File or place | Cases | Source |
+|---|---|---|---|
+| Camellia | `tests/blockciphers.rs::rfc3713_appendix_a` | 3 (128, 192, 256-bit keys), both directions | RFC 3713 appendix A |
+| ARIA | `tests/blockciphers.rs::rfc5794_appendix_a` | 3, both directions | RFC 5794 appendix A |
+| SEED | `tests/blockciphers.rs::rfc4269_appendix_b`, `src/seed.rs` unit test | 4, both directions; the 32 round keys of B.1 | RFC 4269 appendix B |
+| Kuznyechik | `tests/blockciphers.rs::rfc7801_section_5_5`, unit tests in `src/kuznyechik.rs` | `S`, `R`, `L` and their inverses (5.1 to 5.3), `C1`, `C2`, `C8` and `K1` to `K10` (5.4), encryption and decryption (5.5) | RFC 7801 with errata 6928 and 9234 |
+| Magma | `tests/blockciphers.rs::rfc8891_appendix_a`, unit tests in `src/magma.rs` | `t`, `g`, the round keys, encryption and decryption (A.1 to A.5) | RFC 8891 appendix A |
+| MGM | `tests/blockciphers.rs::rfc9058_appendix_a` | 4 examples (A.1.1, A.1.2 over Kuznyechik and Magma, A.2.1, A.2.2), ciphertext and tag, plus the open round trip | RFC 9058 appendix A |
+| RC2 | `tests/blockciphers.rs::rfc2268_section_5` | 8, both directions, effective bits 63, 64, 128 and 129 among them | RFC 2268 section 5 |
+| CAST-128 | `tests/blockciphers.rs::rfc2144_appendix_b1`; the `#[ignore]` `rfc2144_appendix_b2_maintenance` | 3 (128, 80 and 40-bit keys); the 1 000 000-iteration maintenance test (run once, 55 s in release) | RFC 2144 B.1, B.2 |
+| CAST-128 padded keys | same test | 2 | **Oracle**: Python `cryptography` 46.0.7 over OpenSSL |
+| RC5-32/R/b | `tests/blockciphers.rs::rfc2040_section_9`, `rfc2040_two_block_cbc` | 27 single-block vectors and the CBC-Pad example as two-block CBC | RFC 2040 section 9 |
+| Camellia, SEED, CAST-128 in ECB, CBC, CTR, CMAC, GCM, CCM | `tests/data/oracle_blockciphers_modes.tsv` | 151 rows (100 over Camellia and SEED, 51 over CAST-128 where the modes apply) | **Oracle, not published** (see `docs/sources.md`): Python `cryptography` 46.0.7 over OpenSSL for ECB, CBC, CMAC; the rest built from its ECB |

@@ -71,6 +71,14 @@ struct Setup {
     outside_hmac: Hmac<OutsideHash>,
     des: cryptokit::des::Des,
     tdes: cryptokit::des::TripleDes,
+    camellia: cryptokit::camellia::Camellia,
+    aria: cryptokit::aria::Aria,
+    seed: cryptokit::seed::Seed,
+    kuznyechik: cryptokit::kuznyechik::Kuznyechik,
+    magma: cryptokit::magma::Magma,
+    rc2: cryptokit::rc2::Rc2,
+    cast128: cryptokit::cast128::Cast128,
+    rc5: cryptokit::rc5::Rc5,
 }
 
 /// SHA-256 reached through a `Hash` of a caller: the same digests, but not a hash of the module.
@@ -148,6 +156,14 @@ fn build() -> Setup {
         outside_hmac: Hmac::new(&KEY),
         des: cryptokit::des::Des::new(&KEY[..8]).unwrap(),
         tdes: cryptokit::des::TripleDes::new(&KEY[..24]).unwrap(),
+        camellia: cryptokit::camellia::Camellia::new(&KEY[..16]).unwrap(),
+        aria: cryptokit::aria::Aria::new(&KEY[..16]).unwrap(),
+        seed: cryptokit::seed::Seed::new(&KEY[..16]).unwrap(),
+        kuznyechik: cryptokit::kuznyechik::Kuznyechik::new(&KEY).unwrap(),
+        magma: cryptokit::magma::Magma::new(&KEY).unwrap(),
+        rc2: cryptokit::rc2::Rc2::new(&KEY[..16], 128).unwrap(),
+        cast128: cryptokit::cast128::Cast128::new(&KEY[..16]).unwrap(),
+        rc5: cryptokit::rc5::Rc5::new(&KEY[..16], 12).unwrap(),
     }
 }
 
@@ -353,6 +369,72 @@ fn des_and_triple_des_are_refused() {
         &mut data,
     ));
     refused(cryptokit::cmac::Cmac::new(&setup.tdes));
+}
+
+/// Camellia, ARIA, SEED, Kuznyechik, Magma, RC2, CAST-128, RC5 and MGM are not approved (SP 800-131A Rev. 2 names the AES
+/// and Triple DES only) and have no self-test here: a key is not made, a key made before the mode is entered panics in
+/// its block functions, and every mode over it returns the refusal.
+#[test]
+fn the_other_block_ciphers_and_mgm_are_refused() {
+    use cryptokit::blockcipher::BlockCipher;
+    let setup = enter();
+    macro_rules! refuse_ctor {
+        ($($e:expr),* $(,)?) => { $( refused($e); )* };
+    }
+    refuse_ctor!(
+        cryptokit::camellia::Camellia::new(&KEY[..16]),
+        cryptokit::aria::Aria::new(&KEY[..16]),
+        cryptokit::seed::Seed::new(&KEY[..16]),
+        cryptokit::kuznyechik::Kuznyechik::new(&KEY),
+        cryptokit::magma::Magma::new(&KEY),
+        cryptokit::rc2::Rc2::new(&KEY[..16], 128),
+        cryptokit::cast128::Cast128::new(&KEY[..16]),
+        cryptokit::rc5::Rc5::new(&KEY[..16], 12),
+    );
+    let mut b16 = [[1u8; 16]];
+    panics("Camellia", || setup.camellia.encrypt_blocks(&mut b16));
+    panics("Camellia decrypt", || {
+        setup.camellia.decrypt_blocks(&mut b16);
+    });
+    panics("ARIA", || setup.aria.encrypt_blocks(&mut b16));
+    panics("ARIA decrypt", || setup.aria.decrypt_blocks(&mut b16));
+    panics("SEED", || setup.seed.encrypt_blocks(&mut b16));
+    panics("SEED decrypt", || setup.seed.decrypt_blocks(&mut b16));
+    panics("Kuznyechik", || setup.kuznyechik.encrypt_blocks(&mut b16));
+    panics("Kuznyechik decrypt", || {
+        setup.kuznyechik.decrypt_blocks(&mut b16);
+    });
+    let mut b8 = [[1u8; 8]];
+    panics("Magma", || setup.magma.encrypt_blocks(&mut b8));
+    panics("Magma decrypt", || setup.magma.decrypt_blocks(&mut b8));
+    panics("RC2", || setup.rc2.encrypt_blocks(&mut b8));
+    panics("RC2 decrypt", || setup.rc2.decrypt_blocks(&mut b8));
+    panics("CAST-128", || setup.cast128.encrypt_blocks(&mut b8));
+    panics("CAST-128 decrypt", || setup.cast128.decrypt_blocks(&mut b8));
+    panics("RC5", || setup.rc5.encrypt_blocks(&mut b8));
+    panics("RC5 decrypt", || setup.rc5.decrypt_blocks(&mut b8));
+    // the modes ask the cipher first
+    let mut data = [0u8; 16];
+    refused(cryptokit::cbc::encrypt_in_place(
+        &setup.camellia,
+        &[0; 16],
+        &mut data,
+    ));
+    refused(cryptokit::cbc::decrypt_in_place(
+        &setup.magma,
+        &[0; 8],
+        &mut data,
+    ));
+    refused(cryptokit::ctr::apply_in_place(
+        &setup.aria,
+        &[0; 16],
+        128,
+        &mut data,
+    ));
+    refused(cryptokit::cmac::Cmac::new(&setup.seed));
+    refused(cryptokit::gcm::GcmWith::new(&setup.camellia));
+    refused(cryptokit::mgm::Mgm::new(&setup.kuznyechik));
+    refused(cryptokit::mgm::Mgm::new(&setup.magma));
 }
 
 /// CMAC, CCM and key wrap over AES are approved (SP 800-38B, SP 800-38C, SP 800-38F) and each runs its self-test; CTR and

@@ -121,6 +121,7 @@ the error state or, where marked "always", on every call in the mode:
 | `ed448::SecretKey::from_seed`, `sign`, `sign_with_context` | the same |
 | `md5::md5` and `Md5` `finalize` | always |
 | `des::Des` and `des::TripleDes` `encrypt_blocks`, `decrypt_blocks` (and so `encrypt_block`, `decrypt_block`) | always, also for a key made before the mode was entered |
+| `camellia::Camellia`, `aria::Aria`, `seed::Seed`, `kuznyechik::Kuznyechik`, `magma::Magma`, `rc2::Rc2`, `cast128::Cast128`, `rc5::Rc5`: `new` (returns `Error::Fips`), the block functions (panic) and so every mode over them; `mgm::Mgm::new`, `seal_detached`, `open_detached`; `gcm::GcmWith::new` over such a cipher | always; none is in SP 800-131A Rev. 2 and none has a self-test. Test: `tests/fips_mode.rs::the_other_block_ciphers_and_mgm_are_refused` |
 | `chacha::chacha20_block`, `Poly1305::new`, `Poly1305::finalize`, `poly1305`, `poly1305_key_gen` | always |
 | `x25519::x25519`, `x25519::SecretKey::public_key` | always |
 | `rsa::RsaPrivateKey::decrypt_pkcs1_v15_fixed` | always |
