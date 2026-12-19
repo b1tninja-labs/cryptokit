@@ -63,6 +63,35 @@ The new secret-holding types are in `tests/noleak.rs` (Debug and error cases, wi
 asserted in the unit tests of `src/xcbc.rs`. Not checked: the compiled code (no disassembly), and the timing of any of the
 new modes (they are not in `tests/timing.rs`).
 
+## Round 10: `umac`, `ascon`, `blake3`, `xaes` (2026-12-19)
+
+Read in full against the questions below. What each branch site is:
+
+* `umac`: key and tag-length checks, the nonce length (1 to 16, public), the message length (the chunk count, whether the
+  message is at most 1024 octets so that L2-HASH is skipped, whether L2-HASH switches to the 128-bit prime at `2^17`
+  octets, the padding of the last chunk), loops over those lengths, and `?`. The POLY range test of RFC 4418 section 6.6
+  (`m >= maxwordrange`) is not a branch: all three updates of the polynomial are computed and a mask built from the
+  borrow of `m - maxwordrange` picks one. The reductions modulo `2^64 - 59`, `2^128 - 159` and `2^36 - 5` are folds of
+  the high part into the low part and one subtraction chosen by a mask from the borrow (`ct::select_u64`, a masked
+  `u128`). The NH products are `u64` multiplications of key words with message words (`wrapping_mul` of two values below
+  `2^32`); their constant time is the multiplier's, as for GHASH, and the limit is not tested. The pad index of a 4- or
+  8-octet tag comes from the last octet of the nonce, which is public. The one `ct::eq` is the tag. The derived keys and
+  the intermediates (the L1 output, the L2 output, the pad, the padded last chunk) are in guards; a guard-count test
+  in `src/umac.rs` asserts them.
+* `ascon`: the `decrypt` flag (public), the lengths and the block counts, `?`. The permutation is XOR, AND, NOT and
+  rotation on the five words, with the S-box as the formula of SP 800-232 equation 7 (no table); the padding bit is
+  placed by a byte index that is the length of the last block (public). The one `ct::eq` is the tag. The failed-open
+  path re-encrypts the buffer (a branch on the verdict, which the caller learns anyway). The state, the key words, the
+  masked nonce, the rate bytes and the tag are in guards; the buffered input of a sponge is too.
+* `blake3`: lengths and block and chunk counters (public), the tree shape (a function of the length), `?`. The compression
+  function is add, rotate and XOR. The key, chaining values, the pending block, the stack and the root output are in
+  guards. No `ct::eq`: the module computes a hash or a keyed hash, and a keyed hash is compared by the caller with
+  `ct::eq`.
+* `xaes`: the nonce length, the FIPS gate, and the doubling of `L` which is a shift with a masked XOR of `0x87`. The
+  derived AES-256-GCM key is built, used and wiped inside each call.
+
+Not checked: the compiled code, and the timing of any of them (not in `tests/timing.rs`).
+
 ## Findings
 
 R1 (the TLS 1.3 receiver) and R4 (engine residue) are about code that did not move.
@@ -895,6 +924,10 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/x25519.rs` | secret | 4 | 0 |
 | `src/x448.rs` | secret | 4 | 0 |
 | `src/xmss.rs` | secret | 62 | 1 |
+| `src/umac.rs` | secret | 30 | 1 |
+| `src/ascon.rs` | secret | 32 | 1 |
+| `src/blake3.rs` | secret | 13 | 0 |
+| `src/xaes.rs` | secret | 13 | 0 |
 
 ### Review of the policy change (2026-12-16)
 

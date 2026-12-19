@@ -29,6 +29,10 @@ Block cipher modes are generic over `cryptokit::blockcipher::BlockCipher` (AES; 
 `docs/notes/cipher.md`). RC4 is not built: its algorithm is in no source this project
 can read (`docs/notes/cipher.md`).
 
+Round 10 adds `umac` (UMAC-32/64/96/128, RFC 4418, over AES), `ascon` (Ascon-Hash256, XOF128, CXOF128 and AEAD128, SP 800-232),
+`blake3` (hash, keyed hash, derive-key, XOF) and `xaes` (XAES-256-GCM, C2SP): each its own feature, in `default` and `full`,
+refused by the FIPS mode (`docs/notes/round10-umac-ascon-blake3-xaes.md`). The Ascon AEAD has no published vector in this tree.
+
 ## Policy
 
 cryptokit is an implementation, not a preference: a primitive accepts what a published protocol uses (a 512-bit RSA key

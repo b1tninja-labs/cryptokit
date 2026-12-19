@@ -245,18 +245,26 @@ pub mod streebog;
 #[cfg(feature = "streebog")]
 #[rustfmt::skip]
 mod streebog_tables;
+#[cfg(feature = "ascon")]
+pub mod ascon;
+#[cfg(feature = "blake3")]
+pub mod blake3;
 #[cfg(feature = "sp80056c")]
 pub mod sp80056c;
 #[cfg(any(feature = "kerberos", feature = "ntlm", feature = "rdpsec"))]
 pub mod streamcipher;
 #[cfg(feature = "tlsprf")]
 pub mod tlsprf;
+#[cfg(feature = "umac")]
+pub mod umac;
 #[cfg(feature = "ecc")]
 mod weier;
 #[cfg(feature = "x25519")]
 pub mod x25519;
 #[cfg(feature = "x448")]
 pub mod x448;
+#[cfg(feature = "xaes")]
+pub mod xaes;
 #[cfg(feature = "xcbc")]
 pub mod xcbc;
 #[cfg(feature = "xmss")]

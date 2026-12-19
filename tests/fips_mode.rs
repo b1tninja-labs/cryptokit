@@ -1692,3 +1692,26 @@ fn gost_symmetric_and_kerberos_camellia_are_refused() {
         b"m",
     ));
 }
+
+/// UMAC, Ascon, BLAKE3 and XAES-256-GCM (round 10) in the mode. UMAC, BLAKE3 and XAES-256-GCM are in no NIST publication.
+/// Ascon is in SP 800-232, but SP 800-232 has no example to build a known-answer self-test from, so this module refuses
+/// it with a message that says so (the same rule as the SHA-3 based functions and the derivations).
+#[test]
+fn umac_ascon_blake3_and_xaes_are_refused_in_the_mode() {
+    use cryptokit::ascon::{AsconAead128, AsconCxof128, AsconHash256, AsconXof128};
+    use cryptokit::blake3::Blake3;
+    use cryptokit::umac::Umac;
+    use cryptokit::xaes::Xaes256Gcm;
+
+    let _ = enter();
+    refused(Umac::new(&KEY[..16], 8).map(|_| ()));
+    refused(AsconAead128::new(&KEY[..16], 16).map(|_| ()));
+    refused(AsconAead128::new_with_nonce_masking(&KEY, 16).map(|_| ()));
+    refused(Xaes256Gcm::new(&KEY).map(|_| ()));
+    panics("ascon-hash256", AsconHash256::new);
+    panics("ascon-xof128", AsconXof128::new);
+    panics("ascon-cxof128", || AsconCxof128::new(b"custom"));
+    panics("blake3", Blake3::new);
+    panics("blake3 keyed", || Blake3::new_keyed(&KEY));
+    panics("blake3 derive_key", || Blake3::new_derive_key(b"context"));
+}

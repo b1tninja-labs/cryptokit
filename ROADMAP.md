@@ -213,7 +213,11 @@ Not built, nothing served: X-Wing, `sntrup761x25519-sha512`, `MLKEM512X25519`, `
 | [ok] | `ntlm.v1_v2`: the one-way functions, responses, session and key exchange keys, signing and sealing keys, MAC (feature `ntlm`, legacy) | MS-NLMP 3.3, 3.4, 4.2 | `tests/ntlm.rs::v2_values_and_wrap_ex` |
 | [ok] | `rdp.standard_security`: the session keys, MAC, key update and the FIPS variant (feature `rdpsec`, legacy) | MS-RDPBCGR 5.3.5, 5.3.6, 5.3.7 | `tests/rdpsec.rs::non_fips_keys_mac_and_update` |
 | [ok] | `policy.round8`: the new `Alg` variants, the memory knobs and the FIPS profile refusals | `docs/notes/policy.md` | `tests/fips_mode.rs::scrypt_argon2_sp80056c_pkcs12_pbes_and_the_legacy_protocols_in_the_mode` |
-| [open] | `hash.ascon`: Ascon-Hash256, XOF128, CXOF128 and AEAD128 (the served text of SP 800-232 loses its symbols) | SP 800-232 | `tests/round8_open.rs::ascon` |
+| [ok] | `hash.ascon`: Ascon-Hash256, XOF128, CXOF128 and the permutation, against Table 12 (post-initialization states), Table 6 (S-box) and a bit-string transcription of the pseudocode; the AEAD likewise (round 10; the SP has no example input and output) | SP 800-232 Tables 5, 6, 12, 14, equations 7 to 12, Algorithms 1 to 4 | `src/ascon.rs::initialization_matches_table_12` |
+| [open] | `aead.ascon_vectors`: Ascon-AEAD128 against published vectors (Wycheproof `ascon_sp800_232_aead128_test.json`, 252 cases, is in the pin and not vendored) | Wycheproof pin | `tests/ascon.rs::wycheproof_ascon_sp800_232_aead128` |
+| [ok] | `mac.umac`: UMAC-32/64/96/128 (RFC 4418): every row of the appendix, the errata-corrected `a*2^25` row, the derived keys and layer outputs | RFC 4418 sections 3 to 5 and the appendix, errata 3507 | `tests/umac.rs::rfc_4418_appendix_rows_up_to_a_megabyte` |
+| [ok] | `hash.blake3`: BLAKE3 hash, keyed hash, derive-key and the XOF, against the specification's traces and a 84-row oracle table | C2SP BLAKE3 at 09f3e51 | `tests/blake3.rs::oracle_table_all_modes_and_lengths` |
+| [ok] | `aead.xaes256gcm`: XAES-256-GCM, the two worked examples and the 10 000- and 1 000 000-iteration accumulated hashes | C2SP XAES-256-GCM at 09f3e51 | `tests/xaes.rs::the_two_worked_examples` |
 
 ## Open decisions for the owner
 

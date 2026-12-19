@@ -949,6 +949,30 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         "the CMAC key (cipher and subkeys) of S2V",
     ),
     (
+        "umac.rs",
+        "Umac",
+        Class::Secret,
+        "the L1, L2 and L3 keys and the AES key of the pad derived from a UMAC key",
+    ),
+    (
+        "ascon.rs",
+        "AsconAead128",
+        Class::Secret,
+        "the Ascon-AEAD128 key and the nonce-masking key",
+    ),
+    (
+        "blake3.rs",
+        "Blake3",
+        Class::Secret,
+        "the BLAKE3 key words, the chunk state, the chaining-value stack",
+    ),
+    (
+        "xaes.rs",
+        "Xaes256Gcm",
+        Class::Secret,
+        "the AES-256 key and the CMAC subkey K1 of an XAES-256-GCM key",
+    ),
+    (
         "siv.rs",
         "Siv",
         Class::Secret,
@@ -1370,6 +1394,27 @@ fn primitives(cov: &mut Coverage) {
         assert_error_clean("AesOcb::new", &e, &[("key24", &k24)]);
         let e = cryptokit::gcmsiv::AesGcmSiv::new(&k24).unwrap_err();
         assert_error_clean("AesGcmSiv::new", &e, &[("key24", &k24)]);
+        // UMAC, Ascon, BLAKE3 and XAES-256-GCM (round 10): none prints its key, and their errors name the rule
+        let um = cryptokit::umac::Umac::new(&k16, 8).unwrap();
+        assert_debug_clean("Umac", &um, &s16);
+        cov.hit("umac.rs", "Umac");
+        let e = cryptokit::umac::Umac::new(&k24[..7], 8).unwrap_err();
+        assert_error_clean("Umac::new", &e, &[("key24", &k24)]);
+        let asc = cryptokit::ascon::AsconAead128::new(&k16, 16).unwrap();
+        assert_debug_clean("AsconAead128", &asc, &s16);
+        let asc_m = cryptokit::ascon::AsconAead128::new_with_nonce_masking(&k32, 16).unwrap();
+        assert_debug_clean("AsconAead128 (masked)", &asc_m, &s32);
+        cov.hit("ascon.rs", "AsconAead128");
+        let e = cryptokit::ascon::AsconAead128::new(&k24, 16).unwrap_err();
+        assert_error_clean("AsconAead128::new", &e, &[("key24", &k24)]);
+        let b3 = cryptokit::blake3::Blake3::new_keyed(k32[..].try_into().unwrap());
+        assert_debug_clean("Blake3", &b3, &s32);
+        cov.hit("blake3.rs", "Blake3");
+        let xa = cryptokit::xaes::Xaes256Gcm::new(&k32).unwrap();
+        assert_debug_clean("Xaes256Gcm", &xa, &s32);
+        cov.hit("xaes.rs", "Xaes256Gcm");
+        let e = cryptokit::xaes::Xaes256Gcm::new(&k24).unwrap_err();
+        assert_error_clean("Xaes256Gcm::new", &e, &[("key24", &k24)]);
     }
 
     // Bad key lengths give a fixed-string error.
@@ -2158,6 +2203,10 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("xcbc.rs", "Xcbc", Via("ct.rs", "Secret")),
     ("xcbc.rs", "XcbcStream", Via("ct.rs", "Secret")),
     ("ocb.rs", "AesOcb", ViaGeneric("ct.rs", "Secret")),
+    ("umac.rs", "Umac", ViaGeneric("ct.rs", "Secret")),
+    ("ascon.rs", "AsconAead128", Via("ct.rs", "Secret")),
+    ("blake3.rs", "Blake3", Via("ct.rs", "Secret")),
+    ("xaes.rs", "Xaes256Gcm", Via("ct.rs", "Secret")),
     ("siv.rs", "S2v", ViaGeneric("ct.rs", "Secret")),
     ("gcmsiv.rs", "Polyval", Own),
     ("des.rs", "Des", Via("ct.rs", "Secret")),

@@ -1,11 +1,8 @@
 //! Stubs for the round-8 obligations that are not built (`ROADMAP.md`, `docs/notes/kdf-round8.md`). Each is `#[ignore]`d
 //! until its row is built; none is to be deleted.
 
-#[test]
-#[ignore = "Ascon (SP 800-232): the served text renders its mathematical symbols as replacement characters; not built"]
-fn ascon() {
-    unimplemented!("Ascon-Hash256, Ascon-XOF128, Ascon-CXOF128, Ascon-AEAD128");
-}
+// `ascon` was built in round 10 (`src/ascon.rs`, `tests/ascon.rs`): the SP 800-232 text is readable; the row moved to
+// `src/ascon.rs::initialization_matches_table_12` and the missing AEAD vectors have their own stub in `tests/ascon.rs`.
 
 /// RFC 6803, built in round 9 (`src/kerberos_camellia.rs`, feature `kerberos-camellia`): the full vectors are in
 /// `tests/kerberos_camellia.rs`; this is the first string-to-key sample of section 10.

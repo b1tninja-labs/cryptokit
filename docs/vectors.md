@@ -274,3 +274,15 @@ Wycheproof has no GOST or Camellia-Kerberos file.
 | `KDF_ONE_STEP` | RFC 7518 appendix C | published |
 | `KDF_TWO_STEP`, `TLS12_PRF`, `IKE_PRF_PLUS` | no published vector found; computed with Python `hmac`/`hashlib` from the specifications (SP 800-56C 5.1 with SP 800-108 4.1; RFC 5246 section 5; RFC 7296 section 2.13) | **independent computation, not a published vector** |
 | `DSA_VERIFY` | RFC 6979 appendix A.2.2 (2048/256, SHA-256, "sample") | published |
+
+## UMAC, Ascon, BLAKE3 and XAES-256-GCM (round 10, 2026-12-19)
+
+| File or set | What | Source |
+|---|---|---|
+| `tests/umac.rs` | RFC 4418 appendix: the eight messages (empty, `abc` x 1, 3, 500, 1000, 32768, 1 MiB, and `a` x 2^25) for UMAC-32, UMAC-64 and UMAC-96, with the `a` x 2^25 row after errata 3507 (85EE5CAE, FACA46F856E9B45F, A621C2457C0012E64F3FDAE9) | RFC 4418 appendix, copied by hand; the corrected row from `rfc_errata` |
+| `src/umac.rs` unit tests | the appendix's derived keys (K_1 to K_5, K_256, k64, the L3 keys, K2) and the layer outputs of `abc` x 500 (L1, L2, L3 per iteration, UHASH `05F86309DF9AD858`, pad `D13745D4304F1842`); POLY at and around `maxwordrange` and L2 over every tail length past 2^17 octets against a transcription | RFC 4418 appendix; the transcriptions are our own code, written from the RFC's text with `%` and double-and-add |
+| `src/ascon.rs` unit tests | the S-box formula against Table 6 (all 32 inputs); `Ascon-p[12](IV || 0)` against Table 12 for Hash256, XOF128 and CXOF128; the IVs against the Appendix B byte construction; hash, XOF, CXOF and AEAD against a bit-string transcription of the pseudocode over many lengths | SP 800-232 tables 6, 12, 14, appendix B; the transcription is our own. **Not a published vector for the AEAD or a digest** |
+| `tests/ascon.rs` | interface checks: tag lengths 1 to 16, truncation as a prefix, nonce masking as the plain mode with a masked nonce, tamper and length refusals, policy; one `#[ignore]` stub for the Wycheproof file | the stub names `ascon_sp800_232_aead128_test.json`, in `UPSTREAM.tsv`, not vendored |
+| `src/blake3.rs` unit tests | the single-block trace ("IETF": the compression output and the hash) and the keyed two-chunk trace (block chaining values, the root parent output, the final hash 34afab3d...) | C2SP BLAKE3 appendix traces |
+| `tests/data/blake3_oracle.tsv`, `tests/blake3.rs` | 28 lengths x {hash, keyed, derive-key} x 131 output octets (84 rows); the input is `i % 251`, the key `cryptokit BLAKE3 oracle key 0123`, the context `cryptokit BLAKE3 oracle context 2026` | **our own oracle**: python `blake3` 1.0.8 (the reference library); not a published vector |
+| `tests/xaes.rs` | the two single vectors of the C2SP text (K = 0x01..., K = 0x03... with the AAD `c2sp.org/XAES-256-GCM`), the accumulated hash after 10 000 iterations (e6b9edf2...1939) and after 1 000 000 (2163ae14...ab15), with SHAKE-128 as the random generator | C2SP XAES-256-GCM test vectors |

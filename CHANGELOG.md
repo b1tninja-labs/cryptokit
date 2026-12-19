@@ -36,6 +36,22 @@
   `kerberos::{aes_sha1_string_to_key_under_policy, aes_sha2_string_to_key_under_policy}` and
   `kerberos_camellia::string_to_key_under_policy`, which refuse a hostile four-octet iteration parameter before the PBKDF2.
 
+- **UMAC, Ascon, BLAKE3 and XAES-256-GCM** (round 10; features `umac` (needs `aes`), `ascon`, `blake3` and `xaes` (needs `aes`
+  and `gcm`), all in `default` and `full`; none in `fips-mode`). `umac`: UMAC-32, -64, -96 and -128 of RFC 4418 (NH, the two
+  POLY layers with the 128-bit prime past 2^17 octets of L1 output, the inner-product L3, the KDF and the pad derivation), with
+  the whole appendix and errata 3507's corrected `'a' x 2^25` row. `ascon`: Ascon-Hash256, XOF128, CXOF128 and AEAD128 of
+  SP 800-232, with the nonce-masking option and tags of 1 to 16 octets; the text is readable (earlier rounds called it
+  unreadable) but has no example input and output, so the permutation is checked against Tables 6 and 12, and the algorithms
+  against a bit-string transcription of the pseudocode; **the AEAD has no published vector here** and the Wycheproof file is not
+  vendored (an `#[ignore]` stub keeps the row open). `blake3`: hash, keyed hash, derive-key and the seekable XOF (C2SP
+  specification traces and an 84-row oracle table from the python `blake3` package, labelled as an oracle). `xaes`:
+  XAES-256-GCM (C2SP: the two vectors and both accumulated hashes). `policy`: `Alg::Umac`, `Alg::Ascon`, `Alg::Blake3`;
+  `Policy::FIPS` leaves out UMAC and BLAKE3, `Policy::CNSA2` omits all three; the FIPS mode refuses all four (Ascon because it
+  has no known-answer self-test). Hand-made mutations are in `docs/notes/round10-umac-ascon-blake3-xaes.md`. Not built, with the
+  queries tried: RC4, SM2/SM3/SM4, XChaCha20, AES-XTS, Blowfish, Twofish, Serpent, IDEA, RIPEMD-160, Whirlpool, Tiger,
+  Kalyna, the OpenSSH ChaCha20 layout and sntrup761 (`docs/notes/protocol-coverage.md`). Side-channel limit of UMAC: the NH
+  products are `u64` multiplications of key words, constant time on x86-64 and AArch64 and not on every small core.
+
 - **GOST, the older generation, and the GOST symmetric protocols** (round 9; features `gost28147`, `gost341194` and `gostsym`,
   in `default` and `full`; `kerberos-camellia` in `full` only, as `kerberos`). `gost28147`: GOST 28147-89 (RFC 5830) as a
   `BlockCipher` with the eight S-box sets of RFC 4357 section 11 (constant time: `sbox::lookup_small` over the 4-bit boxes),

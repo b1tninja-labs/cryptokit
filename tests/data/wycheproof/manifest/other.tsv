@@ -41,7 +41,7 @@ aria_wrap_test.json	excluded	the algorithm is not implemented
 ascon128_test.json	excluded	the algorithm is not implemented
 ascon128a_test.json	excluded	the algorithm is not implemented
 ascon80pq_test.json	excluded	the algorithm is not implemented
-ascon_sp800_232_aead128_test.json	excluded	the algorithm is not implemented
+ascon_sp800_232_aead128_test.json	excluded	Ascon-AEAD128 is implemented (src/ascon.rs, round 10) but this file is not vendored in the tree; tests/ascon.rs::wycheproof_ascon_sp800_232_aead128 is the ignored stub (docs/notes/round10-umac-ascon-blake3-xaes.md)
 bls_hash_to_g2_test.json	excluded	the algorithm is not implemented
 bls_sig_g2_aggregate_verify_test.json	excluded	the algorithm is not implemented
 bls_sig_g2_basic_verify_test.json	excluded	the algorithm is not implemented

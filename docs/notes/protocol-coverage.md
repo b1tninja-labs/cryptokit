@@ -88,9 +88,9 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | built (2026-12-19) | Streebog (GOST R 34.11-2012, 256 and 512) | DNSSEC DS 5, TLS GOST (RFC 9189, RFC 9367), IKEv2 `PRF_HMAC_STREEBOG_512` (RFC 9385), X.509 | RFC 6986 | ok | medium | `streebog`: all RFC 6986 vectors; the S-box and `L` are applied without a secret-indexed table, so it is slow (about 1.5 MB/s, `docs/notes/gost.md`). |
 | built (2026-12-19) | GOST R 34.11-94 and the 28147-89 cipher it needs | DNSSEC 12 and DS 3, old TLS/X.509 GOST | RFC 5831, RFC 5830, parameters in RFC 4357 | ok | medium | Deprecated. `gost341194`, `gost28147` (round 9): RFC 5831 7.3, RFC 9189 A.2, RFC 5933. |
 | missing | BLAKE2b, BLAKE2s (keyed too) | Argon2 (RFC 9106), Noise-style protocols (unchecked) | RFC 7693 | ok | small | Prerequisite of Argon2. |
-| missing | BLAKE3 | no protocol found in the RFCs (one non-normative mention in RFC 9415) | none | NONE | | Out unless a protocol is named. |
+| built (2026-12-19, round 10) | BLAKE3 | no protocol found in the RFCs (one non-normative mention in RFC 9415) | C2SP `BLAKE3@09f3e51` (`c2sp`, served) | ok | medium | `blake3`: the specification's two traces and an 84-row oracle table from the python package (an oracle, not a source). Not approved; refused in the FIPS mode. |
 | missing | cSHAKE, KMAC, TupleHash, ParallelHash | SP 800-56C/108 KMAC KDFs, X.509/CMS KMAC (RFC number not checked) | SP 800-185 (`nist`) | ok | small | Reuse `sha3` sponge. |
-| missing | Ascon-Hash256, Ascon-XOF128, Ascon-AEAD128 | TLS registry cipher suite `TLS_AES_128_CCM_ASCONHASH256` (0x00,0x71) cites SP 800-232 | SP 800-232 (`nist`) | ok | medium | Low protocol use; do after the rest of the AEADs. |
+| built (2026-12-19, round 10) | Ascon-Hash256, Ascon-XOF128, Ascon-CXOF128, Ascon-AEAD128 | TLS registry cipher suite `TLS_AES_128_CCM_ASCONHASH256` (0x00,0x71) cites SP 800-232 | SP 800-232 (`nist`) | ok | medium | Low protocol use; do after the rest of the AEADs. |
 | built (2026-12-19) | CRC-32 (not cryptographic) | NTLM signing without extended session security (MS-NLMP section 3.4.4.1), Kerberos checksums | `openspecs` names it; the polynomial was not read | partial | small | Not a cryptographic primitive; owner decision whether it belongs here (`rdpkit` has a copy). `crc32` (2026-12-19): reflected 0xedb88320, `update` for streaming; used by `ntlm`. Not a cryptographic primitive; kept because NTLM signing needs it. |
 
 ## MACs
@@ -102,12 +102,12 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | built | AES-CMAC (and CMAC over 3DES, Camellia) | IKE `AUTH_AES_CMAC_96` and `PRF_AES128_CMAC`, Kerberos Camellia (RFC 6803), SP 800-108 CMAC KDF | SP 800-38B, RFC 4493 (`nist`, `rfc`) | ok | small | `cmac` (2026-12-18): AES and Triple DES, truncated tags, `aes_cmac_prf_128`; any other 128- or 64-bit cipher with a `BlockCipher` impl; Camellia, ARIA, SEED, Kuznyechik, Magma, RC2, CAST-128 and RC5 have one since round 8 (CMAC over Camellia and SEED against oracle data, `tests/data/oracle_blockciphers_modes.tsv`). |
 | missing | GMAC (GCM with empty plaintext; reachable but not named or tested) | IKE `AUTH_AES_*_GMAC`, `ENCR_NULL_AUTH_AES_GMAC`, ESP/AH (RFC 4543) | SP 800-38D, RFC 4543 | ok | small | Reachable through `gcm` with empty data; no named API and no test. Not verified that nothing refuses empty input. |
 | missing | AES-XCBC-MAC-96, AES-XCBC-PRF-128 | IKE (`AUTH_AES_XCBC_96`, `PRF_AES128_XCBC`) | RFC 3566, RFC 4434 | ok | small | `aes`. |
-| missing | UMAC-32/64/96/128 | SSH (`umac-*` names not verified: no SSH registry served) | RFC 4418 | ok | medium | RFC 4418 section 1 says no intellectual property claims are made by the authors (read); not a clearance. |
+| missing | UMAC-32/64/96/128 | SSH (`umac-*` names not verified: no SSH registry served) | RFC 4418 | ok | medium | `umac` (round 10): the whole RFC 4418 appendix and errata 3507. RFC 4418 section 1 says no intellectual property claims are made by the authors and its Intellectual Property section is the IETF's standard no-position statement (both read); neither is a clearance. |
 | progress (2026-12-19) | GOST MACs: CTR-OMAC (TLS), `HMAC_GOSTR3411` | TLS GOST (RFC 9189), IKE (RFC 9385) | RFC 9189, RFC 7836, RFC 9385 | ok | small | `HMAC_GOSTR3411_2012_256/512` is `Hmac<Streebog256/512>`, with the RFC 7836 appendix B vectors, the TLS PRF and IKEv2 `prf+` over it. Round 9 built **CTR-OMAC (with `TLSTREE` and `CTR-ACPKM`), `OMAC-ACPKM-Master`, KExp15, KExp28147 and CNT-IMIT** (`gostsym`, `gost28147`), against RFC 9189 appendix A and RFC 8645 appendix A. |
 
 | built | GMAC (GCM with empty plaintext; reachable but not named or tested) | IKE `AUTH_AES_*_GMAC`, `ENCR_NULL_AUTH_AES_GMAC`, ESP/AH (RFC 4543) | SP 800-38D, RFC 4543 | ok | small | `gcm::Gmac` and `gmac_nonce` (2026-12-19); Wycheproof `aes_gmac` through the named API; RFC 4543 vectors not served. |
 | built | AES-XCBC-MAC-96, AES-XCBC-PRF-128 | IKE (`AUTH_AES_XCBC_96`, `PRF_AES128_XCBC`) | RFC 3566, RFC 4434 | ok | small | `xcbc` (2026-12-19): RFC 3566 4.6 cases 1 to 7, RFC 4434 vectors. |
-| missing | UMAC-32/64/96/128 | SSH (`umac-*` names not verified: no SSH registry served) | RFC 4418 | ok | medium | Not started (2026-12-19): the sub-agent ran out of time. RFC 4418 is served. |
+| built (2026-12-19, round 10) | UMAC-32/64/96/128 | SSH (`umac-*` names not verified: no SSH registry served) | RFC 4418 | ok | medium | See the row above and `docs/notes/round10-umac-ascon-blake3-xaes.md`. |
 | missing | GOST MACs: CTR-OMAC (TLS), `HMAC_GOSTR3411` | TLS GOST (RFC 9189), IKE (RFC 9385) | RFC 9189, RFC 7836, RFC 9385 | ok | small | After Streebog and Kuznyechik. |
 | missing | DES-MAC, KPDK-MD5 | IKE `AUTH_DES_MAC`, `AUTH_KPDK_MD5` (deprecated, reference "UNSPECIFIED") | IKEv2 registry | NONE | | Only DES-MAC is derivable once DES exists; no text. |
 
@@ -128,7 +128,7 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | built | AES-CTS (CBC with ciphertext stealing) | Kerberos AES (RFC 3962, RFC 8009) | RFC 8009 abstract names it; RFC 3962 (`rfc`), SP 800-38A addendum (`nist`) | ok | small | `cts` (2026-12-18): CBC-CS1, CS2 and CS3 over any block cipher; `cs3_next_iv` for Kerberos. |
 | missing | AES-XTS | disk encryption; IKE ID 22 is "Reserved for IEEE P1619 XTS-AES" | SP 800-38E | ok | small | Not built (2026-12-19): SP 800-38E does not state the algorithm and IEEE 1619 is not served. |
 | built | AES-ECB, CFB, OFB as named modes | OpenPGP, legacy (not opened) | SP 800-38A | ok | small | `ecb`, `cfb` (1, 8, 128), `ofb` (2026-12-19), SP 800-38A F.1 to F.4. |
-| missing | XChaCha20-Poly1305 | libsodium-style protocols; no RFC | none (`rfc_search` found nothing; the stored drafts do not include it) | NONE | small | Skipped 2026-12-19: `draft_search` found no draft; nothing to read. |
+| missing | XChaCha20-Poly1305 | libsodium-style protocols; no RFC | none (`rfc_search` found nothing; the stored drafts do not include it) | NONE | small | Skipped 2026-12-19: `draft_search` found no draft; nothing to read. Tried again in round 10 (last section): still not served. XAES-256-GCM (C2SP) was built instead as the extended-nonce AEAD that is served. |
 | missing | ChaCha20-Poly1305 as SSH uses it (`chacha20-poly1305@openssh.com`, two keys, 64-bit sequence nonce) | SSH | OpenSSH `PROTOCOL.chacha20poly1305`, not served | NONE | small | Skipped 2026-12-19: the OpenSSH text is not served. |
 | built | DES (open row `cipher.des`) | NTLM/LM, Kerberos DES (RFC 3961, RFC 6649 deprecates), IKE ID 2, RDP, ESP RFC 2405 | FIPS 46-3 (`nist`, withdrawn) | ok | medium | `des` (2026-12-18, legacy: in `full`, never in `default`): bitsliced, constant time, slow for one block; no parity, weak-key or block-count check; refused in the FIPS mode. |
 | built | 3DES (EDE) | TLS `*_3DES_EDE_CBC_SHA`, SSH `3des-cbc`, IKE ID 3, Kerberos des3, RDP FIPS mode, CMS, PKCS #12 | SP 800-67 rev 2 (`nist`, withdrawn), RFC 2451 | ok | small once DES exists | `des::TripleDes` (2026-12-18): 16 or 24 octet keys; CBC, CTR and CMAC over it. |
@@ -295,7 +295,7 @@ Few could. What the served texts say:
 
 Not served (so rows marked `NONE` or `partial` above cannot be built under invariant 3): the RC4 algorithm; SM2, SM3,
 SM4 (GB/T 32905, 32907, 32918; GM/T 0003); RIPEMD-160 and Whirlpool (ISO/IEC 10118-3); Blowfish, Twofish, Serpent,
-IDEA, Tiger; BLAKE3; XChaCha20; SEC 2 (secp160r1, secp160r2, secp160k1, secp192k1, secp224k1; sect163, sect193, sect239), FIPS 186-4 (K-163, B-163); FIPS 186-4; FIPS 206, 207;
+IDEA, Tiger; XChaCha20; SEC 2 (secp160r1, secp160r2, secp160k1, secp192k1, secp224k1; sect163, sect193, sect239), FIPS 186-4 (K-163, B-163); FIPS 186-4; FIPS 206, 207;
 the OpenSSH protocol files; every Internet-Draft except the eleven stored (one is a CNSA 2.0 TLS profile; none defines a primitive): X-Wing, the SSH and TLS
 hybrid drafts, `draft-ietf-tls-mlkem`, IKEv2 ML-KEM, composite and MTL ML-DSA, SLH-DSA in TLS; Streebog-style
 test-vector sets (RFCs carry some).
@@ -327,3 +327,37 @@ Not checked:
 Still not built from this note's rows: ParallelHash, scrypt, Argon2 (needs the BLAKE2b that now exists), SP 800-56C
 one-step and two-step KDFs, the Kerberos functions, PKCS #12 derivation, `HKDF-Expand-Label` (a protocol's), `bcrypt_pbkdf`
 (Blowfish not served), and every `NONE` row.
+
+## Round 10: the unserved algorithms tried again (2026-12-19)
+
+The corpora served on this date (`primarysource_collections`): bluetooth, c2sp, can, card, chm, cimschema, dotnet, draft,
+dwarf, ecma, elf, fido, gm, iana, iec, ieee802, info, iso, itu, man, msdocs, msos, nist, oid, openspecs, plan9, posix, rfc,
+sae, sysvabi, tcg, tianocore, truststore, uefi, usb, virtio, w3c. The `gm` corpus is General Motors diagnostics (as
+noted above), not GM/T.
+
+**Found and built:** Ascon (`nist`, `sp800-232`: readable; the earlier note that its symbols are lost was wrong for the
+tables, equations and hexadecimal constants, which are what the build needs), BLAKE3 (`c2sp`, `BLAKE3@09f3e51`, with two
+worked traces), XAES-256-GCM (`c2sp`, `XAES-256-GCM@09f3e51`, with vectors), UMAC (RFC 4418, already served).
+
+**Found, not built:** RFC 4503 (Rabbit stream cipher, `rfc`) turned up in an RC4 search; it is a stream cipher with an
+algorithm description and vectors, not on the owner's list and no protocol in this tree uses it. RFC 9941 (SSH
+`sntrup761x25519-sha512`) is served but only cites NTRU Prime for the KEM; RFC 9958 and RFC 10042 mention sntrup761.
+SP 800-38E (XTS) is served and defers the algorithm to IEEE 1619.
+
+**Not found (queries and corpora; "none" means no section matched, or matches were incidental):**
+
+| Algorithm | Queries tried | Corpora | Result |
+|---|---|---|---|
+| RC4 | "RC4", "ARC4", "mod 256", key-scheduling and PRGA phrases; `rfc_grep` of RFC 4345, 6229, 7465 | rfc, openspecs, plan9, man, dotnet, chm, ecma, tianocore, nist, posix | RFC 6229 has vectors only; MS-NLMP, MS-SPNG and MS-RDPBCGR cite RC4; plan9 `rc4(2)` is an API page; the tianocore CryptoPkg readme lists `Arc4`; nothing states the algorithm |
+| SM3, SM4, SM2 | "SM3 compression", "SM4 S-box", "SM2 curve parameters", GB/T and GM/T numbers | gm, draft, rfc, iso, c2sp, nist, iana, tianocore, uefi, truststore | RFC 8998, 9563 and the IANA registries name the algorithms and cite GB/T; none restates SM3 or SM4; `draft` holds eleven drafts, none about SM |
+| XChaCha20-Poly1305, HChaCha20 | "XChaCha20", "HChaCha20", "extended nonce" | rfc, draft, c2sp, iana | only a mention in the C2SP `chacha20-poly1305-siv` document; no definition |
+| AES-XTS (IEEE 1619) | "XTS", "tweakable block cipher", "ciphertext stealing" "1619" | nist, ieee802, rfc, iso | SP 800-38E defers to IEEE 1619; `ieee802` holds 802.1 content only; the Wycheproof `aes_xts_test.json` is in `UPSTREAM.tsv` and is not on disk |
+| Blowfish, Twofish, Serpent, IDEA | the names, "64-bit block cipher", "Feistel" | rfc, iso, nist, man, ecma, tianocore | only the `crypt(3)` man page's mention of Blowfish ($2a$) |
+| RIPEMD-160, Whirlpool, Tiger | the names, "ISO/IEC 10118-3" | rfc, iso, nist, tianocore | RFC 2857 and RFC 9231 cite ISO/IEC 10118-3; the `iso` corpus has no 10118 |
+| Kalyna | "Kalyna", "DSTU 7624" | rfc, iso, nist, draft | none |
+| `chacha20-poly1305@openssh.com` (OpenSSH layout) | the name, "PROTOCOL.chacha20poly1305", "packet length encrypted" | rfc, draft, man, c2sp | none (RFC 9941 and the SSH RFCs do not define it) |
+| sntrup761 (the KEM itself) | "sntrup761", "NTRU Prime", "Streamlined NTRU Prime" | rfc, draft, iana, nist, c2sp | the SSH hybrid RFCs (RFC 9941, 9958, 10042) cite it without restating it |
+
+The corpus column lists the corpora searched for that group of algorithms in this round; the searches were run per group of related names, not every query against every corpus (the transcript of the round is not kept in the repository). The rows above stay `NONE`. Built from this round: UMAC, Ascon, BLAKE3, XAES-256-GCM. The Wycheproof files for Ascon,
+XTS, XChaCha20, HMAC-SM3 and SM4 are listed in the pin and **not vendored**; fetching them needs the owner's permission and
+was not attempted.

@@ -18,8 +18,8 @@ include = ["/src/**/*", "/README.md", "/LICENSE", "/Cargo.toml"]
 # `--all-features`: without the legacy features their tests are not built.
 [features]
 # SHA-1 and MD5 are legacy and never on by default (AGENTS.md invariant 9).
-default = ["sign-verify", "sha2", "sha3", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "ctr", "camellia", "aria", "seed", "kuznyechik", "magma", "mgm", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "sp80056c", "pbes", "pkcs12", "slhdsa", "streebog", "gost3410", "secp256k1", "ecc-binary", "hybrid", "composite", "gost28147", "gost341194", "gostsym"]
-full = ["sign-verify", "sha1", "sha2", "sha3", "md5", "md4", "md2", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "des", "camellia", "aria", "seed", "rc2", "cast128", "rc5", "kuznyechik", "magma", "mgm", "ctr", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "bignum", "rsa", "ffdh", "dsa", "x25519", "ed25519", "ed448", "ecc", "ecc-p192", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "sp80056c", "pbes", "pkcs12", "kerberos", "kerberos-camellia", "ntlm", "rdpsec", "slhdsa", "streebog", "gost3410", "secp256k1", "ecc-binary", "hybrid", "composite", "gost28147", "gost341194", "gostsym", "selftest"]
+default = ["sign-verify", "sha2", "sha3", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "ctr", "camellia", "aria", "seed", "kuznyechik", "magma", "mgm", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "umac", "ascon", "blake3", "xaes", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "sp80056c", "pbes", "pkcs12", "slhdsa", "streebog", "gost3410", "secp256k1", "ecc-binary", "hybrid", "composite", "gost28147", "gost341194", "gostsym"]
+full = ["sign-verify", "sha1", "sha2", "sha3", "md5", "md4", "md2", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "des", "camellia", "aria", "seed", "rc2", "cast128", "rc5", "kuznyechik", "magma", "mgm", "ctr", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "umac", "ascon", "blake3", "xaes", "bignum", "rsa", "ffdh", "dsa", "x25519", "ed25519", "ed448", "ecc", "ecc-p192", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "sp80056c", "pbes", "pkcs12", "kerberos", "kerberos-camellia", "ntlm", "rdpsec", "slhdsa", "streebog", "gost3410", "secp256k1", "ecc-binary", "hybrid", "composite", "gost28147", "gost341194", "gostsym", "selftest"]
 # Verify every signature the crate makes before returning it (ECDSA, DSA, EdDSA): a fault in the signing computation then
 # yields an error (a panic where the signature type has no error) instead of a signature that leaks the key. RSA does this
 # always (its private operation is checked against the public exponent).
@@ -79,6 +79,14 @@ xcbc = ["aes"]
 ocb = ["aes"]
 siv = ["aes", "cmac", "ctr"]
 gcm-siv = ["aes", "gcm"]
+# UMAC (RFC 4418) over AES-128.
+umac = ["aes"]
+# Ascon (SP 800-232): the permutations, Ascon-AEAD128, Ascon-Hash256, Ascon-XOF128 and Ascon-CXOF128.
+ascon = []
+# BLAKE3 (C2SP specification): hash, keyed hash, key derivation and extendable output.
+blake3 = []
+# XAES-256-GCM (C2SP specification): an extended-nonce AEAD over AES-256-GCM.
+xaes = ["aes", "gcm"]
 bignum = []
 rsa = ["bignum"]
 ffdh = ["bignum"]

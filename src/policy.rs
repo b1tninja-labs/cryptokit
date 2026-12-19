@@ -213,6 +213,12 @@ pub enum Alg {
     /// A composite signature: ML-DSA with Ed25519 or Ed448, both verified (RFC 9980 section 5). Each component must also be
     /// allowed by its own member.
     CompositeSig,
+    /// UMAC (RFC 4418) in any of its tag lengths: not approved.
+    Umac,
+    /// Ascon-AEAD128, Ascon-Hash256, Ascon-XOF128 and Ascon-CXOF128 (NIST SP 800-232).
+    Ascon,
+    /// BLAKE3 (the C2SP specification): hash, keyed hash, key derivation and extendable output; not approved.
+    Blake3,
 }
 
 bit_set! {
@@ -572,7 +578,9 @@ impl Policy {
             .without(Alg::RdpStandardSecurity)
             .without(Alg::Pkcs12Kdf)
             .without(Alg::Gost28147)
-            .without(Alg::CompositeSig),
+            .without(Alg::CompositeSig)
+            .without(Alg::Umac)
+            .without(Alg::Blake3),
         sign_hashes: FIPS_SIGN_HASHES,
         verify_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
         mac_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
