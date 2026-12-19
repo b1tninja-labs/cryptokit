@@ -440,6 +440,36 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         Class::NoDebug,
         "a hash state: absorbs the HMAC key pads and secrets of the TLS 1.0 PRF",
     ),
+    (
+        "md4.rs",
+        "Md4",
+        Class::NoDebug,
+        "a hash state: absorbs the password of an NTLM one-way function",
+    ),
+    (
+        "md2.rs",
+        "Md2",
+        Class::NoDebug,
+        "a hash state: absorbs the password of a PKCS #5 v1.5 key derivation",
+    ),
+    (
+        "blake2.rs",
+        "$name",
+        Class::Secret,
+        "Blake2b and Blake2s: the state, and the zero-padded key block of a keyed one; Debug prints no field",
+    ),
+    (
+        "cshake.rs",
+        "$kmac",
+        Class::Secret,
+        "Kmac128 and Kmac256: the sponge that absorbed the padded key; Debug prints no field",
+    ),
+    (
+        "prf.rs",
+        "HmacPrf",
+        Class::NoDebug,
+        "the keyed inner and outer HMAC states of a key-derivation key",
+    ),
     ("aes.rs", "Aes", Class::Secret, "expanded round keys"),
     (
         "bignum.rs",
@@ -939,11 +969,37 @@ fn primitives(cov: &mut Coverage) {
     assert_debug_clean("Digest", &d, &marks);
     cov.hit("hash.rs", "Digest");
 
+    // A keyed BLAKE2 and a KMAC never show the key or what they absorbed.
+    {
+        use cryptokit::blake2::{Blake2b512, Blake2s256};
+        use cryptokit::cshake::{Kmac128, Kmac256};
+        let key = marked(13, 32);
+        let msg = marked(14, 40);
+        let marks: Marks = vec![("hash key", &key), ("hash input", &msg)];
+        let mut b = Blake2b512::new_keyed(&key).unwrap();
+        b.update(&msg);
+        assert_debug_clean("Blake2b", &b, &marks);
+        let mut s = Blake2s256::new_keyed(&key).unwrap();
+        s.update(&msg);
+        assert_debug_clean("Blake2s", &s, &marks);
+        cov.hit("blake2.rs", "$name");
+        let mut k = Kmac128::new(&key, b"");
+        k.update(&msg);
+        assert_debug_clean("Kmac128", &k, &marks);
+        let mut k = Kmac256::new(&key, b"");
+        k.update(&msg);
+        assert_debug_clean("Kmac256", &k, &marks);
+        cov.hit("cshake.rs", "$kmac");
+    }
+
     // These hold keyed or absorbed secret state and have no Debug at all.
     assert!(
         !has_debug!(cryptokit::hmac::Hmac<Sha256>),
         "Hmac gained a Debug: add it to this test"
     );
+    assert!(!has_debug!(cryptokit::md4::Md4));
+    assert!(!has_debug!(cryptokit::md2::Md2));
+    assert!(!has_debug!(cryptokit::prf::HmacPrf<Sha256>));
     assert!(!has_debug!(cryptokit::sha1::Sha1));
     assert!(!has_debug!(cryptokit::sha2::Sha224));
     assert!(!has_debug!(cryptokit::sha2::Sha256));
@@ -1119,6 +1175,11 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("hmac.rs", "Hmac", ViaGeneric("hash.rs", "Block")),
     ("rsa.rs", "RsaPrivateKey", Via("bignum.rs", "Uint")),
     ("md5.rs", "Md5", Own),
+    ("md4.rs", "Md4", Own),
+    ("md2.rs", "Md2", Own),
+    ("blake2.rs", "$name", Own),
+    ("cshake.rs", "$kmac", Via("sha3.rs", "Sponge")),
+    ("prf.rs", "HmacPrf", ViaGeneric("hash.rs", "Block")),
     ("sha1.rs", "Sha1", Own),
     ("sha2.rs", "$name", ViaGeneric("sha2.rs", "Core256")),
     ("ffdhe.rs", "SecretKey", Via("ct.rs", "Secret")),

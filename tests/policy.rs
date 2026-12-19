@@ -617,3 +617,132 @@ fn the_fips_policy_keeps_legacy_verification_and_drops_what_the_mode_drops() {
         "the display names the refusal and nothing of the input"
     );
 }
+
+// ---- the derivations and hashes added with `pbkdf2`, `kbkdf`, `blake2` and `md4` ---------------------------------
+
+/// A hash of this crate that shares lengths with another is named for what it is: a profile that allows SHA-256 for MACs
+/// does not allow BLAKE2s-256, and one that allows SHA-512 does not allow BLAKE2b-512 or MD4 for MD5.
+#[cfg(all(feature = "blake2", feature = "md4", feature = "md5"))]
+#[test]
+fn a_hash_with_the_lengths_of_another_is_not_taken_for_it() {
+    use cryptokit::blake2::{Blake2b, Blake2b512, Blake2s256};
+    use cryptokit::md4::Md4;
+    use cryptokit::md5::Md5;
+    let mut p = Policy::PERMISSIVE;
+    p.mac_hashes = HashSet::of(&[HashId::Sha256, HashId::Sha512, HashId::Md5]);
+    assert!(p.check_mac_hash_type::<Sha256>().is_ok());
+    assert!(p.check_mac_hash_type::<Md5>().is_ok());
+    is_policy(p.check_mac_hash_type::<Blake2s256>());
+    is_policy(p.check_mac_hash_type::<Blake2b512>());
+    is_policy(p.check_mac_hash_type::<Md4>());
+    p.mac_hashes = p.mac_hashes.with(HashId::Blake2s256);
+    assert!(p.check_mac_hash_type::<Blake2s256>().is_ok());
+    is_policy(p.check_mac_hash_type::<Blake2b512>());
+    // an HMAC under that policy
+    assert!(Hmac::<Blake2s256>::new_under_policy(b"key", &p).is_ok());
+    is_policy(Hmac::<Blake2b512>::new_under_policy(b"key", &p));
+    // a size the registry does not list is accepted only by a policy that allows every hash
+    assert!(
+        Policy::PERMISSIVE
+            .check_mac_hash_type::<Blake2b<24>>()
+            .is_ok()
+    );
+    is_policy(p.check_mac_hash_type::<Blake2b<24>>());
+    // BLAKE2b-224 has the lengths of SHA-512/224 and is in neither registry
+    p.mac_hashes = p.mac_hashes.with(HashId::Sha512_224);
+    is_policy(p.check_mac_hash_type::<Blake2b<28>>());
+}
+
+/// `Policy::FIPS` carries SP 800-132's limits for a password-based derivation; the others carry none.
+#[cfg(feature = "pbkdf2")]
+#[test]
+fn pbkdf2_under_policy_applies_the_limits() {
+    use cryptokit::pbkdf2::pbkdf2_under_policy;
+    let mut out = [0u8; 32];
+    let salt = [7u8; 16];
+    // permissive: one iteration, an empty salt and a 1-octet key
+    assert!(
+        pbkdf2_under_policy::<Sha256>(b"p", b"", 1, &mut out[..1], &Policy::PERMISSIVE).is_ok()
+    );
+    let fips = Policy::FIPS;
+    assert!(pbkdf2_under_policy::<Sha256>(b"p", &salt, 1000, &mut out, &fips).is_ok());
+    is_policy(pbkdf2_under_policy::<Sha256>(
+        b"p",
+        &salt[..15],
+        1000,
+        &mut out,
+        &fips,
+    ));
+    is_policy(pbkdf2_under_policy::<Sha256>(
+        b"p", &salt, 999, &mut out, &fips,
+    ));
+    is_policy(pbkdf2_under_policy::<Sha256>(
+        b"p",
+        &salt,
+        1000,
+        &mut out[..13],
+        &fips,
+    ));
+    assert!(pbkdf2_under_policy::<Sha256>(b"p", &salt, 1000, &mut out[..14], &fips).is_ok());
+    // a hash outside the set, an algorithm switched off
+    let mut only_384 = Policy::PERMISSIVE;
+    only_384.mac_hashes = HashSet::of(&[HashId::Sha384]);
+    is_policy(pbkdf2_under_policy::<Sha256>(
+        b"p", &salt, 1, &mut out, &only_384,
+    ));
+    assert!(Policy::CNSA2.check_alg(Alg::Pbkdf2).is_err());
+    is_policy(pbkdf2_under_policy::<Sha384>(
+        b"p",
+        &salt,
+        1,
+        &mut out,
+        &Policy::CNSA2,
+    ));
+}
+
+/// The derivations over a PRF, KMAC and the TLS PRF take the policy's switch.
+#[cfg(all(
+    feature = "kbkdf",
+    feature = "ikeprf",
+    feature = "tlsprf",
+    feature = "sshkdf",
+    feature = "cshake"
+))]
+#[test]
+fn the_other_derivations_take_the_algorithm_switch() {
+    use cryptokit::cshake::Kmac128;
+    use cryptokit::kbkdf::{Layout, counter_mode_under_policy};
+    use cryptokit::prf::HmacPrf;
+    use cryptokit::{ikeprf, sshkdf, tlsprf};
+    let mut off = Policy::PERMISSIVE;
+    off.algs = off.algs.without(Alg::Kbkdf).without(Alg::Kmac);
+    let prf = HmacPrf::<Sha256>::new(b"key");
+    let mut out = [0u8; 16];
+    is_policy(counter_mode_under_policy(
+        &prf,
+        &Layout::SP800_108,
+        b"l",
+        b"c",
+        &mut out,
+        &off,
+    ));
+    is_policy(ikeprf::prf_plus_under_policy(&prf, b"s", &mut out, &off));
+    is_policy(tlsprf::prf_tls12_under_policy::<Sha256>(
+        b"k",
+        b"l",
+        &[b"s"],
+        &mut out,
+        &off,
+    ));
+    is_policy(sshkdf::derive_under_policy::<Sha256>(
+        b"k", b"h", b'A', b"sid", &mut out, &off,
+    ));
+    is_policy(Kmac128::new_under_policy(b"key", b"", &off).map(|_| ()));
+    let on = Policy::PERMISSIVE;
+    assert!(counter_mode_under_policy(&prf, &Layout::SP800_108, b"l", b"c", &mut out, &on).is_ok());
+    assert!(Kmac128::new_under_policy(b"key", b"", &on).is_ok());
+    // a KMAC key under the policy's minimum is refused
+    let mut short = Policy::PERMISSIVE;
+    short.mac_min_key_len = 16;
+    is_policy(Kmac128::new_under_policy(b"short", b"", &short).map(|_| ()));
+}

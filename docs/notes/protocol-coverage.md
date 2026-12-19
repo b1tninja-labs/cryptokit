@@ -310,3 +310,12 @@ Not checked:
   compressed points, RSA CRT or empty-plaintext GCM work was not run. The other agents' worktrees (Ed448, policy,
   and two others) were not read, so "progress" covers only what the owner named. No `cargo` command was run.
 - Sizes are estimates. No `ROADMAP.md` row was added (see the note in `ROADMAP.md`, D13).
+
+## Update 2026-12-18: built since
+
+`md4`, `md2`, `blake2`, `pbkdf2` (with PBKDF1), `kbkdf` (SP 800-108 counter, feedback, double pipeline over any `Prf`),
+`ikeprf` (`prf+`), `tlsprf` (TLS 1.0 to 1.2), `sshkdf`, `cshake` (cSHAKE, KMAC, TupleHash and the KMAC KDF) and
+`sha2::Sha512T` are in the tree; `docs/sources.md` and `docs/vectors.md` say what was read and what each is checked against.
+Still not built from this note's rows: ParallelHash, scrypt, Argon2 (needs the BLAKE2b that now exists), SP 800-56C
+one-step and two-step KDFs, the Kerberos functions, PKCS #12 derivation, `HKDF-Expand-Label` (a protocol's), `bcrypt_pbkdf`
+(Blowfish not served), and every `NONE` row.

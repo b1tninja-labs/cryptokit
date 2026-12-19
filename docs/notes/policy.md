@@ -102,3 +102,17 @@ anywhere. **Treat it as a documented stub to be completed from the advisory.**
   one salt length).
 * GCM with an IV that is not 96 bits is not timing-measured; the new branches are on public lengths
   (`docs/notes/secret-flow.md`).
+
+## Added 2026-12-18: derivations and hash names
+
+* `Alg::Pbkdf2`, `Alg::Kbkdf` (SP 800-108, `prf+`, the TLS PRF, the SSH KDF) and `Alg::Kmac`; `*_under_policy` for each.
+* `Policy::kdf_min_salt_len`, `kdf_min_iterations`, `kdf_min_output_len`, checked by `Policy::check_kdf`. `PERMISSIVE` and
+  `CNSA2` set 0. `FIPS` sets 16 octets (SP 800-132 5.1, "shall"), 1000 iterations (5.2, "recommended", not "shall") and 14
+  octets (§5, kLen "shall be at least 112 bits"). **The 1000 is a recommendation that this profile turns into a floor**; say so
+  where the profile is shown. `CNSA2` allows none of the three algorithms: the draft read does not list them.
+* The primitives set no floor: `pbkdf2` takes one iteration, an empty salt and a one-octet key.
+* `HashId` gains `Md4`, `Md2`, `Blake2b160/256/384/512` and `Blake2s128/160/224/256`. A hash of this crate whose lengths
+  equal another's (BLAKE2s-256 is SHA-256's 32 and 64, BLAKE2b-512 is SHA-512's, MD4 is MD5's) names itself through
+  `Hash::IDENTITY` (hidden), so `Policy::mac_hashes` that allows SHA-256 does not allow BLAKE2s-256. A BLAKE2 size with no
+  `HashId` (BLAKE2b-224 shares SHA-512/224's lengths) is "unlisted": allowed only by a policy that allows every hash.
+  `tests/policy.rs::a_hash_with_the_lengths_of_another_is_not_taken_for_it` was broken twice by hand; the second mutation (`Unlisted` read as by lengths) survived until the BLAKE2b-224 case was added, and is caught now.

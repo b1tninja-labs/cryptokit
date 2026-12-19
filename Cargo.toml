@@ -18,14 +18,28 @@ include = ["/src/**/*", "/README.md", "/LICENSE", "/Cargo.toml"]
 # `--all-features`: without the legacy features their tests are not built.
 [features]
 # SHA-1 and MD5 are legacy and never on by default (AGENTS.md invariant 9).
-default = ["sha2", "sha3", "hmac", "hkdf", "aes", "gcm", "chacha", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "mlkem", "mldsa", "lms", "xmss"]
-full = ["sha1", "sha2", "sha3", "md5", "hmac", "hkdf", "aes", "gcm", "chacha", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "mlkem", "mldsa", "lms", "xmss", "selftest"]
+default = ["sha2", "sha3", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "gcm", "chacha", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "mlkem", "mldsa", "lms", "xmss"]
+full = ["sha1", "sha2", "sha3", "md5", "md4", "md2", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "gcm", "chacha", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "mlkem", "mldsa", "lms", "xmss", "selftest"]
 sha1 = []
 sha2 = []
 sha3 = []
 md5 = []
+# MD4 (RFC 1320, NTLM) and MD2 (RFC 1319, PKCS #5 v1.5, md2WithRSA) are legacy and never on by default.
+md4 = []
+md2 = []
 hmac = []
 hkdf = ["hmac"]
+# Password-based derivation (PBKDF2, and PBKDF1 over any hash) and the PRF-generic derivations of SP 800-108, IKEv2 prf+.
+pbkdf2 = ["hmac"]
+prf = ["hmac"]
+kbkdf = ["prf"]
+ikeprf = ["prf"]
+# The TLS 1.0 to 1.2 pseudorandom functions and the SSH key derivation (RFC 4253 section 7.2): generic over the hash.
+tlsprf = ["hmac"]
+sshkdf = []
+# cSHAKE, KMAC and TupleHash (SP 800-185) on the SHA-3 sponge, and BLAKE2 (RFC 7693).
+cshake = ["sha3"]
+blake2 = []
 aes = []
 gcm = ["aes"]
 chacha = []

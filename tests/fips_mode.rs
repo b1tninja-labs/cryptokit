@@ -712,3 +712,58 @@ fn the_fips_policy_agrees_with_the_mode_on_rsa_limits() {
         Err(Error::Policy(_))
     ));
 }
+
+/// The hashes and derivations added with `md4`, `md2`, `blake2`, `pbkdf2`, `kbkdf`, `ikeprf`, `tlsprf`, `sshkdf` and
+/// `cshake`: the hashes that are not approved are refused as MD5 is, and the approved derivations and SHA-3 based
+/// functions are refused too, because this crate has no self-test for them yet (each message says so). HMAC over SHA-3
+/// and SHA-512/224 and /256 are approved and work.
+#[test]
+fn the_derivations_and_extra_hashes_in_the_mode() {
+    use cryptokit::blake2::{Blake2b512, Blake2s256};
+    use cryptokit::cshake::{CShake128, Kmac128, TupleHash256};
+    use cryptokit::kbkdf::{Layout, counter_mode};
+    use cryptokit::prf::HmacPrf;
+    use cryptokit::sha1::Sha1;
+    use cryptokit::sha2::{Sha512T, sha512_t};
+    use cryptokit::sha3::Sha3_256;
+    use cryptokit::{ikeprf, md2, md4, pbkdf2, sshkdf, tlsprf};
+
+    let _ = enter();
+    panics("md4", || md4::md4(b"abc"));
+    panics("md2", || md2::md2(b"abc"));
+    panics("blake2b", || Blake2b512::digest(b"abc"));
+    panics("blake2s", || Blake2s256::digest(b"abc"));
+    panics("HMAC-MD4", || Hmac::<md4::Md4>::new(&KEY));
+    panics("HMAC-BLAKE2b", || Hmac::<Blake2b512>::new(&KEY));
+    let mut out = [0u8; 32];
+    refused(pbkdf2::pbkdf2::<Sha256>(
+        &KEY,
+        b"salt salt salt!!",
+        1000,
+        &mut out,
+    ));
+    refused(pbkdf2::pbkdf1::<Sha1>(&KEY, b"salt", 1000, &mut out[..16]));
+    refused(counter_mode(
+        &HmacPrf::<Sha256>::new(&KEY),
+        &Layout::SP800_108,
+        b"l",
+        b"c",
+        &mut out,
+    ));
+    refused(ikeprf::prf_plus(
+        &HmacPrf::<Sha256>::new(&KEY),
+        b"s",
+        &mut out,
+    ));
+    refused(tlsprf::prf_tls12::<Sha256>(&KEY, b"l", &[b"s"], &mut out));
+    refused(sshkdf::derive::<Sha256>(&KEY, b"h", b'A', b"sid", &mut out));
+    panics("cSHAKE", || CShake128::new(b"N", b"S"));
+    panics("KMAC", || Kmac128::new(&KEY, b""));
+    panics("TupleHash", || TupleHash256::new(b""));
+    // approved, and with their own self-tests
+    assert_eq!(Hmac::<Sha3_256>::mac(&KEY, b"abc").len(), 32);
+    assert!(sha512_t(224, b"abc").is_ok());
+    assert!(sha512_t(256, b"abc").is_ok());
+    assert!(matches!(Sha512T::new(160).err(), Some(Error::Fips(_))));
+    assert!(matches!(Sha512T::new(384).err(), Some(Error::Invalid(_))));
+}

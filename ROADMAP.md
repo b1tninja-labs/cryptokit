@@ -24,10 +24,18 @@ document; the section citations travel with the moved code and are recorded in `
 | [ok] | `hash.sha2`: SHA-224, SHA-256, SHA-384, SHA-512 | FIPS 180-4 | `tests/hash.rs::sha2` |
 | [ok] | `hash.sha3`: SHA3-224 to SHA3-512, SHAKE128, SHAKE256 | FIPS 202 | `tests/hash.rs::sha3` |
 | [ok] | `hash.md5`: MD5, legacy and opt-in | RFC 1321 | `tests/hash.rs::md5` |
-| [open] | `hash.md4`: MD4, legacy and opt-in (M5) | RFC 1320; RFC 6150 | `tests/hash.rs::md4` |
+| [ok] | `hash.md4`: MD4, legacy and opt-in (feature `md4`); the NTOWFv1 vector of MS-NLMP | RFC 1320; RFC 6150; MS-NLMP 4.2.2.1.2 | `tests/hash.rs::md4` |
+| [ok] | `hash.md2`: MD2, legacy and opt-in (feature `md2`), with erratum 555 | RFC 1319 | `tests/hash.rs::md2` |
+| [ok] | `hash.sha512t`: SHA-512/t for any t below 512 but 384, any bit length | FIPS 180-4 5.3.6 | `tests/hash.rs::sha512_t` |
+| [ok] | `hash.blake2`: BLAKE2b and BLAKE2s, any output length, keyed (feature `blake2`) | RFC 7693 | `tests/hash.rs::blake2` |
+| [ok] | `hash.sp800_185`: cSHAKE, KMAC, KMACXOF, TupleHash, TupleHashXOF at 128 and 256 (feature `cshake`); the KMAC KDF | SP 800-185; SP 800-108 Rev. 1 4.4 | `tests/hash.rs::sp800_185` |
 | [ok] | `mac.hmac`: HMAC over any hash of the crate | RFC 2104; FIPS 198-1 | `tests/hash.rs::hmac` |
 | [ok] | `kdf.hkdf`: HKDF extract and expand | RFC 5869 | `tests/hash.rs::hkdf` |
-| [open] | `kdf.pbkdf2`: PBKDF2 with a caller's iteration cap (M5) | RFC 8018 | `tests/hash.rs::pbkdf2` |
+| [ok] | `kdf.pbkdf2`: PBKDF2 over HMAC of any hash and PBKDF1; the iteration cap is a `Policy` (feature `pbkdf2`) | RFC 8018 5.1, 5.2; SP 800-132 | `tests/hash.rs::pbkdf2` |
+| [ok] | `kdf.kbkdf`: SP 800-108 counter, feedback and double-pipeline modes over any `Prf` (feature `kbkdf`) | SP 800-108 Rev. 1 4.1 to 4.3; RFC 8009 | `tests/hash.rs::kbkdf` |
+| [ok] | `kdf.prf_plus`: IKEv2 `prf+` over any `Prf` (feature `ikeprf`) | RFC 7296 2.13 | `tests/hash.rs::prf_plus` |
+| [ok] | `kdf.tls_prf`: the TLS 1.0 to 1.2 pseudorandom functions, generic over the hash (feature `tlsprf`) | RFC 5246 5; RFC 2246 5 | `tests/hash.rs::tls_prf` |
+| [ok] | `kdf.ssh_kdf`: the SSH key derivation, generic over the hash (feature `sshkdf`) | RFC 4253 7.2 | `tests/hash.rs::ssh_kdf` |
 | [open] | `kdf.bcrypt_pbkdf`: the OpenSSH private key derivation (M4) | OpenSSH `bcrypt_pbkdf.c`; no standard, unverified | `tests/hash.rs::bcrypt_pbkdf` |
 
 ## Symmetric ciphers (M2)

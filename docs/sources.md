@@ -80,3 +80,33 @@ positions are not stable, so sections are cited.
 | FIPS 204 | §3.6.1, §3.6.3, §5.4, §6.2 | the same for ML-DSA |
 
 The sources of the self-tests' expected values are beside each constant in `src/selftest/vectors.rs`.
+
+## Hashes and derivations (2026-12-18)
+
+Read through `rfc_read`, `rfc_grep`, `rfc_errata`, `nist_read` and `openspecs_read` for `md4`, `md2`, `pbkdf2`, `prf`,
+`kbkdf`, `ikeprf`, `tlsprf`, `sshkdf`, `cshake`, `blake2` and `Sha512T`. Errata were listed with `rfc_errata` for every
+RFC below that has any.
+
+| Document | Read | Used for |
+|---|---|---|
+| RFC 1320 (MD4; Historic, obsoleted by RFC 6150) | §3.1 to §3.5 whole, the test suite of appendix A.5; errata 2163, 2164, 3131, 6998 (none changes a value) | `md4`. The reference implementation of the appendix was not read |
+| RFC 1319 (MD2; Historic, obsoleted by RFC 6149) | §3.1 to §3.5 whole, the table `PI_SUBST` and the test suite of appendix A; **erratum 555 is verified and changes the algorithm**: the checksum is `C[j] = C[j] xor S[c xor L]`, as the appendix's code does; 554, 3575, 3576 editorial | `md2`. The table is typed from the appendix, and a unit test checks it is a permutation |
+| RFC 8018 (PKCS #5 v2.1) | §5.1 (PBKDF1), §5.2 (PBKDF2); no erratum on either; appendices B and C not read | `pbkdf2` |
+| RFC 6070 | §2, the five SHA-1 vectors and the 16,777,216-iteration one | `tests/common/base_hash_mac_kdf_pbkdf2.rs` and the Wycheproof file |
+| RFC 7914 | §11, the two PBKDF2-HMAC-SHA-256 vectors | the same. scrypt itself was not read |
+| SP 800-132 | §5, §5.1, §5.2, §5.3 | the limits of `Policy::FIPS` (salt 128 bits, "recommended" 1000 iterations, key of at least 112 bits). The IG's position on PBKDF in FIPS mode was not re-read |
+| SP 800-108 Rev. 1 | §4.1 to §4.4 and the symbols (the pseudocode of the three modes and the KMAC form); the notes on CMAC key control (Appendix B) were read only as the notes under each mode | `kbkdf`, `cshake::kmac_kdf*`. The standard's r and L are in bits; the crate uses whole octets |
+| RFC 8009 | §3 (`KDF-HMAC-SHA2`), appendix A (Kc, Ke, Ki and the PRF samples) | the published vectors of `kbkdf` counter mode |
+| RFC 7296 | §2.13 (`prf+`) | `ikeprf`. No test vector is printed |
+| RFC 5246 | §5 (`P_hash` and the PRF; the errata list has none on the section) | `tlsprf::prf_tls12`. No test vector is printed |
+| RFC 2246 | §5 (the TLS 1.0 PRF with the two halves) | `tlsprf::prf_tls10`. **RFC 4346 §5 was not read**; the 1.1 PRF is assumed to be the 1.0 one |
+| RFC 4253 | §7.2 | `sshkdf`. The `mpint` encoding of RFC 4251 was not read: the caller gives `K` encoded |
+| RFC 8446 §7.1 | not read | `HKDF-Expand-Label` is **not** built here: it is `hkdf::expand` under the TLS 1.3 `HkdfLabel` structure and `"tls13 "` prefix, a protocol's. It stays in `tlskit` |
+| SP 800-185 | §2.3.1 to §2.3.3 (encodings, `bytepad`), §3.2, §3.3 (cSHAKE), §4.2, §4.3, §4.3.1 (KMAC and its XOF), §5.2, §5.3, §5.3.1 (TupleHash) | `cshake`. §6 (ParallelHash) was read for its outline only and is **not built**. The standard's sample values are not served by the readers |
+| FIPS 180-4 | §5.3.6 (SHA-512/t IV generation function; `t < 512`, not 384) | `Sha512T` |
+| RFC 7693 (BLAKE2) | §2.1 to §2.7, §3.1 to §3.3, §4, appendices A, B and E (self-test). The reference code of appendices C and D was not read | `blake2` |
+| MS-NLMP | §4.2.2.1.2 (NTOWFv1("Password", "User", "Domain")) | the MD4 vector of NTLM |
+
+**Not built, because the text could not be read:** RIPEMD-160, Whirlpool, Tiger, SM3 (`docs/notes/protocol-coverage.md`
+lists them as not served). **Not built, by decision:** ParallelHash (no protocol found that uses it), scrypt and Argon2
+(a later row), `bcrypt_pbkdf` (Blowfish is not served), the TLS 1.3 labels (tlskit).

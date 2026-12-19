@@ -6,7 +6,7 @@ Status: 0.1.0 is on crates.io. The primitives of `tlskit` `3e0632a` are here wit
 main branch takes them from this crate.
 `ROADMAP.md` says what is proven and what is not built. No review or audit of any kind has been done.
 
-One feature per primitive. Everything except the legacy `sha1` and `md5` and the self-tests is on by default; take only
+One feature per primitive. Everything except the legacy `sha1`, `md5`, `md4` and `md2` and the self-tests is on by default; take only
 what you need with `default-features = false`.
 
 ## Policy

@@ -462,6 +462,29 @@ fn sha512_t_matches_the_reference() {
     check_hash::<Sha512_256>("sha512/256", &|m| ref_64(iv256, 32, m), 7);
 }
 
+/// SHA-512/t for any t (`Sha512T`) against the reference compression and the reference IV generation function, for
+/// values that are not 224 or 256, byte-aligned or not, and for message lengths around the 128-octet block.
+#[test]
+fn sha512_t_for_any_t_matches_the_reference() {
+    for t in [
+        1usize, 8, 9, 64, 100, 128, 160, 200, 255, 383, 385, 480, 511,
+    ] {
+        let iv = iv_t(&t.to_string());
+        for len in [0usize, 1, 111, 112, 127, 128, 129, 300] {
+            let msg: Vec<u8> = (0..len).map(|i| (i * 31 + t) as u8).collect();
+            let n = t.div_ceil(8);
+            let mut want = ref_64(iv, n, &msg);
+            if t % 8 != 0 {
+                want[n - 1] &= 0xffu8 << (8 - t % 8);
+            }
+            let mut h = cryptokit::sha2::Sha512T::new(t).unwrap();
+            h.update(&msg[..len / 2]);
+            h.update(&msg[len / 2..]);
+            assert_eq!(h.finalize().as_bytes(), &want[..], "t = {t}, {len} octets");
+        }
+    }
+}
+
 fn ref_hmac(block: usize, h: &dyn Fn(&[u8]) -> Vec<u8>, key: &[u8], msg: &[u8]) -> Vec<u8> {
     let mut k = if key.len() > block {
         h(key)

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Hashes and derivations protocols use** (owner rule of 2026-12-16, each its own feature, on by default except the legacy
+  two): `md4` and `md2` (legacy, in `full` only; RFC 1320 and RFC 1319 with its erratum 555); `blake2` (RFC 7693,
+  `Blake2b<NN>` and `Blake2s<NN>` for any output length, keyed, implementing `Hash`); `pbkdf2` (PBKDF2 over any `Hash`
+  and PBKDF1, RFC 8018); `prf` (`Prf`, `HmacPrf`), `kbkdf` (SP 800-108 counter, feedback and double-pipeline modes) and
+  `ikeprf` (IKEv2 `prf+`); `tlsprf` (the TLS 1.0 to 1.2 PRFs, generic over the hash) and `sshkdf` (RFC 4253 7.2);
+  `cshake` (cSHAKE, KMAC, KMACXOF, TupleHash, TupleHashXOF at 128 and 256 bits and the KMAC KDF, SP 800-185);
+  `sha2::Sha512T` (SHA-512/t for any t, FIPS 180-4 5.3.6). ParallelHash, scrypt, Argon2 and the TLS 1.3 labels are not built.
+- `sha3::Sha3_*` implement `Hash`, so `Hmac<Sha3_256>` and PBKDF2 over them work; `hash::MAX_BLOCK_LEN` is now 144.
+- `policy`: `Alg::{Pbkdf2, Kbkdf, Kmac}`, `HashId` names for MD4, MD2 and the BLAKE2 sizes, `Policy::kdf_min_*` and
+  `check_kdf`; a hash with another's lengths names itself so a policy cannot confuse them. **`Policy` and `HashId` gain
+  fields and variants** (both are `non_exhaustive`).
+- `fips-mode`: the new hashes that are not approved are refused as MD5 is; the approved derivations and the SHA-3 derived
+  functions are refused until they have a self-test (`docs/notes/fips-selftests.md`).
+- Wycheproof: `pbkdf2_*`, `hmac_sha3_*` and `kmac*` (11 files) are vendored and run.
+
 - **Policy, not preference** (owner rule of 2026-12-16): a primitive accepts what a published protocol uses, and what a
   deployment refuses is a `cryptokit::policy::Policy`, a `Copy`, `no_std`, allocation-free value with the profiles
   `PERMISSIVE` (the default of every function without a policy argument), `FIPS` (the input limits of `fips-mode`, which

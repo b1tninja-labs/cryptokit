@@ -3,8 +3,8 @@
 use crate::ct;
 use core::fmt;
 
-/// The largest block size of any hash in this crate (SHA-384 and SHA-512).
-pub const MAX_BLOCK_LEN: usize = 128;
+/// The largest block size of any hash in this crate (the rate of SHA3-224, 144 octets; SHA-384 and SHA-512 have 128).
+pub const MAX_BLOCK_LEN: usize = 144;
 
 /// The largest output size of any hash in this crate (SHA-512).
 pub const MAX_OUTPUT_LEN: usize = 64;
@@ -89,6 +89,10 @@ pub trait Hash: Clone {
     #[cfg(feature = "fips-mode")]
     #[doc(hidden)]
     const MODULE_HASH: Option<crate::fips::ModuleHash> = None;
+
+    /// How a policy names this hash; only this crate's hashes whose lengths another hash shares set it.
+    #[doc(hidden)]
+    const IDENTITY: crate::policy::HashIdentity = crate::policy::HashIdentity::ByLengths;
 
     /// A fresh hash state.
     #[must_use]

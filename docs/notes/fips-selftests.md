@@ -238,3 +238,22 @@ the mode; in the mode only verification is offered.
 4. **The `Error` and `MlKemError` types.** `Error` is `non_exhaustive`, so its new variant breaks no match.
    `MlKemError` is not: with `fips-mode` on anywhere in a build (features are additive) an exhaustive match on it no
    longer compiles. `tlskit` converts it and does not match on it. Marking it `non_exhaustive` would be its own break.
+
+## Added 2026-12-18: hashes and derivations that the mode refuses
+
+The mode has no known-answer test (CAST) for the functions below, so it **refuses them with the reason in the error** (or the
+panic message) instead of running an approved algorithm untested. This is a decision to build the tests later, not a
+statement that the algorithm is disapproved.
+
+| Function | Refusal | Why |
+|---|---|---|
+| `md4`, `md2`, `blake2` (`finalize`, `finalize_reset`, `Hmac` over them) | panic, always | not approved hashes, like MD5 |
+| `pbkdf2::pbkdf2` | `Error::Fips` | approved (SP 800-132 5.3) but no CAST here |
+| `pbkdf2::pbkdf1` | `Error::Fips` | not approved |
+| `kbkdf::counter_mode`, `feedback_mode`, `double_pipeline_mode`; `ikeprf::prf_plus`; `tlsprf::*`; `sshkdf::derive` | `Error::Fips` | SP 800-108 is approved, the others are SP 800-135 style protocol KDFs; no CAST here |
+| `cshake::CShake*::new`, `Kmac*::new`, `TupleHash*::new` | panic, always | approved (SP 800-185) but no CAST of KMAC or cSHAKE here; only SHAKE256 has one |
+| `sha2::Sha512T::new` for `t` other than 224 and 256 | `Error::Fips` | FIPS 180-4 approves only those two |
+| `Hmac` over `Sha3_*`, `sha2::sha512_t(224 or 256)` | works | the SHA-3 types are gated by the SHAKE256 CAST like `sha3_256`; SHA-512/t uses the SHA-512 one |
+
+`tests/fips_mode.rs::the_derivations_and_extra_hashes_in_the_mode` pins each row, and was broken once by hand (`restrict(false` to
+`restrict(true` in `kbkdf`), which it caught.

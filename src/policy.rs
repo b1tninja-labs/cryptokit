@@ -108,6 +108,13 @@ pub enum Alg {
     Hmac,
     /// HKDF.
     Hkdf,
+    /// PBKDF2 and PBKDF1 (RFC 8018, SP 800-132).
+    Pbkdf2,
+    /// The key derivations over a PRF: SP 800-108 (counter, feedback, double-pipeline), `IKEv2` `prf+`, the TLS PRF and
+    /// the SSH key derivation.
+    Kbkdf,
+    /// KMAC, and the KDF built on it (SP 800-185, SP 800-108 section 4.4).
+    Kmac,
     /// AES in Galois/Counter Mode.
     AesGcm,
     /// AES in cipher block chaining mode.
@@ -154,6 +161,40 @@ pub enum HashId {
     Shake128,
     /// SHAKE256 at its fixed 512-bit output (HashML-DSA).
     Shake256,
+    /// MD4.
+    Md4,
+    /// MD2.
+    Md2,
+    /// `BLAKE2b` with a 160-bit output.
+    Blake2b160,
+    /// `BLAKE2b` with a 256-bit output.
+    Blake2b256,
+    /// `BLAKE2b` with a 384-bit output.
+    Blake2b384,
+    /// `BLAKE2b` with a 512-bit output.
+    Blake2b512,
+    /// `BLAKE2s` with a 128-bit output.
+    Blake2s128,
+    /// `BLAKE2s` with a 160-bit output.
+    Blake2s160,
+    /// `BLAKE2s` with a 224-bit output.
+    Blake2s224,
+    /// `BLAKE2s` with a 256-bit output.
+    Blake2s256,
+}
+
+/// How a [`crate::hash::Hash`] is named to a policy. A hash of this crate whose output and block lengths equal another's
+/// (`BLAKE2s-256` and SHA-256, `BLAKE2b-512` and SHA-512, MD4 and MD5) says which it is, so that a policy that allows one
+/// does not allow the other; one that says nothing is identified by [`HashId::from_lengths`].
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HashIdentity {
+    /// Identified by its output and block lengths, as a [`crate::hash::Hash`] outside the crate is.
+    ByLengths,
+    /// This hash.
+    Is(HashId),
+    /// A hash of this crate with no [`HashId`] (a BLAKE2 size or a SHA-512/t that the registry does not list).
+    Unlisted,
 }
 
 bit_set! {
@@ -249,6 +290,12 @@ pub struct Policy {
     pub mlkem_min_param: u16,
     /// The smallest ML-DSA parameter set by name: 44, 65 or 87.
     pub mldsa_min_param: u16,
+    /// The shortest salt of a password-based derivation, in bytes.
+    pub kdf_min_salt_len: usize,
+    /// The smallest iteration count of a password-based derivation.
+    pub kdf_min_iterations: u64,
+    /// The shortest derived key of a password-based derivation, in bytes.
+    pub kdf_min_output_len: usize,
 }
 
 const SHA2_LONG: HashSet = HashSet::of(&[HashId::Sha384, HashId::Sha512]);
@@ -292,6 +339,9 @@ impl Policy {
         mac_min_tag_len: 4,
         mlkem_min_param: 0,
         mldsa_min_param: 0,
+        kdf_min_salt_len: 0,
+        kdf_min_iterations: 0,
+        kdf_min_output_len: 0,
     };
 
     /// The input limits that the `fips-mode` feature applies, as data. It mirrors, for the operations that take a
@@ -327,6 +377,11 @@ impl Policy {
         mac_min_tag_len: 4,
         mlkem_min_param: 0,
         mldsa_min_param: 0,
+        // SP 800-132 section 5.1 (the random part of the salt, 128 bits), section 5.2 (an iteration count of 1000 is
+        // "recommended", not required) and section 5 (kLen at least 112 bits)
+        kdf_min_salt_len: 16,
+        kdf_min_iterations: 1000,
+        kdf_min_output_len: 14,
     };
 
     /// The CNSA 2.0 algorithm set, **read second-hand and partial**.
@@ -373,6 +428,9 @@ impl Policy {
         mac_min_tag_len: 4,
         mlkem_min_param: 1024,
         mldsa_min_param: 87,
+        kdf_min_salt_len: 0,
+        kdf_min_iterations: 0,
+        kdf_min_output_len: 0,
     };
 
     /// Whether the algorithm family is allowed at all.
@@ -421,11 +479,45 @@ impl Policy {
     ///
     /// [`Error::Policy`] when it may not.
     pub fn check_mac_hash_type<H: crate::hash::Hash>(&self) -> Result<()> {
-        match HashId::from_lengths(H::OUTPUT_LEN, H::BLOCK_LEN) {
+        let id = match H::IDENTITY {
+            HashIdentity::Is(id) => Some(id),
+            HashIdentity::ByLengths => HashId::from_lengths(H::OUTPUT_LEN, H::BLOCK_LEN),
+            HashIdentity::Unlisted => None,
+        };
+        match id {
             Some(id) => self.check_mac_hash(id),
             None if self.mac_hashes == HashSet::ALL => Ok(()),
             None => Err(Error::Policy("hash not recognised by the policy")),
         }
+    }
+
+    /// Whether a password-based or key-based derivation with a salt of `salt_len` octets, `iterations` iterations (1
+    /// for a derivation that has none) and `out_len` octets of output may be used: [`Alg::Pbkdf2`] allowed and the three
+    /// limits met.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] naming the first rule broken.
+    pub const fn check_kdf(
+        &self,
+        alg: Alg,
+        salt_len: usize,
+        iterations: u64,
+        out_len: usize,
+    ) -> Result<()> {
+        if !self.algs.contains(alg) {
+            return Err(Error::Policy("algorithm not allowed"));
+        }
+        if salt_len < self.kdf_min_salt_len {
+            return Err(Error::Policy("salt under the policy minimum"));
+        }
+        if iterations < self.kdf_min_iterations {
+            return Err(Error::Policy("iteration count under the policy minimum"));
+        }
+        if out_len < self.kdf_min_output_len {
+            return Err(Error::Policy("derived key under the policy minimum"));
+        }
+        Ok(())
     }
 
     /// Whether `hash` may key an HMAC or HKDF.

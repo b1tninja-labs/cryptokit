@@ -150,30 +150,23 @@ json_web_crypto_test.json	excluded	JOSE message and key formats are not parsed
 json_web_encryption_test.json	excluded	JOSE message and key formats are not parsed
 json_web_key_test.json	excluded	JOSE message and key formats are not parsed
 json_web_signature_test.json	excluded	JOSE message and key formats are not parsed
-kmac128_no_customization_test.json	excluded	the algorithm is not implemented
-kmac256_no_customization_test.json	excluded	the algorithm is not implemented
 morus1280_test.json	excluded	the algorithm is not implemented
 morus640_test.json	excluded	the algorithm is not implemented
-pbes2_hmacsha1_aes_128_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha1_aes_192_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha1_aes_256_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha224_aes_128_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha224_aes_192_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha224_aes_256_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha256_aes_128_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha256_aes_192_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha256_aes_256_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha384_aes_128_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha384_aes_192_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha384_aes_256_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha512_aes_128_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha512_aes_192_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbes2_hmacsha512_aes_256_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbkdf2_hmacsha1_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbkdf2_hmacsha224_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbkdf2_hmacsha256_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbkdf2_hmacsha384_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
-pbkdf2_hmacsha512_test.json	excluded	PBKDF2 is not built (row kdf.pbkdf2)
+pbes2_hmacsha1_aes_128_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha1_aes_192_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha1_aes_256_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha224_aes_128_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha224_aes_192_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha224_aes_256_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha256_aes_128_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha256_aes_192_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha256_aes_256_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha384_aes_128_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha384_aes_192_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha384_aes_256_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha512_aes_128_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha512_aes_192_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
+pbes2_hmacsha512_aes_256_test.json	excluded	composite PBES2: PBKDF2 (row kdf.pbkdf2, built) plus AES-CBC under an ASN.1 AlgorithmIdentifier; this crate has no PBES2 parameter parser
 primality_test.json	excluded	no primality test in the public API
 ristretto255_scalar_invert_test.json	excluded	the algorithm is not implemented
 rsa_three_primes_oaep_2048_sha1_mgf1sha1_test.json	excluded	RSAES-OAEP is not implemented

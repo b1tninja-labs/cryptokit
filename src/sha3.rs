@@ -11,14 +11,16 @@
 //! # API
 //!
 //! * [`Sha3_224`], [`Sha3_256`], [`Sha3_384`], [`Sha3_512`]: `new`, `update`, `finalize`, with one-shot
-//!   [`sha3_224`], [`sha3_256`], [`sha3_384`], [`sha3_512`]. They deliberately do not implement [`crate::hash::Hash`]:
-//!   that trait's [`MAX_BLOCK_LEN`](crate::hash::MAX_BLOCK_LEN) is 128 and the rate of SHA3-224 is 144 octets.
+//!   [`sha3_224`], [`sha3_256`], [`sha3_384`], [`sha3_512`]. They implement [`crate::hash::Hash`] too (the block length is
+//!   the rate, so `Hmac<Sha3_256>` is the HMAC-SHA3-256 of the HMAC-SHA3 tests), which needs
+//!   [`MAX_BLOCK_LEN`](crate::hash::MAX_BLOCK_LEN) to be 144, the rate of SHA3-224.
 //! * [`Shake128`] and [`Shake256`]: `new`, `absorb`, [`finalize_xof`](Shake128::finalize_xof) giving an [`Xof`], whose
 //!   [`squeeze`](Xof::squeeze) may be called any number of times with any lengths (the concatenation of the outputs
 //!   is the one long output), with one-shot [`shake128`] and [`shake256`]. ML-KEM (FIPS 203) and ML-DSA (FIPS 204)
 //!   use exactly this incremental interface.
 //!
-//! Not provided: `cSHAKE`, `KMAC`, `TupleHash`, `ParallelHash` (SP 800-185), and bit-granular input (every message here is a
+//! `cSHAKE`, `KMAC` and `TupleHash` (SP 800-185) are in [`crate::cshake`]; `ParallelHash` is not provided, nor is
+//! bit-granular input (every message here is a
 //! whole number of octets, the byte-aligned case of Table 6).
 //!
 //! # Constant time and secrets
@@ -152,14 +154,14 @@ fn keccak_f(a: &mut [u64; 25]) {
 /// `pos < rate` while absorbing. The state is permuted when a block fills, not before the next octet is needed, so a
 /// squeeze of exactly `rate` octets does no extra permutation.
 #[derive(Clone)]
-struct Sponge {
+pub(crate) struct Sponge {
     state: [u64; 25],
     rate: usize,
     pos: usize,
 }
 
 impl Sponge {
-    const fn new(rate: usize) -> Self {
+    pub(crate) const fn new(rate: usize) -> Self {
         Self {
             state: [0; 25],
             rate,
@@ -167,7 +169,7 @@ impl Sponge {
         }
     }
 
-    fn absorb(&mut self, mut data: &[u8]) {
+    pub(crate) fn absorb(&mut self, mut data: &[u8]) {
         while !data.is_empty() {
             let room = self.rate - self.pos;
             let n = room.min(data.len());
@@ -203,7 +205,7 @@ impl Sponge {
 
     /// pad10*1 with the domain suffix, as bytes (Table 6): XOR `suffix` at `pos` and `0x80` at `rate - 1` (the same octet when
     /// `q = 1`, giving 0x86 or 0x9F), permute, and start squeezing at the beginning of the block.
-    fn finish(&mut self, suffix: u8) {
+    pub(crate) fn finish(&mut self, suffix: u8) {
         self.state[self.pos / 8] ^= u64::from(suffix) << (8 * (self.pos % 8));
         let last = self.rate - 1;
         self.state[last / 8] ^= 0x80u64 << (8 * (last % 8));
@@ -211,7 +213,7 @@ impl Sponge {
         self.pos = 0;
     }
 
-    fn squeeze(&mut self, mut out: &mut [u8]) {
+    pub(crate) fn squeeze(&mut self, mut out: &mut [u8]) {
         while !out.is_empty() {
             if self.pos == self.rate {
                 keccak_f(&mut self.state);
@@ -231,7 +233,7 @@ impl Sponge {
 
 impl Sponge {
     /// Overwrite the state and the position with zeros, best effort.
-    fn wipe(&mut self) {
+    pub(crate) fn wipe(&mut self) {
         ct::zeroize_u64(&mut self.state);
         self.pos = 0;
     }
@@ -297,6 +299,35 @@ macro_rules! sha3_hash {
             }
         }
 
+        impl crate::hash::Hash for $name {
+            const BLOCK_LEN: usize = $rate;
+            const OUTPUT_LEN: usize = $out;
+
+            #[cfg(feature = "fips-mode")]
+            #[doc(hidden)]
+            const MODULE_HASH: Option<crate::fips::ModuleHash> =
+                Some(crate::fips::ModuleHash(crate::fips::needs::SHA3));
+
+            fn new() -> Self {
+                Self::new()
+            }
+
+            fn update(&mut self, data: &[u8]) {
+                self.sponge.absorb(data);
+            }
+
+            fn finalize(mut self) -> crate::hash::Digest {
+                crate::hash::Hash::finalize_reset(&mut self)
+            }
+
+            fn finalize_reset(&mut self) -> crate::hash::Digest {
+                let mut out = Self::finalize_reset(self);
+                let d = crate::hash::Digest::from_bytes(&out);
+                ct::zeroize(&mut out);
+                d
+            }
+        }
+
         impl Default for $name {
             fn default() -> Self {
                 Self::new()
@@ -354,7 +385,7 @@ sha3_hash!(
 /// unbounded output `SHAKE(M, d)` for every `d` (section 4, Algorithm 8, steps 8 to 10).
 #[derive(Clone)]
 pub struct Xof {
-    sponge: Sponge,
+    pub(crate) sponge: Sponge,
 }
 
 impl Xof {

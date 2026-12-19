@@ -61,3 +61,22 @@ files need none. A test that finds no data fails; it never skips.
 | CAVP and ACVP through `primarysource` | not used | `docs/extras.md` |
 
 Every backend (`docs/backends.md`) runs the same suites as the native code.
+
+## Hashes and derivations added 2026-12-18
+
+| What | Vectors | Kind |
+|---|---|---|
+| MD4 | RFC 1320 appendix A.5 (7 strings); MS-NLMP 4.2.2.1.2 | published |
+| MD2 | RFC 1319 appendix A.5 (7 strings), which fail without erratum 555 | published |
+| SHA-512/t | t = 224 and 256 against `Sha512_224` and `Sha512_256` and the reference of `tests/hash_speed.rs`; any other t against that file's reference compression and IV function | **no published vector for another t exists in FIPS 180-4**; the check is a second implementation by this crate's author, including the masking of a t that is not a multiple of 8 |
+| BLAKE2b, BLAKE2s | RFC 7693 appendices A and B (`abc`) and appendix E (the grand hash of 48 keyed and unkeyed digests of 4 output lengths and 6 input lengths, each algorithm) | published |
+| PBKDF2 | RFC 6070 (SHA-1), RFC 7914 §11 (SHA-256); Wycheproof `pbkdf2_hmacsha1`, `224`, `256`, `384` and `512` (298 cases, all valid; includes the 16,777,216-iteration case) | published |
+| HMAC over SHA-3 | Wycheproof `hmac_sha3_224`, `256`, `384`, `512` (692 cases) | published; run now that the SHA-3 types implement `Hash` |
+| KMAC128, KMAC256 | Wycheproof `kmac128_no_customization`, `kmac256_no_customization` (435 cases); name `"KMAC"`, `S` empty | published; cover bytepad, `right_encode (L)` and the `00` suffix. **No published vector covers a customization string, KMACXOF, cSHAKE with a name or TupleHash.** Those are checked against the definitions composed in `tests/common/base_hash_mac_kdf_sp800_185.rs`, which is the same reading by the same author |
+| SP 800-108 counter mode | RFC 8009 appendix A: Kc, Ke, Ki for usage 2 (SHA-256 and SHA-384) and both PRF samples (with a context) | published |
+| SP 800-108 feedback and double-pipeline | none found | checked against the pseudocode written out with `Hmac` in the test; a shared misreading is not caught |
+| IKEv2 `prf+`, TLS 1.0 to 1.2 PRFs, SSH KDF | none printed in RFC 7296, 5246, 2246 or 4253, and none found by `rfc_search` | checked against the definitions written out with `Hmac` and the hashes; structural properties (prefix consistency, halves of an odd secret, the 255-block limit) |
+
+Wycheproof files added: 11 (`pbkdf2_*` 5, `hmac_sha3_*` 4, `kmac*` 2), copied verbatim in CRLF form with the pins of
+`UPSTREAM.tsv` verified, listed as `run` in `manifest/base-hash-mac-kdf.tsv`. The 15 `pbes2_*` files stay excluded: they
+need the PBES2 ASN.1 parameters.

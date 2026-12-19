@@ -548,6 +548,102 @@ sha2!(
     32
 );
 
+/// SHA-512/t for any `t` (FIPS 180-4, section 5.3.6): SHA-512 with the initial value that the IV generation function
+/// makes for `t`, its output truncated to the leftmost `t` bits.
+///
+/// `t` is a positive integer below 512 and not 384 (SHA-384 has its own initial value). `t` need not be a multiple of 8:
+/// the digest has `ceil(t / 8)` octets and the unused low-order bits of the last octet are zero. SHA-512/224 and
+/// SHA-512/256 are [`Sha512_224`] and [`Sha512_256`], which implement [`Hash`]; this type is for the other values (the
+/// registries name SHA-512/t as a family) and takes `t` at run time, so it is not a [`Hash`] and an [`crate::hmac::Hmac`]
+/// cannot be built over it. In the FIPS mode only `t` of 224 and 256 are accepted: the standard approves only those.
+#[derive(Clone)]
+pub struct Sha512T {
+    core: Core512,
+    t: usize,
+}
+
+impl Sha512T {
+    /// The octets of the block, as for SHA-512.
+    pub const BLOCK_LEN: usize = 128;
+
+    /// A fresh state for SHA-512/`t`.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::error::Error::Invalid`] for a `t` that is 0, 384 or at least 512; in the FIPS mode
+    /// [`crate::error::Error::Fips`] for any `t` but 224 and 256.
+    pub fn new(t: usize) -> Result<Self, crate::error::Error> {
+        if t == 0 || t >= 512 || t == 384 {
+            return Err(crate::error::Error::Invalid(
+                "SHA-512/t needs 0 < t < 512 and t not 384",
+            ));
+        }
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            t == 224 || t == 256,
+            "FIPS mode: SHA-512/t is approved for t of 224 and 256 only",
+        )?;
+        let mut digits = [0u8; 3];
+        let mut n = 0;
+        let mut rest = t;
+        let mut rev = [0u8; 3];
+        while rest > 0 {
+            rev[n] = b'0' + u8::try_from(rest % 10).unwrap_or(0);
+            rest /= 10;
+            n += 1;
+        }
+        for i in 0..n {
+            digits[i] = rev[n - 1 - i];
+        }
+        let mut ivgen = Core512::new(IV512.map(|w| w ^ 0xa5a5_a5a5_a5a5_a5a5));
+        ivgen.update(b"SHA-512/");
+        ivgen.update(&digits[..n]);
+        let d = ivgen.finish(64);
+        let mut iv = [0u64; 8];
+        for (w, c) in iv.iter_mut().zip(d.as_bytes().chunks_exact(8)) {
+            let mut b = [0u8; 8];
+            b.copy_from_slice(c);
+            *w = u64::from_be_bytes(b);
+        }
+        let core = Core512::new(iv);
+        ct::zeroize_u64(&mut iv);
+        Ok(Self { core, t })
+    }
+
+    /// Absorb `data`.
+    pub fn update(&mut self, data: &[u8]) {
+        self.core.update(data);
+    }
+
+    /// Finish and return the digest of `ceil(t / 8)` octets, in the bits `t` leftmost bits.
+    #[must_use]
+    pub fn finalize(mut self) -> Digest {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::assert(crate::fips::needs::SHA512);
+        let full = self.core.finish(64);
+        let n = self.t.div_ceil(8);
+        let mut out = [0u8; 64];
+        out[..n].copy_from_slice(&full.as_bytes()[..n]);
+        if self.t % 8 != 0 {
+            out[n - 1] &= 0xffu8 << (8 - self.t % 8);
+        }
+        let d = Digest::from_bytes(&out[..n]);
+        ct::zeroize(&mut out);
+        d
+    }
+}
+
+/// SHA-512/`t` of `data` in one call; see [`Sha512T`].
+///
+/// # Errors
+///
+/// As [`Sha512T::new`].
+pub fn sha512_t(t: usize, data: &[u8]) -> Result<Digest, crate::error::Error> {
+    let mut h = Sha512T::new(t)?;
+    h.update(data);
+    Ok(h.finalize())
+}
+
 /// SHA-224 of `data`.
 #[must_use]
 pub fn sha224(data: &[u8]) -> [u8; 28] {

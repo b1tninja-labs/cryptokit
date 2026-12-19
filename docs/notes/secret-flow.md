@@ -570,8 +570,10 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/aead.rs` | public | - | 0 |
 | `src/aes.rs` | secret | 11 | 0 |
 | `src/bignum.rs` | secret | 84 | 1 |
+| `src/blake2.rs` | secret | 11 | 0 |
 | `src/cbc.rs` | secret | 7 | 0 |
 | `src/chacha.rs` | secret | 28 | 1 |
+| `src/cshake.rs` | secret | 17 | 1 |
 | `src/ct.rs` | secret | 13 | 0 |
 | `src/ecdsa.rs` | secret | 48 | 0 |
 | `src/ed25519.rs` | secret | 20 | 0 |
@@ -583,8 +585,12 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/hash.rs` | secret | 6 | 1 |
 | `src/hkdf.rs` | secret | 13 | 0 |
 | `src/hmac.rs` | secret | 10 | 2 |
+| `src/ikeprf.rs` | secret | 6 | 0 |
+| `src/kbkdf.rs` | secret | 35 | 0 |
 | `src/lib.rs` | plan | - | 0 |
 | `src/lms.rs` | secret | 139 | 2 |
+| `src/md2.rs` | secret | 4 | 0 |
+| `src/md4.rs` | secret | 6 | 0 |
 | `src/md5.rs` | secret | 7 | 0 |
 | `src/mldsa.rs` | secret | 132 | 5 |
 | `src/mlkem.rs` | secret | 54 | 4 |
@@ -592,13 +598,17 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/p256.rs` | secret | 0 | 0 |
 | `src/p384.rs` | secret | 0 | 0 |
 | `src/p521.rs` | secret | 0 | 0 |
+| `src/pbkdf2.rs` | secret | 12 | 0 |
 | `src/policy.rs` | public | - | 0 |
+| `src/prf.rs` | secret | 0 | 0 |
 | `src/random.rs` | public | - | 0 |
 | `src/rsa.rs` | secret | 159 | 4 |
 | `src/selftest.rs` | public | - | 30 |
 | `src/sha1.rs` | secret | 1 | 0 |
-| `src/sha2.rs` | secret | 0 | 0 |
+| `src/sha2.rs` | secret | 10 | 0 |
 | `src/sha3.rs` | secret | 17 | 0 |
+| `src/sshkdf.rs` | secret | 4 | 0 |
+| `src/tlsprf.rs` | secret | 6 | 0 |
 | `src/weier.rs` | secret | 37 | 1 |
 | `src/x25519.rs` | secret | 4 | 0 |
 | `src/xmss.rs` | secret | 62 | 1 |
@@ -797,3 +807,24 @@ over-block keys) and `lms::tests::finish_leaves_the_hasher_wiped`, `xmss::tests:
 engine). Removing the initial-value reset in `sha2` and the wipe in `sha3` once each made the `sha2`, `sha3`, `hmac`, `lms` and
 `xmss` tests fail (the last three through the finishers they call); the `hash` and `sha1` tests were not mutated. The branch-site and `ct::eq` counts of
 `tests/secret_flow.rs` did not change.
+
+## Hashes and derivations added 2026-12-18
+
+Read line by line against the questions above: `md4`, `md2`, `blake2`, `cshake`, `prf`, `pbkdf2`, `kbkdf`, `ikeprf`,
+`tlsprf`, `sshkdf`, and the `Sha512T` addition and the `Hash` implementation of the SHA-3 types in `sha2` and `sha3`.
+The branch sites are all on public quantities: the length of the input, the position in a block, the iteration count,
+the requested output length, a parameter such as `t` of SHA-512/t, the last-block flag of BLAKE2. None is on a byte of a
+password, a key or a message. Two findings:
+
+* **`md2` indexes a 256-byte table by a value derived from the message** (the checksum and every round: `S[c ^ L]`,
+  `S[t]`). That is a secret-dependent memory index, which the algorithm is made of; the module says in its header that it
+  makes no constant-time claim and is for interoperability with old data. It has no branch on the data.
+* **`cshake` has one `ct::eq`**, the tag comparison of `Kmac*::verify`; the recomputed tag is held in a guard. The
+  state of a `Kmac`, a `Blake2*` and a `Md4` is overwritten on drop and by the in-place finalizers.
+
+The compression functions of `md4` and `blake2` are XOR, AND, NOT, addition and fixed rotations of whole words, with
+the message words picked by public tables (`SIGMA`, the word order of MD4's rounds 2 and 3). `pbkdf2`, `tlsprf`,
+`sshkdf`, `kbkdf` and `ikeprf` hold every intermediate value (`U_j`, `T_i`, `A(i)`, `K(i)`, the key so far of the SSH
+KDF) in a `ct::Secret` that is wiped on every exit; they refuse to run in the FIPS mode, so the self-test question
+does not arise. No disassembly was read.
+

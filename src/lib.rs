@@ -1,6 +1,6 @@
 //! Cryptographic primitives in Rust: no third-party dependency, no unsafe, `no_std` with `alloc`.
 //!
-//! One module per primitive and one cargo feature per family; the default is everything but the legacy SHA-1 and MD5
+//! One module per primitive and one cargo feature per family; the default is everything but the legacy SHA-1, MD5, MD4 and MD2
 //! and the self-tests (`selftest`), and `full` is everything. The modules were moved from
 //! `tlskit` `3e0632a`. `ROADMAP.md` says what is proven, `PLAN.md` holds the split.
 //!
@@ -19,10 +19,14 @@ pub mod aead;
 pub mod aes;
 #[cfg(feature = "bignum")]
 pub mod bignum;
+#[cfg(feature = "blake2")]
+pub mod blake2;
 #[cfg(feature = "aes")]
 pub mod cbc;
 #[cfg(feature = "chacha")]
 pub mod chacha;
+#[cfg(feature = "cshake")]
+pub mod cshake;
 pub mod ct;
 #[cfg(feature = "ecc")]
 pub mod ecdsa;
@@ -42,8 +46,16 @@ pub mod hash;
 pub mod hkdf;
 #[cfg(feature = "hmac")]
 pub mod hmac;
+#[cfg(feature = "ikeprf")]
+pub mod ikeprf;
+#[cfg(feature = "kbkdf")]
+pub mod kbkdf;
 #[cfg(feature = "lms")]
 pub mod lms;
+#[cfg(feature = "md2")]
+pub mod md2;
+#[cfg(feature = "md4")]
+pub mod md4;
 #[cfg(feature = "md5")]
 pub mod md5;
 #[cfg(feature = "mldsa")]
@@ -64,7 +76,11 @@ pub mod p256;
 pub mod p384;
 #[cfg(feature = "ecc")]
 pub mod p521;
+#[cfg(feature = "pbkdf2")]
+pub mod pbkdf2;
 pub mod policy;
+#[cfg(feature = "prf")]
+pub mod prf;
 pub mod random;
 #[cfg(feature = "rsa")]
 pub mod rsa;
@@ -76,6 +92,10 @@ pub mod sha1;
 pub mod sha2;
 #[cfg(feature = "sha3")]
 pub mod sha3;
+#[cfg(feature = "sshkdf")]
+pub mod sshkdf;
+#[cfg(feature = "tlsprf")]
+pub mod tlsprf;
 #[cfg(feature = "ecc")]
 mod weier;
 #[cfg(feature = "x25519")]
