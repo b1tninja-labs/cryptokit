@@ -41,6 +41,20 @@
     X25519 and X448 hybrids and `Policy::FIPS` leaves `CompositeSig` out; `Policy::CNSA2` lists neither.
   - `fips-mode`: the X25519 and X448 hybrids, the SSH combiner, the OpenPGP seed-expanded keys and the composite signatures are
     refused with an error (no self-test was added); the NIST-curve TLS groups work on the components' own self-tests.
+
+- **secp256k1 and the binary-field curves** (features `secp256k1` and `ecc-binary`, both in `default` and `full`; round 9).
+  `secp256k1` (`a = 0`) on `weier`: `p` from RFC 9380 section 8.7, `n` from RFC 9591 section 6.5, and the base point **derived**
+  from the five key pairs of RFC 9591 appendix E.5 because SEC 2 is not served (`tests/data/secp256k1_derive_g.py`). `sectk233`,
+  `sectk283`, `sectk409`, `sectk571`, `sectb233`, `sectb283`, `sectb409`, `sectb571` over GF(2^m) (SP 800-186 section 3.3,
+  polynomial basis): ECDH, ECDSA (nonce, RFC 6979, raw and DER), SEC1 uncompressed, compressed and bare `X || Y`, full
+  public-key validation (`n Q` is the identity, so the cofactor-2 and cofactor-4 low-order points are refused). The field
+  (`gf2m`) is constant time (bit-serial carry-less multiply, the reduction folded into the shift); the Lopez-Dahab
+  projective formulas were derived here from the affine law of SP 800-186 A.2.1 and are proved against that law in the unit
+  tests. New policy names `Curve::Secp256k1`, `SectK233` ... `SectB571`. The FIPS mode and `Policy::FIPS` refuse all nine curves
+  (secp256k1: SP 800-186 H.2; the binary curves: deprecated, and no known-answer self-test). Evidence: the 80 binary ECDSA
+  vectors of RFC 6979 appendix A.2, own big-integer oracles, five RFC 9591 points through the crate, a hand-mutation table
+  (`docs/notes/ec-binary.md`). Not built: sect163, sect193, sect239, secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 (no
+  served parameters). **Project Wycheproof's secp256k1 and sect files are not vendored and were not run.**
 - **GOST** (feature `streebog`, feature `gost3410`, both in `default` and `full`; owner rule of 2026-12-16). `streebog`: GOST
   R 34.11-2012, 256 and 512 bits, `Hash` (so `Hmac<Streebog256>` is `HMAC_GOSTR3411_2012_256`, and PBKDF2, the TLS PRF and IKEv2
   `prf+` work over it); every vector of RFC 6986 section 10 and the HMAC, TLS PRF and `prf+` vectors of RFC 7836 appendix B.

@@ -19,6 +19,7 @@ parameter-set floors. `0` and `usize::MAX` mean "no limit from the policy".
   callers in one program can hold different ones, and the plain function is exactly `Policy::PERMISSIVE`.
 * Profiles: `Policy::PERMISSIVE` (the default), `Policy::FIPS` and `Policy::CNSA2`.
 * Curves (2026-12-18): `Curve` has P-256, P-384, P-521, P-224, P-192 and the five Brainpool curves; `Alg::X448` is new.
+* Curves (2026-12-19): `Curve` also has `Secp256k1` and the eight binary curves `SectK233` ... `SectB571`. `Policy::FIPS` allows none of them and `legacy_verify_curves` does not list them (SP 800-186 H.2 for secp256k1; the binary curves are deprecated and have no self-test: `docs/notes/ec-binary.md`).
   `Policy::FIPS` allows P-224, P-256, P-384 and P-521 to sign and agree, P-192 only to verify (`legacy_verify_curves`) and no
   Brainpool curve or X448. `check_verify_curve` is `curves` plus `legacy_verify_curves`, so narrowing `curves` alone
   narrows verification too.

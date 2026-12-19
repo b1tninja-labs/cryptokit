@@ -105,8 +105,12 @@ pub mod gostsym;
 #[cfg(feature = "gost3410")]
 #[rustfmt::skip]
 mod gost3410_params;
+#[cfg(feature = "ecc-binary")]
+mod ecdsa_binary;
 #[cfg(feature = "gcm-siv")]
 pub mod gcmsiv;
+#[cfg(feature = "ecc-binary")]
+mod gf2m;
 pub mod hash;
 #[cfg(feature = "hkdf")]
 pub mod hkdf;
@@ -200,6 +204,24 @@ pub mod rsa;
 mod sbox;
 #[cfg(feature = "scrypt")]
 pub mod scrypt;
+#[cfg(feature = "secp256k1")]
+pub mod secp256k1;
+#[cfg(feature = "ecc-binary")]
+pub mod sectb233;
+#[cfg(feature = "ecc-binary")]
+pub mod sectb283;
+#[cfg(feature = "ecc-binary")]
+pub mod sectb409;
+#[cfg(feature = "ecc-binary")]
+pub mod sectb571;
+#[cfg(feature = "ecc-binary")]
+pub mod sectk233;
+#[cfg(feature = "ecc-binary")]
+pub mod sectk283;
+#[cfg(feature = "ecc-binary")]
+pub mod sectk409;
+#[cfg(feature = "ecc-binary")]
+pub mod sectk571;
 #[cfg(feature = "seed")]
 pub mod seed;
 #[cfg(feature = "selftest")]

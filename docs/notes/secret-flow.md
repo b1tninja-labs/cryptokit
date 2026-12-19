@@ -561,6 +561,20 @@ its wiping of the intermediates are the same code shape, and `the_inversion_and_
 guards. The branch sites are the same four as `x25519` (the `fips-mode` gate, the all-zero test and the policy check).
 Reviewed 2026-12-18.
 
+### `gf2m`, `ecdsa_binary` (binary-field curves, 2026-12-19)
+
+| Operation | Secret | Path | Branches on a secret | Evidence |
+|---|---|---|---|---|
+| `BinCurve::fmul`, `fsqr`, `finv` | any field element | bit-serial: `m` iterations, each XORs `t & mask(bit of y)` and shifts with a masked XOR of the reduction polynomial; `finv` is a fixed chain on the public exponent `m - 1` | no | `tests/secret_flow.rs` fingerprint; the trace events 1 to 3 of `secret_scalar_operations_perform_the_same_operations_for_every_secret` |
+| `BinCurve::double`, `add` (complete) | a point of a secret multiple | raw addition and doubling every time, selection by masks for `P = Q`, `P = -Q`, either operand the identity | no | the same trace test (scalars 0, 1, 2, `n - 1`, scatter) |
+| `BinCurve::mul` | the scalar | fixed 4-bit windows over all `64 N` bits, `select_entry` reads all 16 entries | no | the trace test; the access pattern is **not** covered by a test (a direct table index keeps the trace: mutation M42, `docs/notes/ec-binary.md`) |
+| `BinCurve::mul_add_vartime`, `decompress_vartime`, `solve_quadratic_vartime`, `PublicKey::validated`, `verify*` | none (public) | skip zero windows, branch on trace and on `t` | yes, public data only | the doc comments; `ecdsa_binary::verify` is the only caller of the double-scalar path |
+| `ecdsa_binary::sign_*` | key, nonce, nonce inverse, `r d` | `x mod n` and `s = k^-1 (e + r d)` in `Field<N>` Montgomery form; `r == 0`, `s == 0`, the range check and the RFC 6979 retry are reject-only branches | reject-only | trace test, wipe-count test |
+
+The file inventory rows were counted by `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_flow -- --nocapture`. The branch
+sites of `gf2m.rs` that touch secrets are `if` on public loop counters and `m`; the `?`, `unwrap_or` and `.any(` sites are in
+the public-only paths named above. `secp256k1.rs` and the `sect*.rs` files are parameters and one macro call each.
+
 ### `ecdsa`
 
 The four sites the new FIPS parameters added to the macro (`restrict($fips_sign, ..)?`, `require($fips_needs)?` in signing and
@@ -794,6 +808,17 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/dh.rs` | secret | 102 | 3 |
 | `src/dsa.rs` | secret | 199 | 0 |
 | `src/ecdsa.rs` | secret | 52 | 0 |
+| `src/ecdsa_binary.rs` | secret | 90 | 0 |
+| `src/gf2m.rs` | secret | 67 | 0 |
+| `src/secp256k1.rs` | public | - | 0 |
+| `src/sectk233.rs` | public | - | 0 |
+| `src/sectb233.rs` | public | - | 0 |
+| `src/sectk283.rs` | public | - | 0 |
+| `src/sectb283.rs` | public | - | 0 |
+| `src/sectk409.rs` | public | - | 0 |
+| `src/sectb409.rs` | public | - | 0 |
+| `src/sectk571.rs` | public | - | 0 |
+| `src/sectb571.rs` | public | - | 0 |
 | `src/ed25519.rs` | secret | 33 | 0 |
 | `src/ed448.rs` | secret | 31 | 0 |
 | `src/error.rs` | public | - | 0 |

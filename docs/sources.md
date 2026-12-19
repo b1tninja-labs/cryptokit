@@ -136,7 +136,7 @@ curve, `[n]G` the identity) and again by the crate's tests.
 | RFC 6979 | appendix A.2.3 to A.2.7 (every vector of P-192, P-224, P-256, P-384, P-521), copied into `tests/data/rfc6979_ecdsa.tsv` by script | the deterministic-signing tests of every NIST curve |
 | RFC 6605 | sections 4 and 6 (the DNSKEY `X \| Y`, the RRSIG `r \| s`, both examples); RFC 4034 section 3.1.8.1 (the signed data) re-read | `from_xy`, `tests/data/rfc6605_dnssec.tsv` |
 | Renes, Costello, Batina, "Complete addition formulas for prime order elliptic curves" (EUROCRYPT 2016) | **not served, not read.** Algorithms 4 and 6 (`a = -3`) were already in the crate; algorithms 1 and 3 (any `a`) were written from the paper and are held by tests only (`docs/notes/ec-curves.md`) | the general-`a` formulas: **unverified against the text** |
-| SEC 2 | not served | secp256k1, secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 are not built |
+| SEC 2 | not served | secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 and sect163, sect193, sect239 are not built; secp256k1's base point is derived from RFC 9591 instead (see below) |
 | FIPS 186-4 | not served | P-192's legacy status is read from SP 800-186 and SP 800-131A only |
 
 ## Finite-field groups and DSA (2026-12-18)
@@ -394,3 +394,25 @@ records of RFC 9189 stand in for them.
 **Not read because not served (2026-12-19):** X-Wing (no C2SP document, no draft), `draft-ietf-lamps-pq-composite-sigs`, the SSH
 `sntrup761x25519-sha512` specification (RFC 9941 is cited by RFC 10042 and has no served sntrup761 text), the TLS drafts for
 `MLKEM512X25519`, `SecP256r1MLKEM512` and `MLKEM1024X448`, `curveSM2MLKEM768`, IKEv2 ML-KEM. Skipped, not built from memory.
+
+## secp256k1 and the binary-field curves (2026-12-19, round 9)
+
+Read for `src/secp256k1.rs`, `src/gf2m.rs`, `src/sectk*.rs`, `src/sectb*.rs`, `src/ecdsa_binary.rs` and
+`docs/notes/ec-binary.md`. The parameters of the binary curves were hand-transcribed from the SP 800-186 text returned by
+`nist_read` (not extracted by script, unlike the prime curves) and verified by `tests/data/binary_oracle.py` (generator on the
+curve, `[n]G` the identity, decimal and hex `n` equal) and, for `n`, against the order RFC 6979 prints for each curve.
+
+| Document | Read | Used for |
+|---|---|---|
+| RFC 9380 | section 8.7 (secp256k1: `p = 2^256 - 2^32 - 2^9 - 2^8 - 2^7 - 2^6 - 2^4 - 1`, `y^2 = x^3 + 7`) | `secp256k1` `p`, `a`, `b` |
+| RFC 9591 | section 6.5 (`Order()` of the secp256k1 group); appendix E.5 (five scalar and compressed-point pairs) | `secp256k1` `n`; `G` derived as `s^-1 (s G)` by `tests/data/secp256k1_derive_g.py`, a derivation and not a copy |
+| SP 800-186 | section 3.3 (curves over binary fields, deprecated: K-233, K-283, K-409, K-571, B-233, B-283, B-409, B-571; polynomial basis; K-163 and B-163 "legacy-use only, see FIPS 186-4"); appendix A.2.1 (the affine group law; the formula glyphs of the served text are garbled and were read for their content: `x3 = l^2 + l + a + x1 + x2`, `y3 = l (x1 + x3) + x3 + y1`, `l = (y1 + y2) / (x1 + x2)`, doubling `l = x1 + y1 / x1`, `-P = (x, x + y)`); D.1.4.1 and D.1.4.2 (partial and full public-key validation); D.2.2 (compression: `t` is the lowest coefficient of `y / x`; decompression through `w = x + a + b / x^2`, `alpha^2 + alpha = w`, `y = alpha x`; `x = 0` gives `y = sqrt(b)` and `t = 1` is invalid); E.1 (square root), E.2 (half-trace solution of `alpha^2 + alpha = w` for odd `m`, invalid when the trace is 1); H.2 (secp256k1 allowed "for blockchain-related applications") | `gf2m`, the curve files, the validation and compression code, the FIPS decisions |
+| SP 800-56A rev. 3 | appendix D table 24 (K and B curves 233 to 571 listed for key agreement) | recorded in `docs/notes/ec-binary.md`: the crate still refuses them in the FIPS mode (no self-test) |
+| SP 800-131A rev. 2 | table 2 (ECDSA generation needs `len(n) >= 224`; legacy verification of B-163, K-163, P-192) | same |
+| RFC 6979 | appendix A.2.9 to A.2.12 and A.2.14 to A.2.17 (K and B 233, 283, 409, 571: ten signatures each and the order `q`), copied by `tests/data/rfc6979_binary_extract.py`; A.2.8 and A.2.13 (163) read: key pairs without the field polynomial or base point | `tests/data/rfc6979_ecdsa_binary.tsv` (80 vectors) |
+| RFC 5480 | section 2.2 (ECPoint forms `04`, `02`, `03`; hybrid forms not used) | the SEC1 forms accepted |
+| RFC 5656 | section 10.2 (SSH names `nistk233`, `nistb233`, `nistk283`, `nistk409`, `nistb409`, `nistt571`) | which binary curves SSH names; sect283r1 and sect571r1 are not in that table |
+| RFC 4492, RFC 8422 | appendix A (equivalence of the NIST, SEC 2 and X9.62 names) | the curve names in `docs/notes/ec-binary.md` |
+| SEC 1 | not served | the `02`/`03` octet mapping for binary curves (`2 + t`) is SEC 1's and is **unverified** here; the compression bit `t` itself is SP 800-186 D.2.2 |
+| FIPS 186-4 | not served | K-163, B-163, sect193 and sect239 are not built |
+| Lopez and Dahab, "Improved algorithms for elliptic curve arithmetic in GF(2^n)" | **not served, not read**; the projective formulas in `gf2m` were derived from the affine law of SP 800-186 A.2.1 and are proved against an affine implementation of that law in `src/gf2m.rs`'s tests | `gf2m` |

@@ -254,3 +254,13 @@ Wycheproof has no GOST or Camellia-Kerberos file.
 | OpenPGP composite KEM (ML-KEM-768+X25519, ML-KEM-1024+X448) | `tests/hybrid_rfc9980.rs`, `tests/data/rfc9980/` | 2 samples | RFC 9980 appendices A.3 and A.4: secret subkey, public key re-derived, PKESK decapsulated, `mlkemKeyShare`, `ecdhKeyShare`, KEK and session key as printed (extracted from the RFC text by script) |
 | OpenPGP composite signature (ML-DSA-65+Ed25519, ML-DSA-87+Ed448) | `tests/composite_rfc9980.rs`, `tests/data/rfc9980/` | 2 keys, 2 detached signatures | RFC 9980 appendices A.3 and A.4: the signatures verify, the secret keys expand to the published public keys |
 | TLS hybrid groups, SSH hybrid methods | `tests/hybrid.rs` | per group and method | **No published vector exists** (RFC 10024 has none; RFC 10042 has none). Recomputed from this crate's own ML-KEM, X25519, P-256, P-384 and hashes with a scripted random source: self-consistency only, not independent |
+
+## secp256k1 and the binary-field curves (2026-12-19)
+
+| File | What | Source |
+|---|---|---|
+| `tests/data/rfc6979_ecdsa_binary.tsv` | the 80 ECDSA vectors of RFC 6979 appendix A.2.9 to A.2.12 and A.2.14 to A.2.17 (K-233, K-283, K-409, K-571, B-233, B-283, B-409, B-571; SHA-1 to SHA-512 x "sample", "test"), and one `q` row per curve | copied by script (`rfc6979_binary_extract.py`) from the RFC text of the local mirror; K-163 and B-163 (A.2.8, A.2.13) are not copied because their curves are not built |
+| `tests/data/binary_curves_oracle.tsv` | per curve: 1 `param` row, 14 scalar multiples (both SEC1 forms), 3 low-order points (`lowpoint`), 4 ECDH, 4 ECDSA with a given nonce | **our own oracle**, not a published vector: `binary_oracle.py` is a big-integer GF(2^m) and curve implementation written from the definition (SP 800-186 3.3 and A.2.1), with the parameters transcribed from SP 800-186 |
+| `tests/data/secp256k1_oracle.tsv` | `param`, 28 scalar multiples, 35 ECDH and 35 ECDSA signatures with a given nonce | **our own oracle** (`secp256k1_oracle.py`, same layout as `ec_curves_oracle.tsv`); `G` from `secp256k1_derive_g.py` (RFC 9380, RFC 9591) |
+| RFC 9591 appendix E.5 | five (scalar, compressed point) pairs, held in `tests/ec_curves.rs` | the independent check of `G`: the crate's public key of each scalar is the RFC's point |
+| Project Wycheproof `ecdh_secp256k1*`, `ecdsa_secp256k1_*`, `ecdh_sect283k1` to `ecdh_sect571r1` | **not vendored, not run**: they are in the pin (`UPSTREAM.tsv`) but no copy was available offline, and fetching needs the owner's permission. `manifest/*.tsv` keeps them `excluded` | C2SP/wycheproof `c0cfeee` |

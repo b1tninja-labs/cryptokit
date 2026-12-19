@@ -131,8 +131,12 @@ document; the section citations travel with the moved code and are recorded in `
 | [ok] | `gostsym.ike`: RFC 9385 appendix A.1.1: public keys, shared key, SKEYSEED, prf+, KTREE keys, the protected IKE_AUTH message | RFC 9385 6, A.1.1 | `tests/gost_ike.rs::rfc_9385_a1_1_ike_sa_init_and_protected_ike_auth` |
 | [ok] | `gost.fips`: GOST 28147-89, GOST R 34.11-94, the GOST symmetric protocols and the Camellia Kerberos types are refused in the FIPS mode | docs/notes/gost-symmetric.md | `tests/fips_mode.rs::gost_symmetric_and_kerberos_camellia_are_refused` |
 | [open] | `pk.sm2`: SM2, SM3, SM4 (no source served) | GM/T, not served | `tests/gost3410.rs::sm2_sm3_sm4` |
-| [open] | `pk.secp256k1`: secp256k1 (base point and order are in no served specification) | SEC 2 (not served); SP 800-186 H.2 | `tests/ec_curves.rs::secp256k1` |
+| [ok] | `pk.secp256k1`: secp256k1 ECDH and ECDSA on `weier` (`a = 0`); `p` from RFC 9380, `n` from RFC 9591, `G` derived from RFC 9591 appendix E.5 (SEC 2 is not served); refused by the FIPS mode | RFC 9380 8.7; RFC 9591 6.5 and appendix E.5; SP 800-186 H.2 | `tests/ec_curves.rs::secp256k1_generator_reproduces_the_rfc_9591_appendix_e_5_points` |
 | [open] | `pk.secp_small_curves`: secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 (the same reason) | SEC 2 (not served) | `tests/ec_curves.rs::secp_small_koblitz_curves` |
+| [ok] | `pk.sect_binary`: K-233, K-283, K-409, K-571, B-233, B-283, B-409, B-571 over GF(2^m): ECDH, ECDSA (nonce, RFC 6979, DER), SEC1 uncompressed and compressed, full public-key validation; constant-time multiplier; refused by the FIPS mode (feature `ecc-binary`) | SP 800-186 3.3, A.2.1, D.1.4, D.2.2, E.1, E.2; RFC 6979 A.2.9 to A.2.12, A.2.14 to A.2.17 | `tests/binary_curves.rs::the_rfc_6979_vectors_of_appendix_a_2_hold` |
+| [ok] | `pk.sect_binary.group_law`: the Lopez-Dahab formulas (derived here from the affine law) agree with the affine law of SP 800-186 A.2.1 for every pair of points, doubling, the identity and the inverse, on all eight curves | SP 800-186 A.2.1 | `src/gf2m.rs::the_projective_group_law_agrees_with_the_affine_law_of_the_specification_on_every_curve` |
+| [open] | `pk.sect163_193_239`: sect163k1, sect163r1, sect193r1, sect193r2, sect239k1 (their parameters are in no served specification; SP 800-186 says "see FIPS 186-4") | FIPS 186-4, SEC 2 (not served) | `tests/binary_curves.rs::sect163_sect193_sect239` |
+| [open] | `pk.wycheproof_secp256k1_sect`: Project Wycheproof's `ecdh_secp256k1*`, `ecdsa_secp256k1_*`, `ecdh_sect283k1` to `ecdh_sect571r1` files (listed in `UPSTREAM.tsv`, not vendored: fetching them needs the owner's permission) | `tests/data/wycheproof/UPSTREAM.tsv` | `tests/binary_curves.rs::wycheproof_secp256k1_and_sect_files` |
 
 ## Post-quantum (M3)
 

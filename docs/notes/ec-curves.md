@@ -116,18 +116,21 @@ the NIST curves is the same functions, one extra `bool` test per field-formula c
 
 ## Skipped, with the evidence
 
-**secp256k1, secp160r1, secp160r2, secp160k1, secp192k1, secp224k1.** The base point and order are in no served
-specification. SP 800-186 appendix H.2 only names secp256k1 ("specified in SEC 2", allowed "for blockchain-related
-applications"); SEC 2 is not served. `rg --no-ignore` for the secp256k1 generator's first words (`79BE667E F9DCBBAC`) and the
-order's tail (`BAAEDCE6 AF48A03B`) over the RFC mirror, the NIST corpus, C2SP, the drafts, IANA, W3C, FIDO and ISO found nothing; RFC 9380
-section 8.7, which the inventory cites, prints `p` and the curve equation but not `G` or `n`, as the inventory says.
-Project Wycheproof contains the generator as a public key in its secp256k1 files, but a test corpus is not a
-specification, and deriving the curve from the vectors that test it would make the test circular. The `a = 0` and `a`
-small cases would run on the general formulas as they stand (an `a = 0` specialisation would be a speed-up, not a
-need). They are `#[ignore]` stubs: `tests/ec_curves.rs::secp256k1` and `::secp_small_koblitz_curves`, and their
-Wycheproof files are listed as excluded with this reason.
+**secp160r1, secp160r2, secp160k1, secp192k1, secp224k1.** The parameters are in no served specification (SEC 2 is
+not served; SP 800-186 names none of them). They were searched for again on 2026-12-19 over the RFC mirror, the drafts,
+C2SP, W3C, the NIST corpus and ISO, and found nowhere. They are `#[ignore]` stubs (`tests/ec_curves.rs::secp_small_koblitz_curves`)
+and their Wycheproof files are listed as excluded with this reason.
 
-**Binary curves** (`sect163k1` and the rest), **GOST and SM2 curves**: not part of this request.
+**secp256k1 is built** (round 9, 2026-12-19) from text that is served: `p` and `y^2 = x^3 + 7` from RFC 9380 section 8.7, the
+order `n` from RFC 9591 section 6.5, and the base point `G` **derived** by `tests/data/secp256k1_derive_g.py` as
+`G = s^-1 (s G)` from the five (scalar, compressed point) pairs of RFC 9591 appendix E.5. The five agree, `n G` is the
+identity, and the result begins with the words the previous version of this note searched for (79BE667E F9DCBBAC). Because the derivation uses a protocol's examples rather
+than a curve specification, the evidence is stated as it is: the RFC computed its points with the real `G`, and a wrong `G`
+would not reproduce five unrelated points. It is refused by the FIPS mode (SP 800-186 H.2: blockchain applications only) and by
+`Policy::FIPS`. Project Wycheproof's secp256k1 files are in the pin and are not vendored (see `docs/notes/ec-binary.md`
+"Not verified").
+
+**GOST and SM2 curves**: not part of this request. The binary-field curves are in `docs/notes/ec-binary.md`.
 
 ## What was checked, and how
 

@@ -860,6 +860,14 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         "a hash state: absorbs the HMAC key pads and the secrets of the GOST KDFs",
     ),
     ("weier.rs", "PublicKey", Class::Public, "a curve point"),
+    ("gf2m.rs", "PublicKey", Class::Public, "a curve point"),
+    (
+        "gf2m.rs",
+        "SecretKey",
+        Class::Secret,
+        "the private scalars of the eight binary-field curves (K/B-233, 283, 409, 571)",
+    ),
+    ("gf2m.rs", "SharedSecret", Class::Secret, "the ECDH output"),
     (
         "weier.rs",
         "SecretKey",
@@ -1461,6 +1469,27 @@ fn primitives(cov: &mut Coverage) {
     let marks: Marks = vec![("p384 scalar", &p384_bytes), ("p384 shared", &p384_z_bytes)];
     assert_debug_clean("p384::SecretKey", &p384_sk, &marks);
     assert_debug_clean("p384::SharedSecret", &p384_z, &marks);
+    // The binary-field curves share one macro (and the rows); K-283 stands for them.
+    let mut k283_scalar = marked(14, 36);
+    k283_scalar[0] = 0;
+    let k283_sk = cryptokit::sectk283::SecretKey::from_random_octets(&k283_scalar).unwrap();
+    let k283_peer = cryptokit::sectk283::SecretKey::from_random_octets(&{
+        let mut b = marked(15, 36);
+        b[0] = 0;
+        b
+    })
+    .unwrap()
+    .public_key();
+    let k283_z = cryptokit::sectk283::ecdh(&k283_sk, &k283_peer).unwrap();
+    let k283_z_bytes = *k283_z.as_bytes();
+    let marks: Marks = vec![
+        ("k283 scalar", &k283_scalar),
+        ("k283 shared", &k283_z_bytes),
+    ];
+    assert_debug_clean("sectk283::SecretKey", &k283_sk, &marks);
+    assert_debug_clean("sectk283::SharedSecret", &k283_z, &marks);
+    cov.hit("gf2m.rs", "SecretKey");
+    cov.hit("gf2m.rs", "SharedSecret");
     cov.hit("weier.rs", "SecretKey");
     cov.hit("weier.rs", "SharedSecret");
     // P-521 shares the macro (and the row) of the other curves; the 66-octet scalar has seven discarded bits.
@@ -2184,6 +2213,8 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("mldsa.rs", "MlDsaKey", Via("ct.rs", "Secret")),
     ("slhdsa.rs", "SlhDsaKey", Via("ct.rs", "Secret")),
     ("weier.rs", "SecretKey", Own),
+    ("gf2m.rs", "SecretKey", Own),
+    ("gf2m.rs", "SharedSecret", Own),
     ("gost3410.rs", "SecretKey", Own),
     ("gost3410.rs", "SharedSecret", Own),
     ("streebog.rs", "Streebog", Own),

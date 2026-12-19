@@ -760,3 +760,12 @@ ecdsa_curve!(bp320r1, bp320r1, 5, 40, 320, 0xff, fips_sign: false, fips_verify: 
 ecdsa_curve!(bp384r1, bp384r1, 6, 48, 384, 0x7f, fips_sign: false, fips_verify: false, fips_needs: &[]);
 #[cfg(feature = "brainpool")]
 ecdsa_curve!(bp512r1, bp512r1, 8, 64, 512, 0xff, fips_sign: false, fips_verify: false, fips_needs: &[]);
+
+// secp256k1: SP 800-186 appendix H.2 allows it for blockchain-related applications only, so the FIPS mode refuses it.
+#[cfg(feature = "secp256k1")]
+ecdsa_curve!(secp256k1, secp256k1, 4, 32, 256, 0xff, fips_sign: false, fips_verify: false, fips_needs: &[]);
+// The binary-field curves (feature ecc-binary): src/ecdsa_binary.rs.
+#[cfg(feature = "ecc-binary")]
+pub use crate::ecdsa_binary::{
+    sectb233, sectb283, sectb409, sectb571, sectk233, sectk283, sectk409, sectk571,
+};

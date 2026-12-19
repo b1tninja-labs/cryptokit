@@ -350,6 +350,24 @@ pub enum Curve {
     BrainpoolP384r1,
     /// brainpoolP512r1 (RFC 5639).
     BrainpoolP512r1,
+    /// secp256k1 (SEC 2; parameters in docs/notes/ec-binary.md).
+    Secp256k1,
+    /// NIST K-233 (sect233k1; binary field, SP 800-186 section 3.3, deprecated there).
+    SectK233,
+    /// NIST K-283 (sect283k1; binary field, SP 800-186 section 3.3, deprecated there).
+    SectK283,
+    /// NIST K-409 (sect409k1; binary field, SP 800-186 section 3.3, deprecated there).
+    SectK409,
+    /// NIST K-571 (sect571k1; binary field, SP 800-186 section 3.3, deprecated there).
+    SectK571,
+    /// NIST B-233 (sect233r1; binary field, SP 800-186 section 3.3, deprecated there).
+    SectB233,
+    /// NIST B-283 (sect283r1; binary field, SP 800-186 section 3.3, deprecated there).
+    SectB283,
+    /// NIST B-409 (sect409r1; binary field, SP 800-186 section 3.3, deprecated there).
+    SectB409,
+    /// NIST B-571 (sect571r1; binary field, SP 800-186 section 3.3, deprecated there).
+    SectB571,
     /// The GOST R 34.10-2001 test parameter set (RFC 4357 section 11.4, RFC 7091 section 7.1).
     GostTest,
     /// `id-tc26-gost-3410-2012-256-paramSetA` (RFC 7836), GC256A of RFC 9189.

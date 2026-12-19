@@ -63,8 +63,11 @@ verification policy is that of Ed25519; see `cryptokit::ed448`.
 
 Curves: ECDH and ECDSA over P-256, P-384, P-521 and P-224 (feature `ecc`), P-192 (feature `ecc-p192`, legacy) and the
 Brainpool curves of RFC 5639 (feature `brainpool`), with SEC1 compressed points and DNSSEC's bare `X || Y`; X25519 and
-X448 (feature `x448`). secp256k1 and the other SEC 2 curves are not built (their parameters are in no served
-specification). `docs/notes/ec-curves.md`.
+X448 (feature `x448`). secp256k1 (feature `secp256k1`; its base point is derived from RFC 9591, SEC 2 is not served) and
+the binary-field curves K/B-233, 283, 409 and 571 (feature `ecc-binary`, deprecated by SP 800-186, constant-time
+bit-serial arithmetic, slow: a K-571 scalar multiplication takes a fraction of a second) with ECDH, ECDSA and SEC1 points;
+the FIPS mode refuses both. The other SEC 2 curves (secp160r1, secp160r2, secp160k1, secp192k1, secp224k1, sect163, sect193,
+sect239) are not built (their parameters are in no served specification). `docs/notes/ec-curves.md`, `docs/notes/ec-binary.md`.
 
 GOST (features `streebog` and `gost3410`): Streebog (GOST R 34.11-2012, RFC 6986) with HMAC, and GOST R 34.10-2012 and
 -2001 signatures (RFC 7091) over eight parameter sets, with the little-endian wire forms of RFC 9558, VKO, `KDF_TREE` and

@@ -62,7 +62,13 @@ fn rows(file: &str) -> Vec<Row> {
 /// The oracle rows of one curve, by kind.
 fn oracle(curve: &str) -> BTreeMap<String, Vec<Row>> {
     let mut out: BTreeMap<String, Vec<Row>> = BTreeMap::new();
-    for r in rows("ec_curves_oracle.tsv") {
+    // `secp256k1_oracle.tsv` has the same layout; it is read for that curve only
+    let file = if curve == "secp256k1" {
+        "secp256k1_oracle.tsv"
+    } else {
+        "ec_curves_oracle.tsv"
+    };
+    for r in rows(file) {
         if r[1] == curve {
             out.entry(r[0].clone()).or_default().push(r);
         }
@@ -420,6 +426,8 @@ macro_rules! suite {
 }
 
 suite!(p224, p224, p224, "P-224");
+#[cfg(feature = "secp256k1")]
+suite!(secp256k1, secp256k1, secp256k1, "secp256k1");
 #[cfg(feature = "ecc-p192")]
 suite!(p192, p192, p192, "P-192");
 #[cfg(feature = "brainpool")]
@@ -611,11 +619,44 @@ fn the_dnssec_examples_of_rfc_6605_verify_from_raw_xy_and_raw_rs() {
 
 // ------------------------------------------------------------------------------------------------ not built
 
-/// secp256k1: the base point and the order are in no served specification (SEC 2 is not served; SP 800-186 appendix H.2
-/// only names the curve), so the curve is not built. See `docs/notes/ec-curves.md`.
+/// secp256k1 is built from served text: `p` and `y^2 = x^3 + 7` from RFC 9380 section 8.7, the order `n` from RFC 9591
+/// section 6.5, and the base point derived (`tests/data/secp256k1_derive_g.py`) from the five (scalar, compressed point)
+/// pairs of RFC 9591 appendix E.5, because SEC 2 is not served. This test feeds the same five pairs through the crate:
+/// the public key of each scalar is the RFC's point, so `G` is the one the RFC computed with.
+#[cfg(feature = "secp256k1")]
 #[test]
-#[ignore = "not implemented: pk.secp256k1: its base point and order are in no served specification"]
-fn secp256k1() {}
+fn secp256k1_generator_reproduces_the_rfc_9591_appendix_e_5_points() {
+    let pairs = [
+        (
+            "0d004150d27c3bf2a42f312683d35fac7394b1e9e318249c1bfe7f0795a83114",
+            "02f37c34b66ced1fb51c34a90bdae006901f10625cc06c4f64663b0eae87d87b4f",
+        ),
+        (
+            "841d3a6450d7580b4da83c8e618414d0f024391f2aeb511d7579224420aa81f0",
+            "03c699af97d26bb4d3f05232ec5e1938c12f1e6ae97643c8f8f11c9820303f1904",
+        ),
+        (
+            "8d2624f532af631377f33cf44b5ac5f849067cae2eacb88680a31e77c79b5a80",
+            "02fa2aaccd51b948c9dc1a325d77226e98a5a3fe65fe9ba213761a60123040a45e",
+        ),
+        (
+            "2b19b13f193f4ce83a399362a90cdc1e0ddcd83e57089a7af0bdca71d47869b2",
+            "03077507ba327fc074d2793955ef3410ee3f03b82b4cdc2370f71d865beb926ef6",
+        ),
+        (
+            "7a443bde83dc63ef52dda354005225ba0e553243402a4705ce28ffaafe0f5b98",
+            "02ad53031ddfbbacfc5fbda3d3b0c2445c8e3e99cbc4ca2db2aa283fa68525b135",
+        ),
+    ];
+    for (secret, point) in pairs {
+        let key = cryptokit::secp256k1::SecretKey::from_bytes(&unhex(secret)).unwrap();
+        assert_eq!(
+            key.public_key().to_sec1_compressed()[..],
+            unhex(point)[..],
+            "{secret}"
+        );
+    }
+}
 
 /// secp160r1, secp160r2, secp160k1, secp192k1 and secp224k1: the same reason.
 #[test]

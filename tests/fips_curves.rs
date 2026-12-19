@@ -8,6 +8,10 @@
 //! * the Brainpool curves are refused outright. SP 800-186 appendix H.1 *allows* them for interoperability, but this
 //!   crate's mode approves only what its owner listed (P-224, P-256, P-384, P-521): the refusal is a decision, written down
 //!   in `docs/notes/ec-curves.md`, not something SP 800-186 says;
+//! * secp256k1 is refused outright: SP 800-186 appendix H.2 allows it only for blockchain-related applications;
+//! * the binary-field curves (K/B-233, 283, 409, 571, features `ecc-binary`) are refused outright. SP 800-186 section 3.3
+//!   deprecates them and SP 800-56A rev. 3 table 24 still lists them for key agreement, but the crate has no known-answer
+//!   self-test for them, and the mode refuses what it cannot test (`docs/notes/ec-binary.md`);
 //! * X448 is refused like X25519.
 //!
 //! **The mode is not a FIPS 140-3 validation** (`docs/notes/fips-selftests.md`).
@@ -187,6 +191,56 @@ fn the_brainpool_curves_are_refused_everywhere() {
     assert!(bp256r1::PublicKey::from_sec1_compressed(&pk.to_sec1_compressed()).is_ok());
 }
 
+/// secp256k1 and the binary curves: every operation of the mode is refused, with the reason in the message.
+#[test]
+fn secp256k1_and_the_binary_curves_are_refused_everywhere() {
+    fips::enable();
+    let digest = sha256(b"sample");
+    // secp256k1: G from the crate's own parameter test is not needed; a point is parsed (not an operation of the mode)
+    let key_octets = {
+        let mut d = [0u8; 32];
+        d[31] = 7;
+        d
+    };
+    let key = cryptokit::secp256k1::SecretKey::from_bytes(&key_octets).unwrap();
+    fips_error(
+        "secp256k1 ECDSA sign",
+        ecdsa::secp256k1::sign_deterministic(&key, &digest, &HmacSha256),
+    );
+    fips_error(
+        "secp256k1 key generation",
+        cryptokit::secp256k1::SecretKey::from_random_octets(&[0x42; 32]),
+    );
+    panics("secp256k1 public key", || key.public_key());
+
+    // sectk283 stands for the eight binary curves, which share one macro; the refusal is in the macro
+    let mut octets = [0u8; 36];
+    octets[35] = 7;
+    let key = cryptokit::sectk283::SecretKey::from_bytes(&octets).unwrap();
+    let mut message = None;
+    for r in [
+        ecdsa::sectk283::sign_deterministic(&key, &digest, &HmacSha256).map(|_| ()),
+        ecdsa::sectk283::sign_with_nonce(&key, &digest, &[1; 36]).map(|_| ()),
+        cryptokit::sectk283::SecretKey::from_random_octets(&[0x42; 36]).map(|_| ()),
+    ] {
+        match r {
+            Err(Error::Fips(m)) => message = Some(m),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(
+        message.unwrap().contains("self-test"),
+        "the message says why"
+    );
+    panics("sectk283 public key", || key.public_key());
+    let mut octets = [0u8; 72];
+    octets[71] = 7;
+    fips_error(
+        "K-571 key generation",
+        cryptokit::sectk571::SecretKey::from_random_octets(&octets).map(|_| ()),
+    );
+}
+
 #[test]
 fn x448_is_refused_like_x25519() {
     fips::enable();
@@ -227,6 +281,26 @@ fn policy_fips_agrees_with_the_mode() {
         assert!(
             p.check_curve(c).is_err() && p.check_verify_curve(c).is_err(),
             "{c:?}"
+        );
+    }
+    for c in [
+        Curve::Secp256k1,
+        Curve::SectK233,
+        Curve::SectK283,
+        Curve::SectK409,
+        Curve::SectK571,
+        Curve::SectB233,
+        Curve::SectB283,
+        Curve::SectB409,
+        Curve::SectB571,
+    ] {
+        assert!(
+            p.check_curve(c).is_err() && p.check_verify_curve(c).is_err(),
+            "{c:?}"
+        );
+        assert!(
+            Policy::PERMISSIVE.check_curve(c).is_ok(),
+            "{c:?} is allowed outside the mode"
         );
     }
     assert!(p.check_alg(Alg::X448).is_err());
