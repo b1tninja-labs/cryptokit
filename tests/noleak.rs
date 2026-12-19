@@ -576,7 +576,7 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         "weier.rs",
         "SecretKey",
         Class::Secret,
-        "the P-256 and P-384 private scalars",
+        "the private scalars of every prime curve (P-256, P-384, P-521, P-224, P-192, Brainpool)",
     ),
     ("weier.rs", "SharedSecret", Class::Secret, "the ECDH output"),
     (
@@ -591,6 +591,13 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         Class::Secret,
         "the X25519 output",
     ),
+    (
+        "x448.rs",
+        "SecretKey",
+        Class::Secret,
+        "the X448 private key",
+    ),
+    ("x448.rs", "SharedSecret", Class::Secret, "the X448 output"),
     (
         "ed25519.rs",
         "SecretKey",
@@ -804,6 +811,21 @@ fn primitives(cov: &mut Coverage) {
     let e = cryptokit::x25519::diffie_hellman(&sk, &[0u8; 32]).unwrap_err();
     assert_error_clean("x25519 zero point", &e, &marks);
 
+    // X448.
+    let sk_bytes: [u8; 56] = arr(31);
+    let peer_bytes: [u8; 56] = arr(32);
+    let sk = cryptokit::x448::SecretKey::from_random_octets(sk_bytes);
+    let peer = cryptokit::x448::SecretKey::from_random_octets(peer_bytes).public_key();
+    let shared = cryptokit::x448::diffie_hellman(&sk, &peer).unwrap();
+    let shared_bytes = *shared.as_bytes();
+    let marks: Marks = vec![("x448 secret", &sk_bytes), ("x448 shared", &shared_bytes)];
+    assert_debug_clean("x448::SecretKey", &sk, &marks);
+    assert_debug_clean("x448::SharedSecret", &shared, &marks);
+    cov.hit("x448.rs", "SecretKey");
+    cov.hit("x448.rs", "SharedSecret");
+    let e = cryptokit::x448::diffie_hellman(&sk, &[0u8; 56]).unwrap_err();
+    assert_error_clean("x448 zero point", &e, &marks);
+
     // Ed25519: the seed, and the scalar and nonce prefix derived from it.
     let seed: [u8; 32] = arr(9);
     let expanded = cryptokit::sha2::sha512(&seed);
@@ -881,6 +903,38 @@ fn primitives(cov: &mut Coverage) {
     let marks: Marks = vec![("p521 scalar", &p521_bytes), ("p521 shared", &p521_z_bytes)];
     assert_debug_clean("p521::SecretKey", &p521_sk, &marks);
     assert_debug_clean("p521::SharedSecret", &p521_z, &marks);
+    // The other prime curves share the macro of the three above; each is built, shown and refused here once. A
+    // refused private scalar and a refused point carry a fixed string.
+    macro_rules! other_curve {
+        ($curve:ident, $len:literal, $seed:literal) => {{
+            let name = stringify!($curve);
+            let bytes = marked($seed, $len);
+            let sk = cryptokit::$curve::SecretKey::from_random_octets(&bytes).unwrap();
+            let peer = cryptokit::$curve::SecretKey::from_random_octets(&marked($seed + 1, $len))
+                .unwrap()
+                .public_key();
+            let z = cryptokit::$curve::ecdh(&sk, &peer).unwrap();
+            let zb = *z.as_bytes();
+            let marks: Marks = vec![("scalar", &bytes), ("shared", &zb)];
+            assert_debug_clean(name, &sk, &marks);
+            assert_debug_clean(name, &z, &marks);
+            let e = cryptokit::$curve::SecretKey::from_bytes(&[0xff; $len]).unwrap_err();
+            assert_error_clean(name, &e, &marks);
+            let mut off = peer.to_sec1_uncompressed();
+            off[$len] ^= marked(4, 1)[0];
+            let e = cryptokit::$curve::PublicKey::from_sec1_uncompressed(&off).unwrap_err();
+            assert_error_clean(name, &e, &marks);
+            let e = cryptokit::$curve::PublicKey::from_sec1_compressed(&off[..$len]).unwrap_err();
+            assert_error_clean(name, &e, &marks);
+        }};
+    }
+    other_curve!(p224, 28, 40);
+    other_curve!(p192, 24, 42);
+    other_curve!(bp224r1, 28, 44);
+    other_curve!(bp256r1, 32, 46);
+    other_curve!(bp320r1, 40, 48);
+    other_curve!(bp384r1, 48, 50);
+    other_curve!(bp512r1, 64, 52);
     // The finite-field exponent and shared secret.
     let g = cryptokit::ffdhe::Group::Ffdhe2048;
     let mut exp = marked(14, g.exponent_len());
@@ -1193,6 +1247,8 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("ed448.rs", "SecretKey", Via("ct.rs", "Secret")),
     ("x25519.rs", "SecretKey", Own),
     ("x25519.rs", "SharedSecret", Own),
+    ("x448.rs", "SecretKey", Own),
+    ("x448.rs", "SharedSecret", Own),
 ];
 
 fn read_src(file: &str) -> String {

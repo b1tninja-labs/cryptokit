@@ -53,7 +53,7 @@ const WIDTH: usize = 56;
 const DIGEST_LEN: usize = 114;
 
 /// `p = 2^448 - 2^224 - 1` (RFC 8032 section 5.2, table 2).
-const P_LIMBS: [u64; 7] = hex_limbs(
+pub(crate) const P_LIMBS: [u64; 7] = hex_limbs(
     "fffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
 );
 const P: Field<7> = Field::new(P_LIMBS);

@@ -17,6 +17,26 @@
   functions are refused until they have a self-test (`docs/notes/fips-selftests.md`).
 - Wycheproof: `pbkdf2_*`, `hmac_sha3_*` and `kmac*` (11 files) are vendored and run.
 
+- **More curves** (owner rule of 2026-12-16: a curve a protocol uses is supported; refusals live in `policy` and
+  `fips-mode`). `docs/notes/ec-curves.md` has the decisions, evidence and what was not verified.
+  - `weier` takes any coefficient `a` (complete formulas of Renes, Costello and Batina, algorithms 1 and 3, beside 4 and
+    6 for `a = -3`, which the NIST curves keep). **Those two algorithms were not checked against the paper** (not
+    served); tests hold them (`docs/sources.md`).
+  - New curves: `p224` (feature `ecc`), `p192` (feature `ecc-p192`, legacy, not in `default`) and the Brainpool curves
+    `bp224r1`, `bp256r1`, `bp320r1`, `bp384r1`, `bp512r1` (feature `brainpool`, in `default`), each with ECDH and
+    `ecdsa::<curve>`. New feature `x448` (in `default`): X448, RFC 7748.
+  - Every prime curve, the old ones too, gains SEC1 compressed points (`PublicKey::from_sec1_compressed`, `from_sec1`,
+    `to_sec1_compressed`) and the bare `X || Y` of DNSSEC (`from_xy`, `to_xy`); `from_sec1_uncompressed` still refuses a
+    compressed point.
+  - `policy`: `Curve` gains `P224`, `P192` and the five Brainpool curves; `Alg` gains `X448`; `Policy` gains
+    `legacy_verify_curves` and `check_verify_curve` (P-192 verifies under `Policy::FIPS`, nothing else does).
+    `Policy::FIPS.curves` is now P-224, P-256, P-384 and P-521 (it was every curve).
+  - `fips-mode`: P-224 is approved with its own self-test (`selftest::Test::EcSmall`, so `TESTS` has one more entry);
+    P-192 may only verify (SP 800-131A rev. 2 table 2); the Brainpool curves and X448 are refused (the brief: SP 800-186
+    appendix H.1 allows Brainpool). `fips::HmacSha224` is new.
+  - Tested against RFC 6979 A.2.3 to A.2.7 (50 vectors), RFC 6605 (two DNSSEC examples), RFC 7748 (X448 including the
+    1,000,000-iteration vector), an independent Python model (349 rows) and 35 Wycheproof files (16,867 cases) plus
+    `x448_test` (510). secp256k1 and the other SEC 2 curves are not built: their base points are in no served source.
 - **Policy, not preference** (owner rule of 2026-12-16): a primitive accepts what a published protocol uses, and what a
   deployment refuses is a `cryptokit::policy::Policy`, a `Copy`, `no_std`, allocation-free value with the profiles
   `PERMISSIVE` (the default of every function without a policy argument), `FIPS` (the input limits of `fips-mode`, which

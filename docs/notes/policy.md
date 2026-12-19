@@ -18,6 +18,10 @@ parameter-set floors. `0` and `usize::MAX` mean "no limit from the policy".
 * A module's `*_under_policy` function is the plain function after those checks. There is no global policy, so two
   callers in one program can hold different ones, and the plain function is exactly `Policy::PERMISSIVE`.
 * Profiles: `Policy::PERMISSIVE` (the default), `Policy::FIPS` and `Policy::CNSA2`.
+* Curves (2026-12-18): `Curve` has P-256, P-384, P-521, P-224, P-192 and the five Brainpool curves; `Alg::X448` is new.
+  `Policy::FIPS` allows P-224, P-256, P-384 and P-521 to sign and agree, P-192 only to verify (`legacy_verify_curves`) and no
+  Brainpool curve or X448. `check_verify_curve` is `curves` plus `legacy_verify_curves`, so narrowing `curves` alone
+  narrows verification too.
 * `fips-mode` is unchanged: its self-tests, error state and refusals still run inside the plain functions after
   `fips::enable()`. `Policy::FIPS` renders only its **input limits**; `tests/fips_mode.rs` runs the same inputs through
   both and asserts they agree on the RSA limits.
@@ -69,9 +73,9 @@ modulus to sign, an exponent of at least 2^16 and at most 2^256 to sign, and an 
    feed shorter keys. Kept as a spec rule; a policy floor would replace it.
 5. **`bignum::MAX_BITS` (16384) bounds every RSA modulus** and DH value. A resource limit, not a protocol one; no
    protocol read here needs more, but SSH allows large RSA keys and none was checked.
-6. **ECDSA and ECDH only parse the uncompressed SEC1 point.** Compressed points (SEC1, X.509, RFC 5656 as an option) and
-   DNSSEC's bare `X || Y` are not accepted: a missing feature, not a refusal of a property. Needs a decision on
-   compression (it needs a modular square root).
+6. **ECDSA and ECDH parse the uncompressed SEC1 point; compressed points and DNSSEC's bare `X || Y` are separate
+   functions** (2026-12-18: `from_sec1_compressed`, `from_sec1`, `from_xy` on every prime curve, `docs/notes/ec-curves.md`).
+   `from_sec1_uncompressed` still refuses a compressed point, which TLS 1.3 wants.
 7. **`ffdhe` has only the five RFC 7919 groups.** SSH's MODP groups (RFC 3526, RFC 8268), group exchange (RFC 4419) and
    IKE groups need a group with a caller's `p` and `g`: missing, not refused.
 8. **ChaCha20-Poly1305 has a 96-bit nonce and the RFC 8439 tag only.** OpenSSH's `chacha20-poly1305@openssh.com` and

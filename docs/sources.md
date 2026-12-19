@@ -16,7 +16,7 @@ a specification.
 | FIPS 204, ML-DSA | `mldsa` | Status: final |
 | SP 800-38A, block cipher modes | CBC, CTR (§6.5, found by `nist_search`) | Status: final |
 | SP 800-38D, GCM | GCM | Status: final |
-| SP 800-186, elliptic curve domain parameters | P-256, P-384, P-521 | Status: final |
+| SP 800-186, elliptic curve domain parameters | P-256, P-384, P-521, P-224 | Status: final. See "Curves beyond P-256" below for what was read for P-224, P-192, Brainpool and X448 |
 | SP 800-208, stateful hash-based signatures | LMS, XMSS | Status: final |
 | RFC 1320, MD4 | MD4 | Status: HISTORIC, obsoleted by RFC 6150 |
 | RFC 1321, MD5 | MD5 | Status: informational; updated by RFC 6151 |
@@ -110,3 +110,27 @@ RFC below that has any.
 **Not built, because the text could not be read:** RIPEMD-160, Whirlpool, Tiger, SM3 (`docs/notes/protocol-coverage.md`
 lists them as not served). **Not built, by decision:** ParallelHash (no protocol found that uses it), scrypt and Argon2
 (a later row), `bcrypt_pbkdf` (Blowfish is not served), the TLS 1.3 labels (tlskit).
+
+## Curves beyond P-256, X448 and the SEC1 forms (2026-12-18)
+
+Read for `src/p224.rs`, `p192.rs`, `bp*.rs`, `x448.rs`, the general-`a` formulas of `src/weier.rs` and
+`docs/notes/ec-curves.md`. "Read" means the text was returned by the `primarysource` tools or taken from the served
+corpus text those tools index (`D:\reference\nist\corpus`, `D:\reference\rfc\mirror`); the parameter hex was extracted
+from that text by script (not typed) and then checked by an independent Python group-law implementation (generator on the
+curve, `[n]G` the identity) and again by the crate's tests.
+
+| Document | Read | Used for |
+|---|---|---|
+| SP 800-186 | section 3.2.1 (the parameter list), 3.2.1.1 (P-192: "legacy-use only", no parameters printed), 3.2.1.2 (P-224: `p`, `n`, `a`, `b`, `Gx`, `Gy`), D.1.1.1 (partial public key validation: not the identity, coordinates in `[0, p-1]`, on the curve), D.2.1 (point compression and decompression, step 2.3 `y = 0` with `t = 1` is INVALID), E.3 (Tonelli-Shanks and the `p = 3 mod 4` root), appendix H.1 (the five Brainpool curves "allowed ... for interoperability reasons"), H.2 (secp256k1 "specified in SEC 2", allowed "for blockchain-related applications": no parameters) | `p224`, compressed points, `sqrt_vartime`, the FIPS decisions, the skip of secp256k1 |
+| RFC 5114 (informational) | section 2.4, "192-bit Random ECP Group": `p`, `a`, `b`, `gx`, `gy`, `n`. No errata | `p192` |
+| RFC 5639 (informational, independent stream) | sections 3.3 to 3.7 (`p`, `A`, `B`, `x`, `y`, `q`, `h = 1` of brainpoolP224r1, P256r1, P320r1, P384r1, P512r1), section 4 (the OIDs `1.3.36.3.3.2.8.1.1.N`, `N` = 5, 7, 9, 11, 13). The six verified errata were read: none touches section 3 (they are a typo in a decimal `p_320` in appendix A.1, the step numbering of A.2, a seed label, and editorial text) | `bp224r1` to `bp512r1`, the OIDs of the Wycheproof SPKI runner |
+| RFC 7027 (informational) | `rfc_info` only: the Brainpool curves in TLS | why the curves are built |
+| RFC 7748 | section 5 (the ladder, `a24 = 39081`, `decodeScalar448`, non-canonical `u` accepted, no masking for X448), 5.2 (vectors), 6.2 (the exchange). Errata of the document read: 5028, 7625 verified (editorial), 5568, 5651, 7824 and 7879 rejected (7824 says the second X448 vector's `u` is not on the curve: the vector is still the RFC's and the ladder reproduces it) | `x448` |
+| FIPS 186-5 | section 6.1.1 table 1 (ECDSA needs `len(n)` of 224 or more: 224 to 255 gives at least 112 bits) | P-224 approved, P-192 not for signing |
+| SP 800-131A rev. 2 | table 2 (ECDSA signature generation: `len(n) < 224` disallowed; verification with `160 <= len(n) < 224` is "legacy use", acceptable) | P-192 verifies in the FIPS mode, nothing else does |
+| SP 800-56A rev. 3 | appendix D table 24 (approved curves for key agreement: P-224, P-256, P-384, P-521, the K and B curves; no Brainpool, no Curve25519 or Curve448) | the ECDH decisions of the FIPS mode |
+| RFC 6979 | appendix A.2.3 to A.2.7 (every vector of P-192, P-224, P-256, P-384, P-521), copied into `tests/data/rfc6979_ecdsa.tsv` by script | the deterministic-signing tests of every NIST curve |
+| RFC 6605 | sections 4 and 6 (the DNSKEY `X \| Y`, the RRSIG `r \| s`, both examples); RFC 4034 section 3.1.8.1 (the signed data) re-read | `from_xy`, `tests/data/rfc6605_dnssec.tsv` |
+| Renes, Costello, Batina, "Complete addition formulas for prime order elliptic curves" (EUROCRYPT 2016) | **not served, not read.** Algorithms 4 and 6 (`a = -3`) were already in the crate; algorithms 1 and 3 (any `a`) were written from the paper and are held by tests only (`docs/notes/ec-curves.md`) | the general-`a` formulas: **unverified against the text** |
+| SEC 2 | not served | secp256k1, secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 are not built |
+| FIPS 186-4 | not served | P-192's legacy status is read from SP 800-186 and SP 800-131A only |

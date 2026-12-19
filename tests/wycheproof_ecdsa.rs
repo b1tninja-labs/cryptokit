@@ -70,7 +70,7 @@ fn ecdsa(file: &str) {
 
 wp::files!(
     ecdsa,
-    prefixes ["ecdsa_"],
+    prefixes ["ecdsa_secp256r1", "ecdsa_secp384r1", "ecdsa_secp521r1"],
     p256_sha256_p1363 => "ecdsa_secp256r1_sha256_p1363_test",
     p256_sha256_der => "ecdsa_secp256r1_sha256_test",
     p256_sha3_256_der => "ecdsa_secp256r1_sha3_256_test",

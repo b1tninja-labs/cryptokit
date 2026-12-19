@@ -38,6 +38,11 @@ Ed448 (feature `ed448`, which needs `sha3`): PureEdDSA over edwards448 with SHAK
 from a 57-octet seed and verification, under an optional context of up to 255 octets. Ed448ph is not built. The
 verification policy is that of Ed25519; see `cryptokit::ed448`.
 
+Curves: ECDH and ECDSA over P-256, P-384, P-521 and P-224 (feature `ecc`), P-192 (feature `ecc-p192`, legacy) and the
+Brainpool curves of RFC 5639 (feature `brainpool`), with SEC1 compressed points and DNSSEC's bare `X || Y`; X25519 and
+X448 (feature `x448`). secp256k1 and the other SEC 2 curves are not built (their parameters are in no served
+specification). `docs/notes/ec-curves.md`.
+
 ## Develop
 
     cargo fmt --check

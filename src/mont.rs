@@ -52,7 +52,7 @@ pub(crate) const fn add_n<const N: usize>(a: &[u64; N], b: &[u64; N]) -> ([u64; 
     (out, carry)
 }
 
-const fn sub_n<const N: usize>(a: &[u64; N], b: &[u64; N]) -> ([u64; N], u64) {
+pub(crate) const fn sub_n<const N: usize>(a: &[u64; N], b: &[u64; N]) -> ([u64; N], u64) {
     let mut out = [0u64; N];
     let mut borrow = 0;
     let mut i = 0;
@@ -77,6 +77,29 @@ const fn dbl_mod<const N: usize>(x: &[u64; N], m: &[u64; N]) -> [u64; N] {
     }
     let (d, borrow) = sub_n(&r, m);
     if carry == 1 || borrow == 0 { d } else { r }
+}
+
+/// `x + y mod m` for `x, y < m`, evaluated at compile time for constants only.
+pub(crate) const fn add_mod_const<const N: usize>(
+    x: &[u64; N],
+    y: &[u64; N],
+    m: &[u64; N],
+) -> [u64; N] {
+    let (s, carry) = add_n(x, y);
+    let (d, borrow) = sub_n(&s, m);
+    if carry == 1 || borrow == 0 { d } else { s }
+}
+
+/// `x == y` as integers, at compile time.
+pub(crate) const fn eq_const<const N: usize>(x: &[u64; N], y: &[u64; N]) -> bool {
+    let mut i = 0;
+    while i < N {
+        if x[i] != y[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 const fn hex_digit(c: u8) -> u64 {

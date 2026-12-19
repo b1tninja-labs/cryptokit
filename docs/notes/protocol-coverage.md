@@ -30,8 +30,8 @@ crate should too, and restrictions belong in policy layers, not in the primitive
    non-AES cipher below (3DES, Camellia, ARIA, SEED, Kuznyechik, Magma, SM4, RC2, CAST-5) needs a `BlockCipher` trait
    (128-bit and 64-bit blocks) before CBC, CTR, CCM, GCM, CMAC and key wrap can be shared. Do this with CTR, the first
    mode that is new.
-2. **`weier` is `a = -3` only** (its header says so). P-224 and P-192 fit; secp256k1 (`a = 0`) and the Brainpool curves
-   (general `a`) need the general-`a` complete formulas, which is the one new piece of curve arithmetic.
+2. **`weier` was `a = -3` only.** *Done 2026-12-18:* it takes any `a` (`docs/notes/ec-curves.md`); P-224, P-192 and the
+   Brainpool curves are built on it. secp256k1 would fit but its base point and order are in no served source.
 3. **`ffdhe::Group` is a closed enum** of five TLS groups. SSH group exchange, the RFC 5114 groups and DNSSEC/PKIX DH
    need an arbitrary `(p, g, q)` group with the same peer-value checks.
 4. **Hard-coded restrictions inside primitives** that the new rule says belong in the policy layer: RSA
@@ -145,13 +145,13 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | Status | Item | Used by | Reference (reader) | Text | Size | Reuse and notes |
 |---|---|---|---|---|---|---|
 | built | X25519 | TLS (29), SSH, IKE ID 31, HPKE | RFC 7748 | ok | | `x25519`. |
-| missing | X448 | TLS group 30, SSH (RFC 8731), IKE ID 32, CMS/X.509 (RFC 8410), HPKE | RFC 7748 | ok | small-medium | `mont` field; shares the 448-bit field with the Ed448 agent. Coordinate. |
+| built 2026-12-18 | X448 | TLS group 30, SSH (RFC 8731), IKE ID 32, CMS/X.509 (RFC 8410), HPKE | RFC 7748 | ok | small-medium | `mont` field; shares the 448-bit field with the Ed448 agent. Coordinate. |
 | built | ECDH P-256, P-384, P-521 | TLS, SSH, IKE IDs 19 to 21 | SP 800-186 | ok | | `p256`, `p384`, `p521`. |
-| missing | P-224 (secp224r1) | TLS group 21 (discouraged), IKE ID 26 | SP 800-186 section 3.2.1.2 | ok | small | `a = -3`, fits `weier`. |
-| missing | P-192 (secp192r1) | TLS group 19, IKE ID 25 (RFC 5114) | RFC 5114 (parameters; section not opened); SP 800-186 does not list it | partial | small | `a = -3`. |
-| missing | secp256k1 | TLS group 22, WebAuthn/COSE ES256K (RFC 8812), SSH-adjacent, blockchain | SP 800-186 H.2 (allowed, "for blockchain-related applications"; parameters not printed); RFC 9380 section 8.7 prints `y^2 = x^3 + 7` and `p`; SEC 2 not served | **partial: base point and order not found** | medium | Needs general-`a` formulas (`a = 0`). An exact search for the base-point and order hex in the RFCs found nothing. |
-| missing | secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 | TLS groups 15 to 18, 20 (all marked discouraged) | SEC 2, not served | NONE | small each | General `a`. |
-| missing | Brainpool P/R 256, 384, 512 (and 224, 160, 192, 320) | TLS 1.2 groups 26 to 28 (RFC 7027 per registry), TLS 1.3 groups 31 to 33 and signature schemes 0x081A to 0x081C (RFC 8734), IKE IDs 27 to 30 (RFC 6954), X.509, CMS | RFC 5639 (parameters, 6 verified errata), RFC 8734, RFC 6954 | ok | medium | General-`a` complete formulas in `weier`. The registries read list 256, 384, 512 for TLS and 224 to 512 for IKE; RFC 5639 has the rest. |
+| built 2026-12-18 | P-224 (secp224r1) | TLS group 21 (discouraged), IKE ID 26 | SP 800-186 section 3.2.1.2 | ok | small | `a = -3`, fits `weier`. |
+| built 2026-12-18 | P-192 (secp192r1), feature `ecc-p192`, parameters from RFC 5114 2.4 | TLS group 19, IKE ID 25 (RFC 5114) | RFC 5114 (parameters; section not opened); SP 800-186 does not list it | partial | small | `a = -3`. |
+| missing, skipped 2026-12-18: the base point and order were searched for in every served corpus and are in none | secp256k1 | TLS group 22, WebAuthn/COSE ES256K (RFC 8812), SSH-adjacent, blockchain | SP 800-186 H.2 (allowed, "for blockchain-related applications"; parameters not printed); RFC 9380 section 8.7 prints `y^2 = x^3 + 7` and `p`; SEC 2 not served | **partial: base point and order not found** | medium | Needs general-`a` formulas (`a = 0`). An exact search for the base-point and order hex in the RFCs found nothing. |
+| missing, skipped 2026-12-18 (SEC 2 not served) | secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 | TLS groups 15 to 18, 20 (all marked discouraged) | SEC 2, not served | NONE | small each | General `a`. |
+| built 2026-12-18 for P224r1, P256r1, P320r1, P384r1, P512r1; the 160, 192 and `t1` curves are not | Brainpool P/R 256, 384, 512 (and 224, 160, 192, 320) | TLS 1.2 groups 26 to 28 (RFC 7027 per registry), TLS 1.3 groups 31 to 33 and signature schemes 0x081A to 0x081C (RFC 8734), IKE IDs 27 to 30 (RFC 6954), X.509, CMS | RFC 5639 (parameters, 6 verified errata), RFC 8734, RFC 6954 | ok | medium | General-`a` complete formulas in `weier`. The registries read list 256, 384, 512 for TLS and 224 to 512 for IKE; RFC 5639 has the rest. |
 | missing | Binary curves `sect163k1` to `sect571r1`, K-/B-233 to 571 | TLS groups 1 to 14 (discouraged or "N"), SSH nistk/nistb names (not verified) | SP 800-186 section C.2.4.1 and others (`nist`) | ok | large | New GF(2^m) arithmetic, constant-time carry-less multiply. Lowest priority. |
 | missing | GOST curves (`GC256A` to `GC512C`, `id-tc26-*`), VKO key agreement | TLS (RFC 9189 groups 34 to 40), IKE IDs 33, 34 (RFC 9385), DNSSEC 23 | RFC 7836, RFC 9189, RFC 9385 | ok | medium | GOST cluster. |
 | missing | curveSM2, SM2 key exchange and encryption | TLS group 41 (RFC 8998), `curveSM2MLKEM768` (draft) | GM/T, not served | NONE | medium | |
@@ -190,7 +190,7 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | missing | RSA key generation, CRT private keys (`p`, `q`, `dP`, `dQ`, `qInv`) | every RSA user | RFC 8017, FIPS 186-5 | ok | medium | `RsaPrivateKey::from_be_bytes(n, e, d)` takes no primes; whether signing uses CRT was not checked. Primality testing is new. |
 | missing | RSA with moduli below 1024 bits and exponents above 256 bits | RDP proprietary certificates (MS-RDPBCGR section 5.3.3.1.2 mentions an RSA signature in little-endian form; the modulus size was not read), TLS export suites, old SSH host keys | RFC 8017 | ok | small | Remove the hard-coded minimum; policy layer decides. |
 | built | ECDSA P-256, P-384, P-521 (raw, DER, RFC 6979) | TLS, SSH, DNSSEC, WebAuthn ES256/ES384/ES512, IKE | FIPS 186-5, RFC 6979 | ok | | `ecdsa`. |
-| missing | ECDSA over secp256k1, Brainpool, P-224/P-192, binary curves | TLS 1.3 (`ecdsa_brainpoolP*r1tls13_*` 0x081A to 0x081C), WebAuthn ES256K, X.509 | follows the curves above | ok/partial | small each | `ecdsa` is macro-built per curve. |
+| built 2026-12-18 for Brainpool and P-224/P-192; missing for secp256k1 and the binary curves | ECDSA over secp256k1, Brainpool, P-224/P-192, binary curves | TLS 1.3 (`ecdsa_brainpoolP*r1tls13_*` 0x081A to 0x081C), WebAuthn ES256K, X.509 | follows the curves above | ok/partial | small each | `ecdsa` is macro-built per curve. |
 | missing | DSA sign and verify (L, N from 512/160 to 3072/256) | DNSSEC 3, 6; SSH `ssh-dss`; TLS DSS suites; X.509; OpenPGP; IKE | RFC 6979, RFC 2536, RFC 6955, FIPS 186-5 section 4; **FIPS 186-4 not served** | partial | medium | `bignum` secret-exponent modexp, `hash`. Decision: parameters are caller-supplied and validated, never generated here. |
 | built | Ed25519 (pure) | TLS, SSH, DNSSEC, X.509, WebAuthn EdDSA | RFC 8032 | ok | | `ed25519`. |
 | missing | Ed25519ctx, Ed25519ph | RFC 8032 section 5.1 variants | RFC 8032 | ok | small | `ed25519` says they are not here. |
@@ -213,7 +213,7 @@ octet forms the protocols use, so that the container layers need no arithmetic.
 |---|---|---|---|---|---|---|
 | built | ECDSA `r || s` and DER `Ecdsa-Sig-Value` | TLS, X.509, SSH (as mpints, by the caller) | RFC 5480, FIPS 186-5 | ok | | `ecdsa`. |
 | built | Ed25519 seed, public key, signature octets | all | RFC 8032 | ok | | |
-| missing | SEC1 uncompressed and compressed points; fixed-width scalars for every curve | TLS, SSH (RFC 5656), IKE, COSE | SP 800-186, RFC 8812 | ok | small | Whether the existing curves accept compressed points was not checked. |
+| built 2026-12-18 for every prime curve (compressed, bare `X \| Y`; no hybrid forms) | SEC1 uncompressed and compressed points; fixed-width scalars for every curve | TLS, SSH (RFC 5656), IKE, COSE | SP 800-186, RFC 8812 | ok | small | Whether the existing curves accept compressed points was not checked. |
 | missing | PKCS #1 `RSAPublicKey`/`RSAPrivateKey`, PKCS #8 (RFC 5958 replaced RFC 5208), SEC1 `ECPrivateKey` (RFC 5915), `SubjectPublicKeyInfo`, RFC 8410 keys, encrypted PKCS #8 | files, certificates | RFC 8017, RFC 5958, RFC 5915, RFC 8410 | ok | medium | **out**: `PLAN.md` leaves them to `x509kit`/`berkit`/`pemkit`. Needs an owner decision if the rule is read to override. |
 | out | SSH wire formats (`string`, `mpint`, `ssh-ed25519` blobs, `ecdsa-sha2-*` blobs, certificates, `sk-*` keys) | SSH | RFC 4251, RFC 4253, RFC 5656, RFC 8709 | | | `sshkit`; not primitives. The SSH algorithm registry is not served, so no name was checked. |
 | out | DNSKEY/DS/RRSIG formats (RFC 3110, RFC 6605, RFC 8080, RFC 9558) | DNSSEC | RFCs | | | The DNS library; a primitive consumer needs only the raw forms above. |

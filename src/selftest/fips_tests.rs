@@ -28,8 +28,8 @@ use crate::random::{Random, RandomError};
 use crate::rsa::{HashAlg, RsaPrivateKey};
 use crate::sha2::Sha256;
 use crate::{
-    aes, cbc, ecdsa, ed448, ed25519, ffdhe, gcm, hkdf, hmac, lms, mldsa, mlkem, p256, sha1, sha2,
-    sha3, xmss,
+    aes, cbc, ecdsa, ed448, ed25519, ffdhe, gcm, hkdf, hmac, lms, mldsa, mlkem, p224, p256, sha1,
+    sha2, sha3, xmss,
 };
 
 const CHILD: &str = "CRYPTOKIT_FIPS_CHILD";
@@ -143,6 +143,10 @@ fn each_service_runs_its_self_test_before_first_use() {
         });
         first(&[Test::Ecdh], &|| {
             let _ = p256::SecretKey::from_random_octets(&[1; 32]).unwrap();
+        });
+        // P-224 and P-192 rest on their own test, on top of the P-256 ones
+        first(&[Test::EcSmall], &|| {
+            let _ = p224::SecretKey::from_random_octets(&[1; 28]).unwrap();
         });
         first(&[Test::EcdsaSignDeterministic, Test::EcdsaVerify], &|| {
             let key = p256::SecretKey::from_random_octets(&[1; 32]).unwrap();

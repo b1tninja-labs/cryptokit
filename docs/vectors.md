@@ -80,3 +80,22 @@ Every backend (`docs/backends.md`) runs the same suites as the native code.
 Wycheproof files added: 11 (`pbkdf2_*` 5, `hmac_sha3_*` 4, `kmac*` 2), copied verbatim in CRLF form with the pins of
 `UPSTREAM.tsv` verified, listed as `run` in `manifest/base-hash-mac-kdf.tsv`. The 15 `pbes2_*` files stay excluded: they
 need the PBES2 ASN.1 parameters.
+
+## Curves beyond P-256 and X448 (2026-12-18)
+
+Files added, with where each came from; none was produced by this crate.
+
+| File | What | Source |
+|---|---|---|
+| `tests/data/rfc6979_ecdsa.tsv` | the 50 ECDSA vectors of RFC 6979 appendix A.2.3 to A.2.7 (P-192, P-224, P-256, P-384, P-521) | copied by script from the RFC text (`rfc6979.txt` of the local mirror) |
+| `tests/data/rfc6605_dnssec.tsv` | the two DNSSEC examples of RFC 6605 section 6 (a bare `X \| Y` DNSKEY and a raw `r \| s` RRSIG), with the signed data built per RFC 4034 section 3.1.8.1 | base64 of the RFC text decoded by script; the packing is the section's |
+| `tests/data/ec_curves_oracle.tsv` | 7 `param` rows, 209 scalar multiples (both SEC1 forms), 70 ECDH and 70 ECDSA signatures with a given nonce, for P-224, P-192 and the five Brainpool curves | computed with Python integers from the domain parameters (SP 800-186 3.2.1.2, RFC 5114 2.4, RFC 5639 3.3 to 3.7); an independent implementation of the group law, seeded and reproducible |
+| `tests/data/wycheproof/` (+35 files, +`x448_test.json`) | ECDSA secp224r1 (11), secp192r1 (2), brainpoolP224r1 to P512r1 (15); ECDH secp224r1 raw points and SPKI, brainpoolP224r1 to P512r1 SPKI; X448 | C2SP/wycheproof `c0cfeee`, CRLF form, SHA-256 equal to the pins of `UPSTREAM.tsv` (checked by `tests/vectors.rs`); moved from `excluded` to `run` in `manifest/public-key.tsv` |
+
+The SPKI ECDH files carry keys only as DER. The runners unwrap them with a strict reader of the test
+(`tests/common/ec_wycheproof.rs`: one SEQUENCE, `id-ecPublicKey`, exactly the curve's OID, a BIT STRING with no unused
+bits); a key that does not unwrap is a refusal, so `invalid` cases must fail to unwrap or fail the point checks, `valid` ones
+must unwrap and agree on the file's secret, and an `acceptable` one (explicit parameters and the like) is refused or, if
+accepted, must agree. The PEM and JWK files stay excluded. The secp256k1, secp160, secp192k1 and secp224k1 files stay
+excluded with the reason in `manifest/other.tsv` (`docs/notes/ec-curves.md`).
+

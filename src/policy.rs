@@ -92,6 +92,8 @@ pub enum Alg {
     Ffdh,
     /// X25519.
     X25519,
+    /// X448.
+    X448,
     /// Ed25519.
     Ed25519,
     /// ML-KEM.
@@ -227,7 +229,8 @@ impl HashId {
     }
 }
 
-/// A NIST curve of the `crate::ecdsa` and ECDH modules.
+/// A prime-field Weierstrass curve of the `crate::ecdsa` and ECDH modules. (X25519, X448, Ed25519 and Ed448 are
+/// algorithms, not members of this set: see [`Alg`].)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Curve {
@@ -237,7 +240,25 @@ pub enum Curve {
     P384,
     /// NIST P-521 (secp521r1).
     P521,
+    /// NIST P-224 (secp224r1).
+    P224,
+    /// NIST P-192 (secp192r1), legacy.
+    P192,
+    /// brainpoolP224r1 (RFC 5639).
+    BrainpoolP224r1,
+    /// brainpoolP256r1 (RFC 5639).
+    BrainpoolP256r1,
+    /// brainpoolP320r1 (RFC 5639).
+    BrainpoolP320r1,
+    /// brainpoolP384r1 (RFC 5639).
+    BrainpoolP384r1,
+    /// brainpoolP512r1 (RFC 5639).
+    BrainpoolP512r1,
 }
+
+/// The curves the FIPS mode and [`Policy::FIPS`] approve for ECDSA signature generation: P-224, P-256, P-384 and P-521
+/// (FIPS 186-5 table 1 lists `len(n)` from 224; SP 800-186 section 3.2.1).
+const FIPS_CURVES: CurveSet = CurveSet::of(&[Curve::P224, Curve::P256, Curve::P384, Curve::P521]);
 
 bit_set! {
     /// A set of [`Curve`].
@@ -278,6 +299,11 @@ pub struct Policy {
     pub ffdh_min_prime_bits: usize,
     /// The curves that may be used.
     pub curves: CurveSet,
+    /// Curves outside [`Self::curves`] that may still **check** an ECDSA signature (and nothing else). Empty in every
+    /// profile but [`Policy::FIPS`], which keeps P-192 here: SP 800-186 section 3.2.1.1 calls it "legacy-use only" and
+    /// SP 800-131A rev. 2 table 2 allows verification with `160 <= len(n) < 224` as legacy use. Restricting
+    /// [`Self::curves`] alone therefore restricts verification too, as it always did.
+    pub legacy_verify_curves: CurveSet,
     /// The shortest AES key, in bytes (16, 24 or 32).
     pub aes_min_key_len: usize,
     /// The shortest authentication tag of an AEAD, in bytes.
@@ -333,6 +359,7 @@ impl Policy {
         rsa_pss_salt_at_most_digest: false,
         ffdh_min_prime_bits: 0,
         curves: CurveSet::ALL,
+        legacy_verify_curves: CurveSet::NONE,
         aes_min_key_len: 16,
         aead_min_tag_len: 4,
         mac_min_key_len: 0,
@@ -345,7 +372,8 @@ impl Policy {
     };
 
     /// The input limits that the `fips-mode` feature applies, as data. It mirrors, for the operations that take a
-    /// policy: no X25519 (SP 800-56A), no RSAES-PKCS1-v1_5 (IG D.G), no PKCS #1 v1.5 signature without a `DigestInfo`
+    /// policy: no X25519 or X448 (SP 800-56A), only P-224, P-256, P-384 and P-521 to sign or agree and P-192 only to
+    /// verify (as legacy use) and no Brainpool curve, no RSAES-PKCS1-v1_5 (IG D.G), no PKCS #1 v1.5 signature without a `DigestInfo`
     /// (FIPS 186-5), no SHA-1 or MD5 to **sign** while SHA-1 may still **verify** (SP 800-131A, legacy use), RSA
     /// signing from 2048 bits, an even number of bits, an exponent from 65537 to 256 bits, a PSS salt no longer than the
     /// digest, an HMAC key of at least 112 bits (14 octets). It adds nothing the mode does not already say; the mode's
@@ -357,6 +385,7 @@ impl Policy {
         name: "fips",
         algs: AlgSet::ALL
             .without(Alg::X25519)
+            .without(Alg::X448)
             .without(Alg::RsaPkcs1Encryption)
             .without(Alg::RsaPkcs1Raw)
             .without(Alg::ChaCha20Poly1305),
@@ -370,7 +399,8 @@ impl Policy {
         rsa_sign_even_modulus_bits: true,
         rsa_pss_salt_at_most_digest: true,
         ffdh_min_prime_bits: 2048,
-        curves: CurveSet::ALL,
+        curves: FIPS_CURVES,
+        legacy_verify_curves: CurveSet::of(&[Curve::P192]),
         aes_min_key_len: 16,
         aead_min_tag_len: 4,
         mac_min_key_len: 14,
@@ -422,6 +452,7 @@ impl Policy {
         rsa_pss_salt_at_most_digest: false,
         ffdh_min_prime_bits: usize::MAX,
         curves: CurveSet::NONE,
+        legacy_verify_curves: CurveSet::NONE,
         aes_min_key_len: 32,
         aead_min_tag_len: 4,
         mac_min_key_len: 0,
@@ -607,6 +638,19 @@ impl Policy {
         }
     }
 
+    /// Whether `curve` may check an ECDSA signature: it is in [`Self::curves`] or in [`Self::legacy_verify_curves`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] when it may not.
+    pub const fn check_verify_curve(&self, curve: Curve) -> Result<()> {
+        if self.curves.contains(curve) || self.legacy_verify_curves.contains(curve) {
+            Ok(())
+        } else {
+            Err(Error::Policy("curve not allowed to verify"))
+        }
+    }
+
     /// Whether a finite-field group with a prime of `prime_bits` bits may be used.
     ///
     /// # Errors
@@ -783,6 +827,27 @@ mod tests {
         assert!(p.check_alg(Alg::X25519).is_err());
         assert!(p.check_mac_key(13).is_err());
         assert!(p.check_mac_key(14).is_ok());
+    }
+
+    #[test]
+    fn fips_keeps_the_approved_curves_and_p192_only_to_verify() {
+        let p = Policy::FIPS;
+        for c in [Curve::P224, Curve::P256, Curve::P384, Curve::P521] {
+            assert!(p.check_curve(c).is_ok() && p.check_verify_curve(c).is_ok());
+        }
+        assert!(p.check_curve(Curve::P192).is_err());
+        assert!(p.check_verify_curve(Curve::P192).is_ok());
+        assert!(p.check_curve(Curve::BrainpoolP256r1).is_err());
+        assert!(p.check_verify_curve(Curve::BrainpoolP256r1).is_err());
+        assert!(p.check_alg(Alg::X448).is_err());
+        // narrowing `curves` alone narrows verification too
+        let mut only = Policy::PERMISSIVE;
+        only.curves = CurveSet::of(&[Curve::P384]);
+        assert!(only.check_verify_curve(Curve::P256).is_err());
+        assert!(only.check_verify_curve(Curve::P384).is_ok());
+        only.legacy_verify_curves = CurveSet::of(&[Curve::P256]);
+        assert!(only.check_verify_curve(Curve::P256).is_ok());
+        assert!(only.check_curve(Curve::P256).is_err());
     }
 
     #[test]

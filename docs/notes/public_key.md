@@ -47,6 +47,18 @@ The run files are verbatim copies (SHA-256 checked against `UPSTREAM.tsv` when c
 
 ECDSA and RSASSA-PSS files have no `acceptable` case, and one would fail the run.
 
+### The curves added on 2026-12-18 (`docs/notes/ec-curves.md`)
+
+Thirty-six more files run, in their own test binaries so that each is built only with its feature: ECDSA secp224r1 (11
+files), secp192r1 (2, feature `ecc-p192`), brainpoolP224r1 to P512r1 (15, feature `brainpool`); ECDH secp224r1 raw points
+(1), ECDH secp224r1 and brainpool through SPKI DER (6), and `x448_test` (1, feature `x448`): 17,377 cases.
+`ecdh_secp224r1_ecpoint_test` has one `acceptable` case, a compressed point, decided as for the other curves for
+`from_sec1_uncompressed` (refused) and, new, accepted by `from_sec1` with the file's secret. In the SPKI ECDH files,
+`acceptable` means keys with explicit parameters or loose encodings: the test's reader refuses them, or, if the point is
+accepted, the secret must be the file's. The existing runners for P-256, P-384 and P-521 now name their curves in
+`prefixes`, since `ecdsa_` and `ecdh_` matched the new files too. The 25 files for secp256k1, secp160, secp192k1 and
+secp224k1 stay excluded, with the reason that SEC 2 is not served.
+
 ### Cases for a feature the crate does not have
 
 Executed and asserted refused under every `HashAlg` the crate has: 54 cases in each of `rsa_pss_misc_test` and

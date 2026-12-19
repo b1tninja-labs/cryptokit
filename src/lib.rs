@@ -21,6 +21,16 @@ pub mod aes;
 pub mod bignum;
 #[cfg(feature = "blake2")]
 pub mod blake2;
+#[cfg(feature = "brainpool")]
+pub mod bp224r1;
+#[cfg(feature = "brainpool")]
+pub mod bp256r1;
+#[cfg(feature = "brainpool")]
+pub mod bp320r1;
+#[cfg(feature = "brainpool")]
+pub mod bp384r1;
+#[cfg(feature = "brainpool")]
+pub mod bp512r1;
 #[cfg(feature = "aes")]
 pub mod cbc;
 #[cfg(feature = "chacha")]
@@ -65,11 +75,16 @@ pub mod mlkem;
 #[cfg(any(
     feature = "bignum",
     feature = "x25519",
+    feature = "x448",
     feature = "ecc",
     feature = "ed25519",
     feature = "ed448"
 ))]
 mod mont;
+#[cfg(feature = "ecc-p192")]
+pub mod p192;
+#[cfg(feature = "ecc")]
+pub mod p224;
 #[cfg(feature = "ecc")]
 pub mod p256;
 #[cfg(feature = "ecc")]
@@ -100,6 +115,8 @@ pub mod tlsprf;
 mod weier;
 #[cfg(feature = "x25519")]
 pub mod x25519;
+#[cfg(feature = "x448")]
+pub mod x448;
 #[cfg(feature = "xmss")]
 pub mod xmss;
 

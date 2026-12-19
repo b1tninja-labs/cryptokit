@@ -38,6 +38,7 @@ each constant.
 | 10, Note9, Note10: deterministic ECDSA has its own | `ecdsa_sign_deterministic` | P-256 with HMAC-SHA-256 | RFC 6979 appendix A.2.5 |
 | 10 (EdDSA): generation and verification each (Note11, Note12: HashEdDSA is not built) | `ed25519_sign`, `ed25519_verify` | Ed25519: the key from its seed, then the signature; verification of the same signature | RFC 8032 section 7.1, TEST 3 |
 | 10 (EdDSA, Ed448): the same | `ed448_sign`, `ed448_verify` | Ed448 (SHAKE256) under the empty context: the key from its seed, then the signature; verification of the same signature | RFC 8032 section 7.4, "1 octet" |
+| 10, 11: the smaller prime curves, whose constants the P-256 tests do not reach (added 2026-12-18) | `ec_small` | P-224: ECDSA verification, deterministic signing (HMAC-SHA-256) and ECDH; with `ecc-p192`, P-192 ECDSA verification | ECDSA: RFC 6979 appendix A.2.4 (P-224) and A.2.3 (P-192), message "sample", SHA-256; ECDH: Wycheproof `ecdh_secp224r1_ecpoint_test.json` case 1 |
 | 11, IG D.F: the shared secret, one ECC and one FFC | `ecdh`, `ffdh` | P-256; ffdhe2048 | ECDH: RFC 5903 section 8.1; FFDH: the RFC 7919 appendix A.1 prime with fixed exponents, computed with Python `pow` |
 | 14: ML-KEM key generation, encapsulation, decapsulation (Note21: both paths) | `mlkem_keygen`, `mlkem_encaps`, `mlkem_decaps` | ML-KEM-512; a valid and a modified ciphertext | NIST ACVP keyGen and encapDecap vectors |
 | 15: ML-DSA key generation, signing, verification (Note23: rejection paths) | `mldsa_keygen`, `mldsa_sign`, `mldsa_verify` | ML-DSA-44; the signing input takes all four rejection checks | NIST ACVP keyGen and sigVer; signing: row 0 of Table 1 of the ACVP ML-DSA specification |
@@ -65,7 +66,7 @@ in the mode of the first use of each algorithm.
 | Ed25519 sign, verify (measured separately) | 0.13, 0.13 | XMSS^MT (keygen, sign, verify) | 50, 195, 1.4 |
 | Ed448 key from a seed, sign, verify (a 100-octet message; 2026-12-16, same kind of machine) | 0.28, 0.36, 0.71 | | |
 
-All 33 together: about 400 ms, of which the four HSS and XMSS^MT generation and signing tests are nearly all.
+All 34 together: about 400 ms, of which the four HSS and XMSS^MT generation and signing tests are nearly all.
 
 ## The FIPS mode
 
@@ -131,6 +132,9 @@ module hash other than SHA-256, for one), or if another thread latches the error
 | ChaCha20, Poly1305, ChaCha20-Poly1305 | not an approved algorithm; the IG does not mention it |
 | MD5, and HMAC or HKDF over it | not a hash of FIPS 180-4 or FIPS 202 |
 | X25519 | IG C.K: not compliant with SP 800-56A r3 |
+| X448 | the same ground as X25519: SP 800-56A r3 appendix D table 24 lists no Curve448 (no later revision is served) |
+| every operation on a Brainpool curve (`bp224r1` to `bp512r1`): ECDSA, ECDH, key generation | not on the list of this crate's mode: SP 800-56A r3 table 24 has no Brainpool curve. SP 800-186 appendix H.1 *allows* them "for interoperability reasons"; the refusal is the owner's brief (`docs/notes/ec-curves.md`) |
+| P-192: ECDSA signing, key generation, public-key derivation and ECDH (verification stays) | SP 800-131A r2 table 2: generation needs `len(n) >= 224`, verification with `160 <= len(n) < 224` is legacy use; SP 800-186 3.2.1.1 |
 | AES-GCM encryption (`seal`) | IG C.H: the IV must be made under the module's control; here the caller gives the nonce |
 | an AES-GCM tag shorter than 128 bits | this crate's choice, stricter than needed |
 | RSAES-PKCS1-v1_5 encryption and decryption | IG D.G: the key transport allowance ended 31 December 2023 |
@@ -159,7 +163,7 @@ module hash other than SHA-256, for one), or if another thread latches the error
 |---|---|
 | `mlkem::generate` | encapsulate to the new `ek`, decapsulate with the new `dk`, same secret (one more draw from the random source) |
 | `mldsa::MlDsaKey::generate` | sign and verify |
-| `p256`, `p384`, `p521` `SecretKey::from_random_octets` | ECDH both ways with a fixed key pair (the scalar 2), same secret (footnote 2 there) |
+| `p256`, `p384`, `p521`, `p224` `SecretKey::from_random_octets` | ECDH both ways with a fixed key pair (the scalar 2), same secret (footnote 2 there) |
 | `ffdhe::SecretKey::from_random_octets` | the same with a fixed exponent |
 | `ed25519::SecretKey::from_seed` | sign and verify; a failure panics, the function has no error to return |
 | `ed448::SecretKey::from_seed` | the same, under the empty context |

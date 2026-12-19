@@ -172,6 +172,20 @@ vector!(
     }
 );
 vector!(
+    #[cfg(feature = "ecc")]
+    EcSmall {
+        p224_private,
+        p224_public,
+        p224_digest,
+        p224_signature,
+        p224_ecdh_private,
+        p224_ecdh_peer,
+        p224_ecdh_shared,
+        p192_public,
+        p192_signature
+    }
+);
+vector!(
     #[cfg(any(feature = "ed25519", feature = "ed448"))]
     EddsaSign {
         seed,
@@ -545,6 +559,56 @@ mod check {
         crate::p256::ecdh_unchecked(&private, &peer).is_ok_and(|z| ct::eq(z.as_bytes(), v.shared))
     }
 
+    #[cfg(feature = "ecc")]
+    pub(super) fn ec_small(v: &EcSmall<'_>) -> bool {
+        let (Ok(public), Ok(private), Ok(peer)) = (
+            crate::p224::PublicKey::from_sec1_uncompressed(v.p224_public),
+            crate::p224::SecretKey::from_bytes(v.p224_ecdh_private),
+            crate::p224::PublicKey::from_sec1_uncompressed(v.p224_ecdh_peer),
+        ) else {
+            return false;
+        };
+        let mut ok =
+            crate::ecdsa::p224::verify_unchecked(&public, v.p224_digest, v.p224_signature).is_ok();
+        ok &= crate::p224::ecdh_unchecked(&private, &peer)
+            .is_ok_and(|z| ct::eq(z.as_bytes(), v.p224_ecdh_shared));
+        #[cfg(all(feature = "hmac", feature = "sha2"))]
+        {
+            /// RFC 6979 takes its HMAC from the caller; this is the crate's HMAC-SHA-256.
+            struct HmacSha256;
+            impl crate::ecdsa::Hmac for HmacSha256 {
+                fn output_len(&self) -> usize {
+                    32
+                }
+                fn mac(&self, key: &[u8], parts: &[&[u8]]) -> alloc::vec::Vec<u8> {
+                    let mut hmac = crate::hmac::Hmac::<crate::sha2::Sha256>::new_unchecked(key);
+                    for part in parts {
+                        hmac.update(part);
+                    }
+                    hmac.finalize_unchecked().as_bytes().to_vec()
+                }
+            }
+            ok &= crate::p224::SecretKey::from_bytes(v.p224_private)
+                .and_then(|key| {
+                    crate::ecdsa::p224::sign_deterministic_unchecked(
+                        &key,
+                        v.p224_digest,
+                        &HmacSha256,
+                    )
+                })
+                .is_ok_and(|signature| ct::eq(&signature, v.p224_signature));
+        }
+        #[cfg(feature = "ecc-p192")]
+        {
+            ok &= crate::p192::PublicKey::from_sec1_uncompressed(v.p192_public)
+                .and_then(|key| {
+                    crate::ecdsa::p192::verify_unchecked(&key, v.p224_digest, v.p192_signature)
+                })
+                .is_ok();
+        }
+        ok
+    }
+
     #[cfg(feature = "ffdh")]
     pub(super) fn ffdh(v: &Agreement<'_>) -> bool {
         use crate::ffdhe::{Group, PublicKey, SecretKey, agree_unchecked};
@@ -825,6 +889,11 @@ tests! {
     /// ECDH P-256 shared secret known-answer test.
     #[cfg(feature = "ecc")]
     Ecdh, ecdh, "ECDH P-256", vectors::ECDH_P256;
+    /// The smaller prime curves, on which the other curves of this crate rest no test: P-224 ECDSA verification,
+    /// deterministic signing (with HMAC-SHA-256 when the build has it) and ECDH, and P-192 ECDSA verification (with
+    /// the `ecc-p192` feature).
+    #[cfg(feature = "ecc")]
+    EcSmall, ec_small, "ECDSA and ECDH P-224, ECDSA P-192", vectors::EC_SMALL;
     /// Finite-field DH ffdhe2048 shared secret known-answer test.
     #[cfg(feature = "ffdh")]
     Ffdh, ffdh, "DH ffdhe2048", vectors::FFDHE2048;
@@ -1039,6 +1108,8 @@ mod tests {
             Test::Ed448Verify => corrupt!(test, ED448_VERIFY, check::ed448_verify),
             #[cfg(feature = "ecc")]
             Test::Ecdh => corrupt!(test, vectors::ECDH_P256, check::ecdh),
+            #[cfg(feature = "ecc")]
+            Test::EcSmall => corrupt!(test, vectors::EC_SMALL, check::ec_small),
             #[cfg(feature = "ffdh")]
             Test::Ffdh => corrupt!(test, vectors::FFDHE2048, check::ffdh),
             #[cfg(feature = "mlkem")]

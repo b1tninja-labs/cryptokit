@@ -1,10 +1,12 @@
-//! ECDSA over P-256 and P-384 (FIPS 186-5 6.4): verification, signing with a caller-supplied nonce, and
+//! ECDSA (FIPS 186-5 6.4) over the prime-field Weierstrass curves of this crate (P-256, P-384, P-521, P-224, and with
+//! their features P-192 and the Brainpool curves): verification, signing with a caller-supplied nonce, and
 //! deterministic signing per RFC 6979.
 //!
 //! The crate has no hash function here: callers pass the already-computed digest `H(M)`. Digests longer than the
 //! group order are truncated to the leftmost bits and shorter ones are zero-extended on the left (FIPS 186-5
-//! 6.4.1 step 2, RFC 6979 2.3.2). Signatures are the raw fixed-width `r || s` or the DER `ECDSA-Sig-Value`
-//! (RFC 3279 2.2.3, RFC 5480), parsed here by hand under strict DER rules.
+//! 6.4.1 step 2, RFC 6979 2.3.2). Signatures are the raw fixed-width `r || s` (the form of DNSSEC, RFC 6605 section
+//! 4, and of SSH-less P1363) or the DER `ECDSA-Sig-Value` (RFC 3279 2.2.3, RFC 5480), parsed here by hand under strict
+//! DER rules.
 
 use alloc::vec::Vec;
 
@@ -31,7 +33,8 @@ pub trait Hmac {
 
 /// Generates the ECDSA API of one curve as a module of this one.
 macro_rules! ecdsa_curve {
-    ($modname:ident, $curve:ident, $n:literal, $len:literal, $qbits:literal, $top:literal) => {
+    ($modname:ident, $curve:ident, $n:literal, $len:literal, $qbits:literal, $top:literal,
+     fips_sign: $fips_sign:expr, fips_verify: $fips_verify:expr, fips_needs: $fips_needs:expr) => {
         /// ECDSA over the curve of the same name.
         pub mod $modname {
             use super::Hmac;
@@ -195,6 +198,13 @@ macro_rules! ecdsa_curve {
                 #[cfg(feature = "fips-mode")]
                 crate::fips::require(hmac.module_hash().map_or(&[], |hash| hash.0))?;
                 #[cfg(feature = "fips-mode")]
+                crate::fips::restrict(
+                    $fips_sign,
+                    "FIPS mode: this curve is not approved for ECDSA signature generation (FIPS 186-5 table 1, SP 800-131A rev. 2 table 2)",
+                )?;
+                #[cfg(feature = "fips-mode")]
+                crate::fips::require($fips_needs)?;
+                #[cfg(feature = "fips-mode")]
                 crate::fips::require(crate::fips::needs::ECDSA_SIGN)?;
                 sign_deterministic_unchecked(key, digest, hmac)
             }
@@ -252,6 +262,13 @@ macro_rules! ecdsa_curve {
             pub fn verify(key: &PublicKey, digest: &[u8], signature: &[u8]) -> Result<(), Error> {
                 #[cfg(feature = "fips-mode")]
                 crate::fips::restrict(digest.len() >= 20, "FIPS mode: the digest is not from an approved hash")?;
+                #[cfg(feature = "fips-mode")]
+                crate::fips::restrict(
+                    $fips_verify,
+                    "FIPS mode: this curve is not approved for ECDSA signature verification (FIPS 186-5 table 1, SP 800-131A rev. 2 table 2)",
+                )?;
+                #[cfg(feature = "fips-mode")]
+                crate::fips::require($fips_needs)?;
                 #[cfg(feature = "fips-mode")]
                 crate::fips::require(crate::fips::needs::ECDSA_VERIFY)?;
                 verify_unchecked(key, digest, signature)
@@ -397,18 +414,31 @@ macro_rules! ecdsa_curve {
                 #[test]
                 fn deterministic_signing_wipes_key_nonce_and_inverse() {
                     let key = test_key();
-                    let digest = [0xa5u8; 32];
-                    let before = crate::ct::observe::nonzero_drops();
-                    let sig = super::sign_deterministic(&key, &digest, &FakeMac).expect("signs");
-                    let wiped = crate::ct::observe::nonzero_drops() - before;
                     // x (key copy), k, rp, the two of `Curve::mul` (running point, selected entry), x, y, the inverse
                     // of Z with the power table and running power behind it, km, kinv with its power table and running
                     // power, dm and the `limbs()` it came from, r d, e + r d, sm (19). Then `V` after the first round of step d-g, `K` and `V` after the second, one `V`
                     // per 32 octets of `T`, `T` itself, and the final `K` and `V`.
-                    assert_eq!(wiped, 19 + 6 + usize::div_ceil($len, 32), "guards that held a secret when dropped");
-                    let again = super::sign_deterministic(&key, &digest, &FakeMac).expect("signs");
-                    assert_eq!(sig, again, "deterministic");
-                    assert!(super::verify(&key.public_key(), &digest, &sig).is_ok());
+                    let expected = 19 + 6 + usize::div_ceil($len, 32);
+                    // A curve whose order is well below a power of two (Brainpool: 55 to 84 percent of it) rejects the
+                    // first candidate `k` of RFC 6979 for some digests, and every rejection runs the loop of step h
+                    // again, with its own guards. The count is exact for a digest that draws no rejection, and never
+                    // lower: a removed guard fails for every digest, because one rejection adds at least five.
+                    let mut checked = false;
+                    for fill in 0xa5u8..0xe5 {
+                        let digest = [fill; 32];
+                        let before = crate::ct::observe::nonzero_drops();
+                        let sig = super::sign_deterministic(&key, &digest, &FakeMac).expect("signs");
+                        let wiped = crate::ct::observe::nonzero_drops() - before;
+                        assert!(wiped >= expected, "guards that held a secret when dropped: {wiped} for {expected}");
+                        if wiped == expected {
+                            let again = super::sign_deterministic(&key, &digest, &FakeMac).expect("signs");
+                            assert_eq!(sig, again, "deterministic");
+                            assert!(super::verify(&key.public_key(), &digest, &sig).is_ok());
+                            checked = true;
+                            break;
+                        }
+                    }
+                    assert!(checked, "no digest drew an acceptable first nonce, or a guard is missing");
                 }
 
                 #[test]
@@ -541,7 +571,7 @@ macro_rules! ecdsa_curve {
                 policy: &crate::policy::Policy,
             ) -> Result<(), Error> {
                 policy.check_alg(crate::policy::Alg::Ecdsa)?;
-                policy.check_curve(crate::$curve::CURVE_ID)?;
+                policy.check_verify_curve(crate::$curve::CURVE_ID)?;
                 verify(key, digest, signature)
             }
 
@@ -557,7 +587,7 @@ macro_rules! ecdsa_curve {
                 policy: &crate::policy::Policy,
             ) -> Result<(), Error> {
                 policy.check_alg(crate::policy::Alg::Ecdsa)?;
-                policy.check_curve(crate::$curve::CURVE_ID)?;
+                policy.check_verify_curve(crate::$curve::CURVE_ID)?;
                 verify_der(key, digest, der)
             }
 
@@ -710,6 +740,23 @@ macro_rules! ecdsa_curve {
     };
 }
 
-ecdsa_curve!(p256, p256, 4, 32, 256, 0xff);
-ecdsa_curve!(p384, p384, 6, 48, 384, 0xff);
-ecdsa_curve!(p521, p521, 9, 66, 521, 0x01);
+ecdsa_curve!(p256, p256, 4, 32, 256, 0xff, fips_sign: true, fips_verify: true, fips_needs: &[]);
+ecdsa_curve!(p384, p384, 6, 48, 384, 0xff, fips_sign: true, fips_verify: true, fips_needs: &[]);
+ecdsa_curve!(p521, p521, 9, 66, 521, 0x01, fips_sign: true, fips_verify: true, fips_needs: &[]);
+// P-224: len(n) = 224 is the smallest ECDSA size FIPS 186-5 table 1 lists.
+ecdsa_curve!(p224, p224, 4, 28, 224, 0xff, fips_sign: true, fips_verify: true, fips_needs: crate::fips::needs::EC_SMALL);
+// P-192: len(n) = 192 is below 224, so SP 800-131A rev. 2 table 2 allows verification only, as legacy use.
+#[cfg(feature = "ecc-p192")]
+ecdsa_curve!(p192, p192, 3, 24, 192, 0xff, fips_sign: false, fips_verify: true, fips_needs: crate::fips::needs::EC_SMALL);
+// Brainpool: SP 800-186 appendix H.1 allows the curves, but this crate's mode refuses them (docs/notes/ec-curves.md).
+#[cfg(feature = "brainpool")]
+ecdsa_curve!(bp224r1, bp224r1, 4, 28, 224, 0xff, fips_sign: false, fips_verify: false, fips_needs: &[]);
+#[cfg(feature = "brainpool")]
+ecdsa_curve!(bp256r1, bp256r1, 4, 32, 256, 0xff, fips_sign: false, fips_verify: false, fips_needs: &[]);
+#[cfg(feature = "brainpool")]
+ecdsa_curve!(bp320r1, bp320r1, 5, 40, 320, 0xff, fips_sign: false, fips_verify: false, fips_needs: &[]);
+// The order of brainpoolP384r1 starts 0x8c, so the test scalars with a leading 0xa5 would not be below it: mask 0x7f.
+#[cfg(feature = "brainpool")]
+ecdsa_curve!(bp384r1, bp384r1, 6, 48, 384, 0x7f, fips_sign: false, fips_verify: false, fips_needs: &[]);
+#[cfg(feature = "brainpool")]
+ecdsa_curve!(bp512r1, bp512r1, 8, 64, 512, 0xff, fips_sign: false, fips_verify: false, fips_needs: &[]);

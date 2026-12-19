@@ -349,7 +349,7 @@ fn selftest() {
     #[cfg(feature = "full")]
     assert_eq!(
         TESTS.len(),
-        33,
+        34,
         "a build with everything runs every self-test"
     );
     assert_eq!(selftest::status(), Ok(()));

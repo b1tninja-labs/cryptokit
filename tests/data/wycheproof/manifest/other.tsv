@@ -65,73 +65,38 @@ dsa_2048_256_sha256_test.json	excluded	DSA is not implemented
 dsa_3072_256_sha256_p1363_test.json	excluded	DSA is not implemented
 dsa_3072_256_sha256_test.json	excluded	DSA is not implemented
 ec_prime_order_curves_test.json	excluded	a list of curve parameters; the curve constants of the crate are private
-ecdh_brainpoolP224r1_test.json	excluded	the curve is not implemented
-ecdh_brainpoolP256r1_test.json	excluded	the curve is not implemented
-ecdh_brainpoolP320r1_test.json	excluded	the curve is not implemented
-ecdh_brainpoolP384r1_test.json	excluded	the curve is not implemented
-ecdh_brainpoolP512r1_test.json	excluded	the curve is not implemented
-ecdh_secp224r1_ecpoint_test.json	excluded	the curve is not implemented
-ecdh_secp224r1_pem_test.json	excluded	the curve is not implemented
-ecdh_secp224r1_test.json	excluded	the curve is not implemented
-ecdh_secp256k1_test.json	excluded	the curve is not implemented
-ecdh_secp256k1_webcrypto_test.json	excluded	the curve is not implemented
+ecdh_secp224r1_pem_test.json	excluded	keys only as PEM strings; the crate parses no PEM and the file has no raw point field
+ecdh_secp256k1_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdh_secp256k1_webcrypto_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
 ecdh_sect283k1_test.json	excluded	the curve is not implemented
 ecdh_sect283r1_test.json	excluded	the curve is not implemented
 ecdh_sect409k1_test.json	excluded	the curve is not implemented
 ecdh_sect409r1_test.json	excluded	the curve is not implemented
 ecdh_sect571k1_test.json	excluded	the curve is not implemented
 ecdh_sect571r1_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP224r1_sha224_p1363_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP224r1_sha224_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP224r1_sha3_224_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP256r1_sha256_p1363_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP256r1_sha256_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP256r1_sha3_256_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP320r1_sha384_p1363_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP320r1_sha384_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP320r1_sha3_384_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP384r1_sha384_p1363_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP384r1_sha384_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP384r1_sha3_384_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP512r1_sha3_512_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP512r1_sha512_p1363_test.json	excluded	the curve is not implemented
-ecdsa_brainpoolP512r1_sha512_test.json	excluded	the curve is not implemented
-ecdsa_secp160k1_sha256_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp160k1_sha256_test.json	excluded	the curve is not implemented
-ecdsa_secp160r1_sha256_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp160r1_sha256_test.json	excluded	the curve is not implemented
-ecdsa_secp160r2_sha256_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp160r2_sha256_test.json	excluded	the curve is not implemented
-ecdsa_secp192k1_sha256_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp192k1_sha256_test.json	excluded	the curve is not implemented
-ecdsa_secp192r1_sha256_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp192r1_sha256_test.json	excluded	the curve is not implemented
-ecdsa_secp224k1_sha224_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp224k1_sha224_test.json	excluded	the curve is not implemented
-ecdsa_secp224k1_sha256_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp224k1_sha256_test.json	excluded	the curve is not implemented
-ecdsa_secp224r1_sha224_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp224r1_sha224_test.json	excluded	the curve is not implemented
-ecdsa_secp224r1_sha256_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp224r1_sha256_test.json	excluded	the curve is not implemented
-ecdsa_secp224r1_sha3_224_test.json	excluded	the curve is not implemented
-ecdsa_secp224r1_sha3_256_test.json	excluded	the curve is not implemented
-ecdsa_secp224r1_sha3_512_test.json	excluded	the curve is not implemented
-ecdsa_secp224r1_sha512_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp224r1_sha512_test.json	excluded	the curve is not implemented
-ecdsa_secp224r1_shake128_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp224r1_shake128_test.json	excluded	the curve is not implemented
-ecdsa_secp256k1_sha256_bitcoin_test.json	excluded	the curve is not implemented
-ecdsa_secp256k1_sha256_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp256k1_sha256_test.json	excluded	the curve is not implemented
-ecdsa_secp256k1_sha3_256_test.json	excluded	the curve is not implemented
-ecdsa_secp256k1_sha3_512_test.json	excluded	the curve is not implemented
-ecdsa_secp256k1_sha512_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp256k1_sha512_test.json	excluded	the curve is not implemented
-ecdsa_secp256k1_shake128_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp256k1_shake128_test.json	excluded	the curve is not implemented
-ecdsa_secp256k1_shake256_p1363_test.json	excluded	the curve is not implemented
-ecdsa_secp256k1_shake256_test.json	excluded	the curve is not implemented
+ecdsa_secp160k1_sha256_p1363_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp160k1_sha256_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp160r1_sha256_p1363_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp160r1_sha256_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp160r2_sha256_p1363_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp160r2_sha256_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp192k1_sha256_p1363_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp192k1_sha256_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp224k1_sha224_p1363_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp224k1_sha224_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp224k1_sha256_p1363_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp224k1_sha256_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp256k1_sha256_bitcoin_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp256k1_sha256_p1363_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp256k1_sha256_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp256k1_sha3_256_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp256k1_sha3_512_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp256k1_sha512_p1363_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp256k1_sha512_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp256k1_shake128_p1363_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp256k1_shake128_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp256k1_shake256_p1363_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
+ecdsa_secp256k1_shake256_test.json	excluded	the base point and order are in no served specification (SEC 2 is not served; rg over the served corpora found neither), so the curve is not built (docs/notes/ec-curves.md)
 ed25519_to_x25519_test.json	excluded	no conversion of an Ed25519 key to X25519 is built
 hmac_sm3_test.json	excluded	SM3 is not implemented
 hpke_mlkem1024_decrypt_test.json	excluded	HPKE is not implemented
@@ -184,9 +149,5 @@ sm4_ccm_test.json	excluded	the algorithm is not implemented
 sm4_gcm_test.json	excluded	the algorithm is not implemented
 vmac_128_test.json	excluded	the algorithm is not implemented
 vmac_64_test.json	excluded	the algorithm is not implemented
-x448_asn_test.json	excluded	the curve is not implemented
-x448_jwk_test.json	excluded	the curve is not implemented
-x448_pem_test.json	excluded	the curve is not implemented
-x448_test.json	excluded	the curve is not implemented
 xchacha20_poly1305_secretstream_test.json	excluded	XChaCha20 is not implemented
 xchacha20_poly1305_test.json	excluded	XChaCha20 is not implemented

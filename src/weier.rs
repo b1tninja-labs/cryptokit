@@ -1,9 +1,12 @@
-//! Short Weierstrass curves with `a = -3` (P-256, P-384) over [`crate::mont::Field`].
+//! Short Weierstrass curves `y^2 = x^3 + a x + b` of prime order (the NIST curves, the Brainpool curves) over
+//! [`crate::mont::Field`].
 //!
 //! Points are projective `(X : Y : Z)` and use the complete addition and doubling formulas of Renes, Costello and
-//! Batina (EUROCRYPT 2016, algorithms 4 and 6 for `a = -3`). Complete means one formula covers every pair of inputs,
-//! including doubling, the identity and inverses, so no input needs a special case and none can steer control flow.
-//! The identity is `(0 : 1 : 0)`.
+//! Batina (EUROCRYPT 2016): algorithms 4 and 6 for `a = -3` (every NIST curve; two multiplications fewer) and
+//! algorithms 1 and 3 for any `a` (Brainpool). Complete means one formula covers every pair of inputs, including
+//! doubling, the identity and inverses, so no input needs a special case and none can steer control flow. The
+//! identity is `(0 : 1 : 0)`. Which of the two sets runs is a property of the curve constant, public, and fixed at
+//! compile time for every curve of this crate.
 //!
 //! Secret-scalar multiplication ([`Curve::mul`]) is a fixed 4-bit window over all `64 N` bits with a constant-time
 //! table select, so the sequence of field operations and memory accesses does not depend on the scalar.
@@ -20,7 +23,9 @@
 )]
 
 use crate::ct::Secret;
-use crate::mont::{Field, hex_limbs, is_zero_bit, mask, to_mont_const};
+use crate::mont::{
+    Field, add_mod_const, eq_const, hex_limbs, is_zero_bit, mask, sub_n, to_mont_const,
+};
 
 /// A projective point with coordinates in Montgomery form.
 #[derive(Clone, Copy)]
@@ -48,21 +53,57 @@ impl<const N: usize> crate::ct::Wipe for Proj<N> {
 pub(crate) struct Curve<const N: usize> {
     pub(crate) fp: Field<N>,
     pub(crate) fnn: Field<N>,
+    /// `a`, Montgomery form.
+    a: [u64; N],
     /// `b`, Montgomery form.
     b: [u64; N],
+    /// `3 b`, Montgomery form: the constant of the general-`a` formulas.
+    b3: [u64; N],
+    /// Whether `a = p - 3`, which selects the cheaper formulas.
+    a_is_minus_3: bool,
     /// Base point, Montgomery form.
     gx: [u64; N],
     gy: [u64; N],
 }
 
 impl<const N: usize> Curve<N> {
-    /// All arguments are big-endian hex of exactly `16 N` digits, as printed in SP 800-186.
+    /// A curve with `a = -3`. All arguments are big-endian hex of exactly `16 N` digits, as printed in SP 800-186.
     pub(crate) const fn new(p: &str, n: &str, b: &str, gx: &str, gy: &str) -> Self {
         let pl = hex_limbs::<N>(p);
+        let (a, _) = sub_n(&pl, &three::<N>());
+        Self::from_limbs(pl, hex_limbs::<N>(n), a, hex_limbs::<N>(b), gx, gy)
+    }
+
+    /// A curve with any `a` in `[0, p)`, in the same hex form (RFC 5639 section 3 prints `A`, `B`, `x`, `y`, `q`).
+    pub(crate) const fn with_a(p: &str, n: &str, a: &str, b: &str, gx: &str, gy: &str) -> Self {
+        Self::from_limbs(
+            hex_limbs::<N>(p),
+            hex_limbs::<N>(n),
+            hex_limbs::<N>(a),
+            hex_limbs::<N>(b),
+            gx,
+            gy,
+        )
+    }
+
+    const fn from_limbs(
+        pl: [u64; N],
+        nl: [u64; N],
+        a: [u64; N],
+        b: [u64; N],
+        gx: &str,
+        gy: &str,
+    ) -> Self {
+        let bm = to_mont_const(&b, &pl);
+        let b2 = add_mod_const(&bm, &bm, &pl);
+        let (a_minus_3, _) = sub_n(&pl, &three::<N>());
         Self {
             fp: Field::new(pl),
-            fnn: Field::new(hex_limbs::<N>(n)),
-            b: to_mont_const(&hex_limbs::<N>(b), &pl),
+            fnn: Field::new(nl),
+            a: to_mont_const(&a, &pl),
+            b: bm,
+            b3: add_mod_const(&b2, &bm, &pl),
+            a_is_minus_3: eq_const(&a, &a_minus_3),
             gx: to_mont_const(&hex_limbs::<N>(gx), &pl),
             gy: to_mont_const(&hex_limbs::<N>(gy), &pl),
         }
@@ -98,20 +139,149 @@ impl<const N: usize> Curve<N> {
         }
     }
 
-    /// `y^2 == x^3 - 3 x + b` for affine coordinates in Montgomery form.
-    pub(crate) fn on_curve(&self, x: &[u64; N], y: &[u64; N]) -> bool {
+    /// `x^3 + a x + b` for `x` in Montgomery form.
+    fn rhs(&self, x: &[u64; N]) -> [u64; N] {
         let f = &self.fp;
-        let y2 = f.sqr(y);
         let x2 = f.sqr(x);
         let x3 = f.mul(&x2, x);
-        let three_x = f.add(&f.add(x, x), x);
-        let rhs = f.add(&f.sub(&x3, &three_x), &self.b);
-        let diff = f.sub(&y2, &rhs);
+        f.add(&f.add(&x3, &f.mul(&self.a, x)), &self.b)
+    }
+
+    /// `y^2 == x^3 + a x + b` for affine coordinates in Montgomery form.
+    pub(crate) fn on_curve(&self, x: &[u64; N], y: &[u64; N]) -> bool {
+        let diff = self.fp.sub(&self.fp.sqr(y), &self.rhs(x));
         is_zero_bit(&diff) == 1
     }
 
-    /// Complete addition (RCB 2016, algorithm 4, `a = -3`).
+    /// The `y` of the point with this `x` whose plain `y` has the parity `odd`, all in Montgomery form (SP 800-186
+    /// D.2.1 point decompression, steps 2.1 to 2.4). `None` when `x^3 + a x + b` is not a square, or when it is
+    /// zero and `odd` is set. **Public data only**: the root search branches on the value.
+    pub(crate) fn decompress_vartime(&self, x: &[u64; N], odd: bool) -> Option<[u64; N]> {
+        let f = &self.fp;
+        let w = self.rhs(x);
+        let mut y = sqrt_vartime(f, &w)?;
+        if (f.from_mont(&y)[0] & 1 == 1) != odd {
+            y = f.sub(&[0; N], &y);
+        }
+        ((f.from_mont(&y)[0] & 1 == 1) == odd).then_some(y)
+    }
+
+    /// Complete addition: algorithm 4 of RCB 2016 for `a = -3`, algorithm 1 for any other `a`.
     pub(crate) fn add(&self, p: &Proj<N>, q: &Proj<N>) -> Proj<N> {
+        if self.a_is_minus_3 {
+            self.add_a_minus_3(p, q)
+        } else {
+            self.add_any_a(p, q)
+        }
+    }
+
+    /// Complete doubling: algorithm 6 of RCB 2016 for `a = -3`, algorithm 3 for any other `a`.
+    pub(crate) fn double(&self, p: &Proj<N>) -> Proj<N> {
+        if self.a_is_minus_3 {
+            self.double_a_minus_3(p)
+        } else {
+            self.double_any_a(p)
+        }
+    }
+
+    /// Complete addition (RCB 2016, algorithm 1, any `a`; `b3 = 3 b`).
+    pub(crate) fn add_any_a(&self, p: &Proj<N>, q: &Proj<N>) -> Proj<N> {
+        let f = &self.fp;
+        let (a, b3) = (&self.a, &self.b3);
+        let (x1, y1, z1) = (&p.x, &p.y, &p.z);
+        let (x2, y2, z2) = (&q.x, &q.y, &q.z);
+        let mut t0 = f.mul(x1, x2);
+        let mut t1 = f.mul(y1, y2);
+        let mut t2 = f.mul(z1, z2);
+        let mut t3 = f.add(x1, y1);
+        let mut t4 = f.add(x2, y2);
+        t3 = f.mul(&t3, &t4);
+        t4 = f.add(&t0, &t1);
+        t3 = f.sub(&t3, &t4);
+        t4 = f.add(x1, z1);
+        let mut t5 = f.add(x2, z2);
+        t4 = f.mul(&t4, &t5);
+        t5 = f.add(&t0, &t2);
+        t4 = f.sub(&t4, &t5);
+        t5 = f.add(y1, z1);
+        let mut x3 = f.add(y2, z2);
+        t5 = f.mul(&t5, &x3);
+        x3 = f.add(&t1, &t2);
+        t5 = f.sub(&t5, &x3);
+        let mut z3 = f.mul(a, &t4);
+        x3 = f.mul(b3, &t2);
+        z3 = f.add(&x3, &z3);
+        x3 = f.sub(&t1, &z3);
+        z3 = f.add(&t1, &z3);
+        let mut y3 = f.mul(&x3, &z3);
+        t1 = f.add(&t0, &t0);
+        t1 = f.add(&t1, &t0);
+        t2 = f.mul(a, &t2);
+        t4 = f.mul(b3, &t4);
+        t1 = f.add(&t1, &t2);
+        t2 = f.sub(&t0, &t2);
+        t2 = f.mul(a, &t2);
+        t4 = f.add(&t4, &t2);
+        t0 = f.mul(&t1, &t4);
+        y3 = f.add(&y3, &t0);
+        t0 = f.mul(&t5, &t4);
+        x3 = f.mul(&t3, &x3);
+        x3 = f.sub(&x3, &t0);
+        t0 = f.mul(&t3, &t1);
+        z3 = f.mul(&t5, &z3);
+        z3 = f.add(&z3, &t0);
+        Proj {
+            x: x3,
+            y: y3,
+            z: z3,
+        }
+    }
+
+    /// Complete doubling (RCB 2016, algorithm 3, any `a`; `b3 = 3 b`).
+    pub(crate) fn double_any_a(&self, p: &Proj<N>) -> Proj<N> {
+        let f = &self.fp;
+        let (a, b3) = (&self.a, &self.b3);
+        let (x, y, z) = (&p.x, &p.y, &p.z);
+        let mut t0 = f.sqr(x);
+        let t1 = f.sqr(y);
+        let mut t2 = f.sqr(z);
+        let mut t3 = f.mul(x, y);
+        t3 = f.add(&t3, &t3);
+        let mut z3 = f.mul(x, z);
+        z3 = f.add(&z3, &z3);
+        let mut x3 = f.mul(a, &z3);
+        let mut y3 = f.mul(b3, &t2);
+        y3 = f.add(&x3, &y3);
+        x3 = f.sub(&t1, &y3);
+        y3 = f.add(&t1, &y3);
+        y3 = f.mul(&x3, &y3);
+        x3 = f.mul(&t3, &x3);
+        z3 = f.mul(b3, &z3);
+        t2 = f.mul(a, &t2);
+        t3 = f.sub(&t0, &t2);
+        t3 = f.mul(a, &t3);
+        t3 = f.add(&t3, &z3);
+        z3 = f.add(&t0, &t0);
+        t0 = f.add(&z3, &t0);
+        t0 = f.add(&t0, &t2);
+        t0 = f.mul(&t0, &t3);
+        y3 = f.add(&y3, &t0);
+        t2 = f.mul(y, z);
+        t2 = f.add(&t2, &t2);
+        t0 = f.mul(&t2, &t3);
+        x3 = f.sub(&x3, &t0);
+        z3 = f.mul(&t2, &t1);
+        z3 = f.add(&z3, &z3);
+        z3 = f.add(&z3, &z3);
+        Proj {
+            x: x3,
+            y: y3,
+            z: z3,
+        }
+    }
+
+    /// Complete addition (RCB 2016, algorithm 4, `a = -3`).
+    pub(crate) fn add_a_minus_3(&self, p: &Proj<N>, q: &Proj<N>) -> Proj<N> {
         let f = &self.fp;
         let b = &self.b;
         let (x1, y1, z1) = (&p.x, &p.y, &p.z);
@@ -167,7 +337,7 @@ impl<const N: usize> Curve<N> {
     }
 
     /// Complete doubling (RCB 2016, algorithm 6, `a = -3`).
-    pub(crate) fn double(&self, p: &Proj<N>) -> Proj<N> {
+    pub(crate) fn double_a_minus_3(&self, p: &Proj<N>) -> Proj<N> {
         let f = &self.fp;
         let b = &self.b;
         let (x, y, z) = (&p.x, &p.y, &p.z);
@@ -331,10 +501,100 @@ impl<const N: usize> Curve<N> {
     }
 }
 
-/// Generates the key and ECDH API of one NIST curve in the module that invokes it. The module must define
+/// The integer 3 as limbs.
+const fn three<const N: usize>() -> [u64; N] {
+    let mut t = [0u64; N];
+    t[0] = 3;
+    t
+}
+
+/// `x >> k` for `k < 64` (a limb-wise shift), with `carry_in` shifted into the top bit.
+fn shr_small<const N: usize>(x: &[u64; N], k: u32, carry_in: u64) -> [u64; N] {
+    let mut out = [0u64; N];
+    for i in 0..N {
+        let hi = if i + 1 < N { x[i + 1] } else { carry_in };
+        out[i] = if k == 0 {
+            x[i]
+        } else {
+            (x[i] >> k) | (hi << (64 - k))
+        };
+    }
+    out
+}
+
+/// A square root of `w` (Montgomery form) modulo the prime of `f`, or `None` for a non-residue. Tonelli-Shanks as
+/// in SP 800-186 E.3; for `p = 3 (mod 4)` (every curve here but P-224) it is the single exponentiation
+/// `w^((p+1)/4)`. **Variable time**: it branches on `w` and the exponents are derived from the public prime. Used
+/// to decompress public points only.
+pub(crate) fn sqrt_vartime<const N: usize>(f: &Field<N>, w: &[u64; N]) -> Option<[u64; N]> {
+    if is_zero_bit(w) == 1 {
+        return Some([0; N]);
+    }
+    // p - 1 = q 2^s with q odd
+    let mut one_plain = [0u64; N];
+    one_plain[0] = 1;
+    let (pm1, _) = sub_n(&f.m, &one_plain);
+    let mut s = 0u32;
+    let mut q = pm1;
+    while q[0] & 1 == 0 {
+        q = shr_small(&q, 1, 0);
+        s += 1;
+    }
+    // (q + 1) / 2, with the carry of q + 1 shifted in
+    let (q1, carry) = crate::mont::add_n(&q, &one_plain);
+    let half = shr_small(&q1, 1, carry);
+    let mut r = f.pow(w, &half);
+    if s == 1 {
+        // p = 3 (mod 4): r = w^((p+1)/4) and the exponent is (q+1)/2 with q = (p-1)/2: the same value
+        return (f.sqr(&r) == *w).then_some(r);
+    }
+    let mut t = f.pow(w, &q);
+    if t == f.one() {
+        return Some(r);
+    }
+    // a quadratic non-residue z: Euler's criterion z^((p-1)/2) == -1
+    let half_pm1 = shr_small(&pm1, 1, 0);
+    let minus_one = f.sub(&[0; N], &f.one());
+    let mut z = f.one();
+    let mut tried = 0u32;
+    loop {
+        z = f.add(&z, &f.one());
+        if f.pow(&z, &half_pm1) == minus_one {
+            break;
+        }
+        tried += 1;
+        assert!(tried < 1000, "no non-residue found: not a prime");
+    }
+    let mut c = f.pow(&z, &q);
+    let mut m = s;
+    while t != f.one() {
+        // the least i in 1..m with t^(2^i) == 1
+        let mut i = 0u32;
+        let mut e = t;
+        while e != f.one() {
+            e = f.sqr(&e);
+            i += 1;
+            if i == m {
+                return None;
+            }
+        }
+        let mut b = c;
+        for _ in 0..(m - i - 1) {
+            b = f.sqr(&b);
+        }
+        r = f.mul(&r, &b);
+        c = f.sqr(&b);
+        t = f.mul(&t, &c);
+        m = i;
+    }
+    Some(r)
+}
+
+/// Generates the key and ECDH API of one prime-field Weierstrass curve in the module that invokes it. The module must define
 /// `CURVE: Curve<$n>` and use the lengths given here.
 macro_rules! nist_curve_api {
-    ($n:literal, $scalar_len:literal, $point_len:literal, $name:literal, $top_mask:literal, $id:ident) => {
+    ($n:literal, $scalar_len:literal, $point_len:literal, $name:literal, $top_mask:literal, $id:ident,
+     fips_ecdh: $fips_ecdh:expr, fips_needs: $fips_needs:expr) => {
         use crate::ct::Secret;
         use crate::error::Error;
         use crate::mont::{SecretLimbs, limbs_from_be, limbs_to_be, lt, wipe};
@@ -346,6 +606,37 @@ macro_rules! nist_curve_api {
         pub const SCALAR_LEN: usize = $scalar_len;
         /// Length in octets of an uncompressed SEC1 point: `0x04 || X || Y`.
         pub const POINT_LEN: usize = $point_len;
+        /// Length in octets of a compressed SEC1 point: `0x02 or 0x03 || X`.
+        pub const COMPRESSED_LEN: usize = $scalar_len + 1;
+        /// Length in octets of the bare `X || Y` form that DNSSEC's ECDSA keys use (RFC 6605 section 4).
+        pub const XY_LEN: usize = $point_len - 1;
+
+        /// Whether the FIPS mode approves this curve for key agreement and key generation, and the
+        /// curve-specific self-tests it needs on top of the shared ones.
+        #[cfg(feature = "fips-mode")]
+        fn fips_ecdh_gate() -> Result<(), Error> {
+            crate::fips::restrict(
+                $fips_ecdh,
+                concat!(
+                    "FIPS mode: ",
+                    $name,
+                    " is not approved for key agreement or key generation (SP 800-56A rev. 3 appendix D, SP 800-186)"
+                ),
+            )?;
+            crate::fips::require($fips_needs)?;
+            crate::fips::require(crate::fips::needs::ECDH)
+        }
+
+        /// [`fips_ecdh_gate`] for a function that cannot return an error.
+        #[cfg(feature = "fips-mode")]
+        fn fips_ecdh_assert() {
+            crate::fips::forbid_unless(
+                $fips_ecdh,
+                concat!("FIPS mode: ", $name, " is not approved for key generation"),
+            );
+            crate::fips::assert($fips_needs);
+            crate::fips::assert(crate::fips::needs::ECDH);
+        }
 
         /// A private key: an integer `d` with `1 <= d <= n - 1`, held as big-endian octets.
         ///
@@ -395,15 +686,17 @@ macro_rules! nist_curve_api {
             /// [`SCALAR_LEN`] octets from a cryptographically secure source, and this crate has no source of
             /// its own. The octets are used as the key when they fall in `[1, n - 1]`. For P-521 the order has 521 bits
             /// and the octets 528, so the seven high bits of the first octet are discarded before the range check
-            /// (rejection sampling on 521 bits); for P-256 and P-384 nothing is discarded.
+            /// (rejection sampling on 521 bits); for the other curves nothing is discarded.
             ///
             /// # Errors
             ///
-            /// [`Error::Invalid`] when the octets are out of range (about 2^-32 for P-256, about 2^-194 for P-384, about
-            /// 2^-260 for P-521); the caller draws fresh octets and calls again. Never reuse rejected octets.
+            /// [`Error::Invalid`] when the octets are out of range: about 2^-32 for P-256, about 2^-194 for P-384, about
+            /// 2^-260 for P-521, about 2^-96 for P-224 and 2^-64 for P-192, and for a Brainpool curve, whose order is
+            /// well below a power of two, a third or more of the draws (so call again, as for any rejection). The
+            /// caller draws fresh octets and calls again. Never reuse rejected octets.
             pub fn from_random_octets(octets: &[u8]) -> Result<Self, Error> {
                 #[cfg(feature = "fips-mode")]
-                crate::fips::require(crate::fips::needs::ECDH)?;
+                fips_ecdh_gate()?;
                 let key = Self::from_random_octets_unchecked(octets)?;
                 #[cfg(feature = "fips-mode")]
                 if crate::fips::is_enabled() {
@@ -440,7 +733,7 @@ macro_rules! nist_curve_api {
             #[must_use]
             pub fn public_key(&self) -> PublicKey {
                 #[cfg(feature = "fips-mode")]
-                crate::fips::assert(crate::fips::needs::ECDH);
+                fips_ecdh_assert();
                 self.public_key_unchecked()
             }
 
@@ -524,6 +817,89 @@ macro_rules! nist_curve_api {
                 self.0
             }
 
+            /// Parses and validates a SEC1 compressed point `0x02 || X` or `0x03 || X` (the octet is `2 + (Y mod 2)`),
+            /// by point decompression (SP 800-186 D.2.1): `x` below `p`, `x^3 + a x + b` a square, the root chosen by
+            /// the parity of `Y`. The result is on the curve by construction. Variable time, which is fine: the
+            /// point is public.
+            ///
+            /// # Errors
+            ///
+            /// [`Error::Truncated`], [`Error::TooLong`] or [`Error::Invalid`].
+            pub fn from_sec1_compressed(bytes: &[u8]) -> Result<Self, Error> {
+                if bytes.len() < COMPRESSED_LEN {
+                    return Err(Error::Truncated);
+                }
+                if bytes.len() > COMPRESSED_LEN {
+                    return Err(Error::TooLong("compressed point"));
+                }
+                if bytes[0] != 2 && bytes[0] != 3 {
+                    return Err(Error::Invalid("not a compressed point"));
+                }
+                let x = limbs_from_be::<$n>(&bytes[1..]);
+                if !lt(&x, &CURVE.fp.m) {
+                    return Err(Error::Invalid("coordinate not below p"));
+                }
+                let xm = CURVE.fp.to_mont(&x);
+                let Some(ym) = CURVE.decompress_vartime(&xm, bytes[0] == 3) else {
+                    return Err(Error::Invalid("x is not the abscissa of a point"));
+                };
+                Ok(Self::from_affine_mont(&xm, &ym))
+            }
+
+            /// Parses a SEC1 point in either of the forms a public key travels in: `0x04` (uncompressed) or `0x02`
+            /// and `0x03` (compressed). The single octet `0x00` (the identity) and the hybrid forms `0x06` and
+            /// `0x07` are refused.
+            ///
+            /// # Errors
+            ///
+            /// [`Error::Truncated`], [`Error::TooLong`] or [`Error::Invalid`].
+            pub fn from_sec1(bytes: &[u8]) -> Result<Self, Error> {
+                match bytes.first() {
+                    None => Err(Error::Truncated),
+                    Some(2 | 3) => Self::from_sec1_compressed(bytes),
+                    Some(4) => Self::from_sec1_uncompressed(bytes),
+                    Some(0) => Err(Error::Invalid("the identity is not a public key")),
+                    Some(_) => Err(Error::Invalid("unknown or hybrid point form")),
+                }
+            }
+
+            /// The SEC1 compressed encoding `(2 + Y mod 2) || X`.
+            #[must_use]
+            pub fn to_sec1_compressed(&self) -> [u8; COMPRESSED_LEN] {
+                let mut out = [0u8; COMPRESSED_LEN];
+                out[0] = 2 | (self.0[POINT_LEN - 1] & 1);
+                out[1..].copy_from_slice(&self.0[1..=SCALAR_LEN]);
+                out
+            }
+
+            /// Parses the bare `X || Y` form, [`XY_LEN`] octets with no leading form octet, that DNSSEC puts in a
+            /// DNSKEY for ECDSA (RFC 6605 section 4) and that some other protocols use; validated as
+            /// [`PublicKey::from_sec1_uncompressed`] is.
+            ///
+            /// # Errors
+            ///
+            /// [`Error::Truncated`], [`Error::TooLong`] or [`Error::Invalid`].
+            pub fn from_xy(bytes: &[u8]) -> Result<Self, Error> {
+                if bytes.len() < XY_LEN {
+                    return Err(Error::Truncated);
+                }
+                if bytes.len() > XY_LEN {
+                    return Err(Error::TooLong("X || Y"));
+                }
+                let mut full = [0u8; POINT_LEN];
+                full[0] = 4;
+                full[1..].copy_from_slice(bytes);
+                Self::from_sec1_uncompressed(&full)
+            }
+
+            /// The bare `X || Y` form, [`XY_LEN`] octets.
+            #[must_use]
+            pub fn to_xy(&self) -> [u8; XY_LEN] {
+                let mut out = [0u8; XY_LEN];
+                out.copy_from_slice(&self.0[1..]);
+                out
+            }
+
             /// Affine coordinates in Montgomery form.
             pub(crate) fn affine_mont(&self) -> ([u64; $n], [u64; $n]) {
                 let x = limbs_from_be::<$n>(&self.0[1..=SCALAR_LEN]);
@@ -580,7 +956,7 @@ macro_rules! nist_curve_api {
         /// [`Error::Invalid`] if the product is the identity (unreachable for validated inputs).
         pub fn ecdh(secret: &SecretKey, peer: &PublicKey) -> Result<SharedSecret, Error> {
             #[cfg(feature = "fips-mode")]
-            crate::fips::require(crate::fips::needs::ECDH)?;
+            fips_ecdh_gate()?;
             ecdh_unchecked(secret, peer)
         }
 
@@ -622,3 +998,183 @@ macro_rules! nist_curve_api {
 }
 
 pub(crate) use nist_curve_api;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    /// Affine coordinates of a projective point, or `None` for the identity.
+    fn affine<const N: usize>(c: &Curve<N>, p: &Proj<N>) -> Option<([u64; N], [u64; N])> {
+        c.to_affine(p)
+    }
+
+    /// The general-`a` formulas (algorithms 1 and 3 of RCB 2016) and the `a = -3` ones (algorithms 4 and 6) are
+    /// different programs for the same group law: on P-256 and P-384, where both apply, they agree on every pair
+    /// of inputs, including the cases a complete formula must not special-case: doubling through the addition
+    /// formula, `P + (-P)`, and the identity as either operand.
+    fn general_agrees_with_minus_3<const N: usize>(c: &Curve<N>) {
+        let g = c.generator();
+        let inf = c.infinity();
+        let neg = |p: &Proj<N>| Proj {
+            x: p.x,
+            y: c.fp.sub(&[0; N], &p.y),
+            z: p.z,
+        };
+        let mut pts = vec![inf, g, neg(&g)];
+        let mut cur = g;
+        for _ in 0..6 {
+            cur = c.double_a_minus_3(&cur);
+            pts.push(cur);
+            cur = c.add_a_minus_3(&cur, &g);
+            pts.push(cur);
+        }
+        // the same point in a different projective representative: (X l : Y l : Z l)
+        let l = c.fp.to_mont(&{
+            let mut v = [0u64; N];
+            v[0] = 0x1234_5678_9abc_def1;
+            v
+        });
+        let scaled = Proj {
+            x: c.fp.mul(&g.x, &l),
+            y: c.fp.mul(&g.y, &l),
+            z: l,
+        };
+        pts.push(scaled);
+        for p in &pts {
+            let d1 = affine(c, &c.double_a_minus_3(p));
+            let d2 = affine(c, &c.double_any_a(p));
+            assert_eq!(d1, d2, "doubling");
+            for q in &pts {
+                let s1 = affine(c, &c.add_a_minus_3(p, q));
+                let s2 = affine(c, &c.add_any_a(p, q));
+                assert_eq!(s1, s2, "addition");
+            }
+        }
+        // P + P through the addition formula is 2 P
+        assert_eq!(
+            affine(c, &c.add_any_a(&g, &g)),
+            affine(c, &c.double_any_a(&g))
+        );
+        // P + (-P) is the identity
+        assert!(affine(c, &c.add_any_a(&g, &neg(&g))).is_none());
+    }
+
+    #[test]
+    fn general_a_formulas_agree_with_the_a_minus_3_formulas() {
+        general_agrees_with_minus_3(&crate::p256::CURVE);
+        general_agrees_with_minus_3(&crate::p384::CURVE);
+    }
+
+    /// On a curve with `a != -3` only the general formulas run: the group law holds for them. Addition is
+    /// commutative and associative, doubling is addition of a point to itself (through the addition formula, which
+    /// has no special case), `P + (-P)` and `P + O` behave, `[k] P` by the windowed multiplier equals repeated
+    /// addition, and `[n] G` is the identity. A wrong coefficient position in either formula breaks one of these.
+    fn group_law_on<const N: usize>(c: &Curve<N>) {
+        let g = c.generator();
+        let neg = |p: &Proj<N>| Proj {
+            x: p.x,
+            y: c.fp.sub(&[0; N], &p.y),
+            z: p.z,
+        };
+        let same = |p: &Proj<N>, q: &Proj<N>| affine(c, p) == affine(c, q);
+        let k = |n: u64| {
+            let mut v = [0u64; N];
+            v[0] = n;
+            v
+        };
+        let (p, q, r) = (
+            c.mul(&k(1_000_003), &g),
+            c.mul(&k(77), &g),
+            c.mul(&k(9_999_999_967), &g),
+        );
+        assert!(same(&c.add(&p, &q), &c.add(&q, &p)), "commutative");
+        assert!(
+            same(&c.add(&c.add(&p, &q), &r), &c.add(&p, &c.add(&q, &r))),
+            "associative"
+        );
+        assert!(same(&c.add(&p, &p), &c.double(&p)), "P + P = 2 P");
+        assert!(affine(c, &c.add(&p, &neg(&p))).is_none(), "P + (-P)");
+        assert!(same(&c.add(&p, &c.infinity()), &p), "P + O");
+        assert!(
+            same(&c.add(&c.infinity(), &c.infinity()), &c.infinity()),
+            "O + O"
+        );
+        // [k] G by the windowed multiplier against repeated addition
+        let mut acc = c.infinity();
+        for i in 1..=40u64 {
+            acc = c.add(&acc, &g);
+            assert!(same(&acc, &c.mul(&k(i), &g)), "[{i}] G");
+        }
+        // the order is the one the curve says: [n - 1] G = -G
+        let mut nm1 = *c.order();
+        nm1[0] -= 1;
+        assert!(same(&c.mul(&nm1, &g), &neg(&g)), "[n - 1] G = -G");
+        assert!(
+            affine(c, &c.add(&c.mul(&nm1, &g), &g)).is_none(),
+            "[n] G = O"
+        );
+        // a point on the curve stays on it
+        let (x, y) = affine(c, &c.mul(&k(31337), &g)).unwrap();
+        assert!(c.on_curve(&x, &y));
+        assert!(!c.on_curve(&x, &c.fp.add(&y, &c.fp.one())));
+    }
+
+    #[cfg(feature = "brainpool")]
+    #[test]
+    fn the_group_law_holds_on_the_brainpool_curves_where_a_is_not_minus_3() {
+        const {
+            assert!(!crate::bp256r1::CURVE.a_is_minus_3 && !crate::bp512r1::CURVE.a_is_minus_3);
+        }
+        group_law_on(&crate::bp224r1::CURVE);
+        group_law_on(&crate::bp256r1::CURVE);
+        group_law_on(&crate::bp320r1::CURVE);
+        group_law_on(&crate::bp384r1::CURVE);
+        group_law_on(&crate::bp512r1::CURVE);
+    }
+
+    #[test]
+    fn the_group_law_holds_on_the_curves_with_a_equal_to_minus_3() {
+        const {
+            assert!(crate::p224::CURVE.a_is_minus_3 && crate::p256::CURVE.a_is_minus_3);
+        }
+        group_law_on(&crate::p224::CURVE);
+        group_law_on(&crate::p256::CURVE);
+        group_law_on(&crate::p384::CURVE);
+        group_law_on(&crate::p521::CURVE);
+    }
+
+    /// The square root of `rhs(x)` for the P-224 prime (`p = 1 mod 4`, so Tonelli-Shanks proper runs) and for
+    /// a prime with `p = 3 mod 4`: the result squares back, every residue has a root and every non-residue none.
+    #[test]
+    fn square_roots_exist_exactly_for_residues_for_both_kinds_of_prime() {
+        fn check<const N: usize>(f: &Field<N>) {
+            let (mut roots, mut none) = (0, 0);
+            for n in 1u64..200 {
+                let mut v = [0u64; N];
+                v[0] = n;
+                let m = f.to_mont(&v);
+                if let Some(r) = sqrt_vartime(f, &m) {
+                    assert_eq!(f.sqr(&r), m, "{n}");
+                    roots += 1;
+                } else {
+                    none += 1;
+                    // Euler: a non-residue to the power (p - 1) / 2 is -1
+                    let mut one = [0u64; N];
+                    one[0] = 1;
+                    let (pm1, _) = sub_n(&f.m, &one);
+                    let half = shr_small(&pm1, 1, 0);
+                    assert_eq!(f.pow(&m, &half), f.sub(&[0; N], &f.one()), "{n}");
+                }
+            }
+            assert!(
+                roots > 60 && none > 60,
+                "{roots} residues, {none} non-residues"
+            );
+            assert_eq!(sqrt_vartime(f, &[0; N]), Some([0; N]));
+        }
+        check(&crate::p224::CURVE.fp);
+        check(&crate::p256::CURVE.fp);
+        check(&crate::p521::CURVE.fp);
+    }
+}

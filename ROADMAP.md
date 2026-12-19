@@ -63,6 +63,17 @@ document; the section citations travel with the moved code and are recorded in `
 | [open] | `pk.modp`: the MODP groups SSH uses, the peer value range-checked (M4) | RFC 3526; RFC 8268 | `tests/public_key.rs::modp` |
 | [ok] | `pk.ed25519`: Ed25519 (PureEdDSA) keys from a seed, signing and cofactored verification; a public key of small order refused | RFC 8032 5.1; RFC 8463 3 | `tests/public_key.rs::ed25519` |
 | [ok] | `pk.ed448`: Ed448 (PureEdDSA, empty or given context) keys from a seed, signing and cofactored verification; a public key of small order refused | RFC 8032 5.2 | `tests/public_key.rs::ed448` |
+| [ok] | `pk.weier_any_a`: complete projective formulas for any curve coefficient `a` beside those for `a = -3`, which the NIST curves keep | Renes, Costello, Batina 2016 (algorithms 1, 3, 4, 6; the paper is not served, `docs/sources.md`) | `src/weier.rs::general_a_formulas_agree_with_the_a_minus_3_formulas` |
+| [ok] | `pk.p224`: P-224 ECDH and ECDSA (RFC 6979 A.2.4 and Wycheproof included) | SP 800-186 3.2.1.2 | `tests/ec_curves.rs::ecdsa_with_a_nonce_matches_the_oracle_in_raw_and_der_form` |
+| [ok] | `pk.p192`: P-192 ECDH and ECDSA, legacy, feature `ecc-p192` | RFC 5114 2.4; SP 800-186 3.2.1.1 | `tests/ec_curves.rs::ecdh_matches_the_oracle_and_is_symmetric` |
+| [ok] | `pk.brainpool`: brainpoolP224r1, P256r1, P320r1, P384r1, P512r1, ECDH and ECDSA; the order `n` is the specification's | RFC 5639 3.3 to 3.7 | `tests/ec_curves.rs::the_domain_parameters_are_the_specifications` |
+| [ok] | `pk.x448`: X448, an all-zero result refused | RFC 7748 5, 6.2 | `tests/ec_x448.rs::rfc7748_6_2_diffie_hellman` |
+| [ok] | `pk.sec1_forms`: compressed SEC1 points (decompression with the square root, parity, `x < p`) and the bare `X` then `Y` octets on every prime curve; non-canonical and off-curve points refused | SP 800-186 D.1.1.1, D.2.1, E.3; RFC 6605 4 | `tests/ec_curves.rs::points_that_are_not_public_keys_are_refused` |
+| [ok] | `pk.ecdsa_rfc6979`: the 50 vectors of RFC 6979 A.2.3 to A.2.7: the nonce, the derivation, the verification | RFC 6979 | `tests/ec_curves.rs::the_vector_file_has_the_fifty_vectors_of_the_appendix` |
+| [ok] | `pk.ecdsa_dnssec`: the DNSSEC forms: a DNSKEY's bare `X` then `Y` and an RRSIG's raw `r` then `s`, RFC 6605's two examples verify | RFC 6605 4, 6; RFC 4034 3.1.8.1 | `tests/ec_curves.rs::the_dnssec_examples_of_rfc_6605_verify_from_raw_xy_and_raw_rs` |
+| [ok] | `pk.ec_fips`: in the FIPS mode P-224 is approved with its own self-test, P-192 only verifies, the Brainpool curves and X448 are refused | FIPS 186-5 table 1; SP 800-131A rev. 2 table 2; SP 800-56A rev. 3 table 24 | `tests/fips_curves.rs::p224_is_approved_and_signs_with_the_module_hmac` |
+| [open] | `pk.secp256k1`: secp256k1 (base point and order are in no served specification) | SEC 2 (not served); SP 800-186 H.2 | `tests/ec_curves.rs::secp256k1` |
+| [open] | `pk.secp_small_curves`: secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 (the same reason) | SEC 2 (not served) | `tests/ec_curves.rs::secp_small_koblitz_curves` |
 
 ## Post-quantum (M3)
 

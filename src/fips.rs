@@ -195,6 +195,9 @@ pub(crate) mod needs {
     pub(crate) const ED448_VERIFY: &[Test] = &[Test::Shake256, Test::Ed448Verify];
     #[cfg(feature = "ecc")]
     pub(crate) const ECDH: &[Test] = &[Test::Ecdh];
+    /// The smaller prime curves (P-224, P-192), whose constants the P-256 tests do not reach.
+    #[cfg(feature = "ecc")]
+    pub(crate) const EC_SMALL: &[Test] = &[Test::EcSmall];
     #[cfg(feature = "ffdh")]
     pub(crate) const FFDH: &[Test] = &[Test::Ffdh];
     #[cfg(feature = "mlkem")]
@@ -263,6 +266,12 @@ macro_rules! module_hmac {
     };
 }
 
+#[cfg(all(feature = "ecc", feature = "hmac", feature = "sha2"))]
+module_hmac!(
+    /// HMAC-SHA-224, for signing on P-224.
+    HmacSha224,
+    Sha224
+);
 #[cfg(all(feature = "ecc", feature = "hmac", feature = "sha2"))]
 module_hmac!(
     /// HMAC-SHA-256, for signing on P-256.

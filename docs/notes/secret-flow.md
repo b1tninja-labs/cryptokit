@@ -441,14 +441,14 @@ key, so its verdict is public. One is the `?` of `sign_with_context` on the leng
 | `Point::encode` | projective coordinates of `[s]B`, `[r]B` | `inv(z)` by a public exponent, then octets | no | the result is published; the inverse of `Z`, which is not, is a guard |
 | `Point::decode`, `has_small_order`, `verify_unchecked` | none | square root, range checks, equation | yes, VT | public key, signature, context and message |
 
-### `weier`, `p256`, `p384`, `p521` (macro `nist_curve_api`)
+### `weier`, `p256`, `p384`, `p521`, `p224`, `p192`, `bp224r1` to `bp512r1` (macro `nist_curve_api`)
 
 `p521` (branch `groups`) is the same macro over `Field<9>`; the only additions are `$top_mask` (the seven high bits of the first
 octet are cleared in `from_random_octets`, a public constant per curve) and `limbs_to_be` writing the low `out.len()` octets.
 
 | Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
 |---|---|---|---|---|
-| `Curve::add`, `double` | coordinates | complete RCB formulas over `Field` | no | no special case for identity or equal points |
+| `Curve::add`, `double` | coordinates | complete RCB formulas over `Field`: algorithms 4 and 6 when `a = -3`, algorithms 1 and 3 otherwise | the one `if self.a_is_minus_3`, on a constant fixed at compile time from the public curve parameters | no special case for identity or equal points; both programs are straight-line over the same field operations for every input. Added 2026-12-18 with the Brainpool curves: the trace tests (`secret_scalar_operations_perform_the_same_operations_for_every_secret`) run on every new curve through the macro |
 | `Curve::window_table` | the point (public in ECDH, the generator in signing) | `[0..15] * p` by double and add | no | the sequence does not depend on `p` |
 | `Curve::select_entry` | the window digit | reads all 16 entries, `mask((digit ^ i) - 1 >> 63)`, or-accumulate | no | no secret-indexed address; mask behind `black_box` (via `mont::mask`) |
 | `Curve::mul` | scalar | `digit(w) = (k[w / 16] >> (4 * (w % 16))) & 15`; four `double`, one `add(select_entry)` per window, over all `16 N` windows | no | the sequence of field operations, the branches and the addresses depend only on `N`. Leading zero windows cost the same. The index `w / 16` is the public loop counter. |
@@ -459,11 +459,21 @@ octet are cleared in `from_random_octets`, a public constant per curve) and `lim
 | `SecretKey::limbs`, `expose_bytes` | key | copies, `limbs` in a wiping guard | no | residue: D1 (fixed) |
 | `SecretKey::public_key` | key | `Curve::mul`, `to_affine(..).expect(..)` | panic only on the identity (unreachable) | |
 | `PublicKey::from_sec1_uncompressed`, `PartialEq` | peer data | checks, derived `==` on arrays | yes | public |
+| `PublicKey::from_sec1_compressed`, `from_sec1`, `from_xy`, `to_sec1_compressed`, `to_xy`; `Curve::decompress_vartime`, `sqrt_vartime`, `shr_small` | none: a public key, or a compressed encoding of one | length and form checks, `x < p`, `x^3 + a x + b`, a square root by `w^((p+1)/4)` or Tonelli-Shanks (SP 800-186 E.3), parity | yes, VT: the root search branches on `w` and the exponents come from the public prime | public points only; a private scalar never reaches them (`from_bytes` and `public_key` do not call them). Added 2026-12-18 |
+| `fips_ecdh_gate`, `fips_ecdh_assert` | none | `restrict`, `require` on a constant per curve | yes | the curve is public. Added 2026-12-18 |
 | `ecdh` | key | `Curve::mul`, `to_affine`, `from_mont`; shared point, coordinates and plain `x` in guards | no | |
+
+### `x448`
+
+`x448` is `x25519` with `Field<7>`, 448 steps, `a24 = 39081` and the clamping of `decodeScalar448`; the ladder, its `cswap` and
+its wiping of the intermediates are the same code shape, and `the_inversion_and_the_product_are_wiped` counts the same four
+guards. The branch sites are the same four as `x25519` (the `fips-mode` gate, the all-zero test and the policy check).
+Reviewed 2026-12-18.
 
 ### `ecdsa`
 
-The macro gained `EXCESS_BITS` and `drop_excess_bits` (a shift of the nonce candidate `T` by a **public** constant, 7 for P-521 and
+The four sites the new FIPS parameters added to the macro (`restrict($fips_sign, ..)?`, `require($fips_needs)?` in signing and
+the same two in verification) read a constant per curve. The macro gained `EXCESS_BITS` and `drop_excess_bits` (a shift of the nonce candidate `T` by a **public** constant, 7 for P-521 and
 0 for the others; the `if EXCESS_BITS == 0` branch is on a constant) and a long-form DER length (public data only). The nonce
 candidate shift is straight-line code over all limbs, done in place so that no by-value copy of the candidate is made.
 
@@ -575,7 +585,12 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/chacha.rs` | secret | 28 | 1 |
 | `src/cshake.rs` | secret | 17 | 1 |
 | `src/ct.rs` | secret | 13 | 0 |
-| `src/ecdsa.rs` | secret | 48 | 0 |
+| `src/bp224r1.rs` | secret | 0 | 0 |
+| `src/bp256r1.rs` | secret | 0 | 0 |
+| `src/bp320r1.rs` | secret | 0 | 0 |
+| `src/bp384r1.rs` | secret | 0 | 0 |
+| `src/bp512r1.rs` | secret | 0 | 0 |
+| `src/ecdsa.rs` | secret | 52 | 0 |
 | `src/ed25519.rs` | secret | 20 | 0 |
 | `src/ed448.rs` | secret | 24 | 0 |
 | `src/error.rs` | public | - | 0 |
@@ -594,7 +609,9 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/md5.rs` | secret | 7 | 0 |
 | `src/mldsa.rs` | secret | 132 | 5 |
 | `src/mlkem.rs` | secret | 54 | 4 |
-| `src/mont.rs` | secret | 16 | 0 |
+| `src/mont.rs` | secret | 21 | 0 |
+| `src/p192.rs` | secret | 0 | 0 |
+| `src/p224.rs` | secret | 0 | 0 |
 | `src/p256.rs` | secret | 0 | 0 |
 | `src/p384.rs` | secret | 0 | 0 |
 | `src/p521.rs` | secret | 0 | 0 |
@@ -603,14 +620,15 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/prf.rs` | secret | 0 | 0 |
 | `src/random.rs` | public | - | 0 |
 | `src/rsa.rs` | secret | 159 | 4 |
-| `src/selftest.rs` | public | - | 30 |
+| `src/selftest.rs` | public | - | 32 |
 | `src/sha1.rs` | secret | 1 | 0 |
 | `src/sha2.rs` | secret | 10 | 0 |
 | `src/sha3.rs` | secret | 17 | 0 |
 | `src/sshkdf.rs` | secret | 4 | 0 |
 | `src/tlsprf.rs` | secret | 6 | 0 |
-| `src/weier.rs` | secret | 37 | 1 |
+| `src/weier.rs` | secret | 75 | 1 |
 | `src/x25519.rs` | secret | 4 | 0 |
+| `src/x448.rs` | secret | 4 | 0 |
 | `src/xmss.rs` | secret | 62 | 1 |
 
 ### Review of the policy change (2026-12-16)

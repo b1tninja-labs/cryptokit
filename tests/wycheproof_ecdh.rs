@@ -58,7 +58,7 @@ fn ecdh(file: &str) {
 
 wp::files!(
     ecdh,
-    prefixes ["ecdh_"],
+    prefixes ["ecdh_secp256r1", "ecdh_secp384r1", "ecdh_secp521r1"],
     ecdh_p256_ecpoint => "ecdh_secp256r1_ecpoint_test",
     ecdh_p384_ecpoint => "ecdh_secp384r1_ecpoint_test",
     ecdh_p521_ecpoint => "ecdh_secp521r1_ecpoint_test",
