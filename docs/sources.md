@@ -469,3 +469,12 @@ No test vector is new: the fuzz targets reuse the fixtures already cited (`tests
 | C2SP `XAES-256-GCM@09f3e51` (`c2sp`) | the overview, the detailed key derivation (CMAC subkey `K1`, `M1`, `M2`, `Kx`, `Nx`), the two single vectors and the accumulated-hash vectors (10 000 and 1 000 000 iterations, SHAKE-128 as the generator) | `src/xaes.rs`, `tests/xaes.rs` |
 | NIST SP 800-38B section 6.1 | named by the C2SP text for the subkey derivation; **not re-read in this round** (the derivation was taken from the C2SP text) | `Xaes256Gcm::new` |
 | IEEE 1619 (AES-XTS), GB/T 32905, 32907, 32918 (SM3, SM4, SM2), GM/T 0003, XChaCha20 (the IETF draft), Blowfish, Twofish, Serpent, IDEA, RIPEMD-160, Whirlpool, Tiger, Kalyna, RC4, the OpenSSH `PROTOCOL.chacha20poly1305`, the sntrup761 specification (NTRU Prime) | **not served; searched again with different queries** (`docs/notes/protocol-coverage.md`, last section) | nothing built |
+
+## Timing harness extension (2026-12-19)
+
+| Source | Read | Used for |
+|---|---|---|
+| RFC 6979 | §3.2 step h (read through `primarysource`: candidates are drawn again until `k` lies in [1, q-1] and gives `r` != 0) | the explanation of the brainpool `sign_deterministic` timing rows in `docs/notes/constant-time.md`, and the counting test `rfc6979_rounds_vary_with_the_digest_on_curves_with_a_low_order` in `tests/timing_new.rs`; no layout or constant is taken from it |
+
+The timing harness and the structural scan take no layout, constant or vector from a specification. The ratio of curve order to
+2^bits quoted in the notes (0.55 to 0.83) was computed from the orders already in the code, not read from a document.

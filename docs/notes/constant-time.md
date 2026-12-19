@@ -220,8 +220,10 @@ Those are the contents of the open row `constant_time::generated_code_has_no_sec
   and `x` and three of `(r, h)`: the Montgomery products, squarings and modular additions are identical (event kind 10 is the
   addition). `dsa::tests::signing_performs_the_same_operations_for_every_secret`: whole signatures over five keys, five nonces
   and four digests, nonce 1 and `q - 1` included, and deterministic signing: one trace.
-* Not measured: `tests/constant_time.rs` and `tests/timing.rs` have no case for these (the timing harness was not extended); what
-  is claimed is the trace, the source review in `docs/notes/secret-flow.md` and nothing about the compiled code.
+* Timing: `tests/constant_time.rs` and `tests/timing.rs` have no case for these. `tests/timing_new.rs` has (DSA-1024/160 and
+  the two finite-field groups; see "Extended timing harness (2026-12-19)" below, where DSA shows a difference that is explained
+  by a variable-time reduction of a derived value, not a secret-dependent branch on the nonce or the key); beyond that, what is
+  claimed is the trace and the source review in `docs/notes/secret-flow.md`.
 
 ## ML-DSA (branch `mldsa`, 2026-12-06)
 
@@ -249,9 +251,11 @@ against a gross key-dependent cost (an early exit, a secret-indexed table), not 
 
 ## Block ciphers of round 8 (2026-12-19)
 
-Nothing below was measured with a timing harness or a disassembler: the argument is the source (no branch and no memory
-index on a key, state or data octet; `docs/notes/secret-flow.md`, "Block ciphers of round 8"), plus tests that each lookup
-helper equals plain indexing for every index (`src/sbox.rs`). What the optimiser does with a mask loop is **unverified**.
+When this section was written nothing in it had been measured with a timing harness or a disassembler: the argument was the
+source (no branch and no memory index on a key, state or data octet; `docs/notes/secret-flow.md`, "Block ciphers of round
+8"), plus tests that each lookup helper equals plain indexing for every index (`src/sbox.rs`). "Extended timing harness
+(2026-12-19)" below adds a timing table for these ciphers and a scan of the compiler's assembly for the block functions;
+read it for what that does and does not establish (no difference seen at the stated resolution; the scan is a heuristic).
 
 The rule of the crate for a table read at a secret index is the rule of `src/aes.rs`: do not. `src/sbox.rs` reads every
 entry of the table for every lookup and keeps the one whose index matches by a mask, then passes the result through
@@ -273,3 +277,165 @@ price of the choice; the numbers are in `docs/notes/blockciphers-round8.md`.
 The key schedules are covered by the same rule: Camellia's, ARIA's and SEED's use the cipher's own S-boxes (scanned),
 Kuznyechik's uses the encryption function, RC2's mash step and CAST-128's `z` and `x` steps scan their tables. Intermediate
 values and the schedule are held in `ct::Secret`, wiped on drop (`tests/noleak.rs` lists each type).
+
+## Extended timing harness (2026-12-19)
+
+`tests/timing_new.rs` measures the code added since `tests/timing.rs` was written. It is std only, no dependency, and every
+measurement test is `#[ignore]`d because it needs `--release` and minutes of wall time:
+
+    cargo test --release --all-features --test timing_new -- --ignored --nocapture --test-threads=1 timing_new
+
+The output is a markdown table (name, the two classes, samples x calls per sample, mean ns of the timed region, the
+difference of the class means, the null run's max |t|, the real runs' max |t| first run / repeats, verdict). One test is not
+ignored and needs no timing (`rfc6979_rounds_vary_with_the_digest_on_curves_with_a_low_order`, below).
+
+### Method
+
+* **Statistic.** Welch's t between two classes, computed on the raw samples and again after cropping the pooled sample at its
+  99th, 95th, 90th, 75th and 50th percentile; the statistic is the largest |t| of the six (as `tests/timing.rs` does).
+  Classes are interleaved at random. One null run (both labels draw from class A) precedes the real runs and is printed, so a
+  reader sees the machine's noise for that row.
+* **Threshold.** |t| >= **4.5** flags a row (the conventional dudect figure; `tests/constant_time.rs` uses
+  `max(10, 1.5 x null)`, a looser rule meant to run in CI). A flagged row is repeated **three** times with new seeds. If all
+  three repeats are also >= 4.5 the verdict is `LEAK`; if not, `noise` (recorded, not failed). An unflagged row is `ok`.
+  Passing means "no difference at this resolution", never "constant time": the table prints n and the mean so the resolution
+  can be judged (below).
+* **Calls per sample** are chosen so the timed region lasts at least 10 us, and the sample count from a time budget per row
+  (`CRYPTOKIT_CT_SECS`, default 6; `CRYPTOKIT_CT_MIN_N`, default 1500 samples; at most 200000). The binary-curve rows
+  (3.5 to 70 ms each) were run with `CRYPTOKIT_CT_SECS=10 CRYPTOKIT_CT_MIN_N=500`, i.e. 500 to 1900 samples.
+* **Positive control.** Every test first measures an early-exit comparison against the constant-time one and asserts max |t| >
+  50 (seen: 292 to 515), so a harness that cannot see a leak fails instead of printing a clean table.
+* **Class choices** (what each row varies): key, scalar or seed all zero (a 1 in the last octet where a zero is not a key)
+  against uniform; a low-Hamming-weight or below-2^32 scalar against uniform; message all zero against uniform with a fixed
+  key; for MACs and AEADs the position of the first differing tag octet (first against last) on a fixed key; for padding,
+  valid against random block and two different invalid shapes against each other (EM first octet nonzero against lHash
+  mismatch; no separator against a wrong second octet); message empty against the maximum length; for the hybrids, a valid
+  share against an ML-KEM ciphertext that was corrupted (the implicit-rejection path).
+* Run on the machine of "Machine" above (the machine was shared with other test runs at times; the groups were run as
+  separate processes, in parallel at some points, which raises noise on the slow rows). `fips-mode` is a runtime switch, so
+  `--all-features` does not change what is timed.
+
+### What was measured
+
+271 distinct rows (a row measured in more than one run is counted once, from the later run; the per-group counts are approximate to within a few rows for that reason). "max |t|" is the largest first-run
+statistic in the group; every row is `ok` unless listed under "Findings".
+
+| Group (test) | Rows | max first-run \|t\| | Smallest samples | Notes |
+|---|---|---|---|---|
+| Block ciphers, 3 rows each: key schedule (key zero/uniform); 16 blocks enc+dec (key zero/uniform); fixed key, data zero/uniform. AES-128/256, Camellia-128/256, ARIA-128/256, SEED, Kuznyechik, Magma, GOST 28147 (CryptoPro-A), DES, 3DES, RC2-128 and RC2-40, RC5-32/12/16, CAST-128 (16- and 10-octet key) (`timing_new_block_ciphers`) | 54 | 3.5 (AES-128, data zero/uniform) | 4087 | the other cases 0.4 to 3.1 |
+| AES-SIV (32 and 64 octets), AES-128/256-CMAC, Kuznyechik-CMAC, AES-XCBC: key, message, verify with the first/last tag octet wrong (`timing_new_siv_cmac_xcbc`) | 16 | 2.3 | | |
+| AEAD, 4 rows each (open with the first/last tag octet wrong; key setup + seal, key zero/uniform; seal, message zero/uniform; open of a valid tag): AES-128/256-GCM, AES-128-OCB (tag 16), AES-256-OCB (tag 12), AES-128/256-GCM-SIV, AES-128-CCM, MGM over Kuznyechik (tag 16) and Magma (tag 8) (`timing_new_aead_modes`) | 36 | 3.2 (MGM/Kuznyechik, key setup + seal) | 17401 | |
+| HMAC-SHA-384/512/SHA3-256 (key, message, verify), HKDF extract and expand, PBKDF2-HMAC-SHA-256 (64 iterations), TLS 1.2 PRF, SSH KDF, IKEv2 prf+, Argon2i/d/id (64 KiB, t=2), scrypt (N=256) (`timing_new_hmac_and_kdfs`) | 19 | 2.6 (PBKDF2) | 17701 | Argon2d, Argon2id and scrypt index memory by data on purpose; at 64 KiB and N=256 no difference showed; a memory-hard setting was not measured |
+| RSA-640 and RSA-1024: OAEP-SHA-256 decrypt (valid/random block; EM first octet nonzero/zero; message empty/maximum), `decrypt_pkcs1_v15` (valid/random; two invalid shapes), `decrypt_pkcs1_v15_fixed` (two invalid shapes), `verify_pkcs1_v15` (digest differs in the first/last octet; valid/random signature; public data), `sign_pkcs1_v15` digest zero/uniform (`timing_new_rsa_oaep_and_pkcs1`) | 18 | 2.7 | 9116 | the 640-bit key is there because at 1024 bits the private operation is ~550 us and the unpadding after it is a small part of it; 640 bits makes it ~150 us. Neither resolves the unpadding by itself (see limits) |
+| ECDSA and ECDH on P-192, P-224, secp256k1, brainpoolP224/256/320/384/512r1 (5 rows each: ECDH scalar below 2^32/uniform; `sign_deterministic` key size and key fixed with digest zero/uniform; `sign_with_nonce` key and nonce fixed with digest zero/uniform; nonce 1/uniform) (`timing_new_ec_prime_curves`) | 40 | 2.5 for 36 rows; 3 rows flagged, see Findings (brainpool `sign_deterministic`, fixed key) | 5460 | |
+| ECDSA and ECDH on K-233/B-233, K-283/B-283, K-409/B-409, K-571/B-571, same five rows (`timing_new_ec_binary_curves`) | 40 | 3.1 (K-571) | 500 | slow rows (4 to 70 ms): only 500 to 1900 samples, differences of 1 to 4 % are inside the noise of the class means; see limits |
+| GOST 34.10-2012 GC256A, GC256C, GC512A, GC512C (Edwards form for GC512C): public key, `shared_x_le`, `sign_with_nonce` nonce 1/uniform, key small/uniform (`timing_new_gost3410`) | 16 | 2.6 | 1500 | |
+| Ed25519 and Ed448 (seed and message classes), X25519 and X448 (scalar zero/uniform, fixed peer; X448 low/high weight), ffdhe2048 and MODP-2048 `dh::agree` and `public_key` (exponent zero/uniform) (`timing_new_eddsa_and_montgomery`, `timing_new_dsa_and_dh`) | 13 | 3.6 (X448 scalar low/high weight, first run only; diff 1.3 %) | 1500 | |
+| TLS X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 decapsulation (key from a zero-ish/random generator; fixed key, valid/corrupted ML-KEM ciphertext) and the three SSH ML-KEM methods' `finish` (`timing_new_hybrids`) | 10 | 3.1 | 2634 | |
+| SLH-DSA-SHAKE-128f and -SHA2-128f: `from_seeds` + `sign_deterministic` (seeds zero/uniform), `from_private_key_bytes`, sign with fixed key (message zero/uniform) (`timing_new_slhdsa`) | 6 | 2.0 | 1500 | one signature is ~44 ms; 128f only (the 's' sets and 192/256 were not run) |
+| DSA-1024/160 (group from `tests/data/rfc6979_dsa.tsv`): public key, `sign_deterministic`, `sign_with_nonce` nonce 1/uniform, digest zero/uniform, and four diagnosis rows | 11 | 21.0 | | **Findings** |
+
+Not measured: AES-OCB/GCM-SIV/CCM with a long message or associated data (the AEAD rows use one length), hash-to-curve,
+the 's' and 192/256-bit SLH-DSA sets, ML-DSA and ML-KEM alone (see their sections), X25519/X448 beyond the rows above,
+and any mode other than the one in the row name.
+
+### Findings
+
+The harness reproduced three differences. None is a branch or index on a key octet; each is explained, and the explanation was
+tested by a second row that removes the cause.
+
+1. **DSA-1024/160 `sign_with_nonce`, nonce 1 against uniform: |t| 17 to 36 in every run (21.0/17.3/19.4/19.5 in the last), the
+   nonce-1 class about 1 to 2 % faster.** Diagnosis rows: nonce 1 against nonce 2: `ok` (|t| 1.9); one *fixed* uniform nonce
+   against fresh uniform nonces: `LEAK` (|t| 17.7 to 23.5), so the difference follows the repetition of the input, not the
+   value; nonce below 2^32 against uniform: `ok` (|t| 1.0); a bare `Uint::rem` of a 1024-bit dividend by the 160-bit `q`, fixed
+   against fresh: `LEAK` (|t| ~1400, -25 %). The cause is `w = g^k mod p` followed by `w.rem(&q)` (`src/dsa.rs`, `sign_scalar`):
+   `Uint::rem` is documented as variable time (long division), and a constant `k` gives a constant `w`, so the same division
+   runs on the same operands again and the branch predictor and caches predict it. This is the fixed-against-random artefact.
+   What it does show is real: a variable-time reduction runs on a value that is a one-way function of the nonce (`r` is
+   published afterwards). It is not a branch on `k` or on `x`, and the data-independent rows (nonce below 2^32, nonce 1 against 2)
+   show nothing, but this reduction is not constant time, and a reduction of `w` modulo `q` with the Montgomery code the rest
+   of `sign_scalar` uses would remove it. **Not changed**: it is not a mechanical edit (the reduction needs a second Montgomery
+   context for `q` and a fresh trace test), so it is listed as open. The tests that carry it, `DSA-1024/160 sign_with_nonce,
+   fixed key` and the `Uint::rem` row, are in a `KNOWN` list in the harness: they print `LEAK (known)` and do not fail the run,
+   while any other `LEAK` does.
+2. **brainpoolP256r1, P320r1 and P384r1 `sign_deterministic`, fixed key, digest all zero against uniform: first-run |t| 9.8,
+   5.0 and 11.4 (repeats 8.2 to 9.0, 5.3 to 7.4, 8.5 to 11.6); in a second run 10.0, 6.8 (not reproduced: `noise`), 12.7.**
+   brainpoolP224r1 (|t| 1.9) and P512r1 (1.7) are `ok`. Cause: RFC 6979 candidate generation draws until the candidate lies
+   in [1, n-1], and these orders are well below 2^bits (about 0.66, 0.83 and 0.55 of it), so some digests need more HMAC
+   rounds than others; a fixed digest gives a fixed round count, a uniform one a varying count. The non-ignored test
+   `rfc6979_rounds_vary_with_the_digest_on_curves_with_a_low_order` counts the HMAC calls over 200 random digests on
+   brainpoolP384r1 and sees `{6: 117, 10: 46, 14: 23, 18: 10, 22: 3, 34: 1}`. The row that fixes the key *and* the nonce and
+   varies only the digest (`sign_with_nonce, fixed key and nonce`) is `ok` on all eight prime curves (|t| 0.3 to 2.1), so
+   the ECDSA arithmetic does not depend on the digest. The retries leak the number of discarded candidates, which is a property
+   of RFC 6979, whose candidates are discarded values, not the key. Not changed.
+3. **X448 scalar multiplication, low against high Hamming weight: |t| 3.6, -1.3 %, below 4.5, not repeated.** Listed because
+   it is the largest unflagged value in the groups of the table; the other X448 and X25519 rows are |t| 0.9 to 2.2.
+
+### What the table cannot show
+
+* **Resolution.** The block-cipher, MAC, AEAD and KDF rows have 4000 to 200000 samples and differences of 0.2 % or less at
+  the median, so a branch on a key octet that costs 1 % or more would have been seen; a cache-line effect of a table that
+  fits in L1 (every table in the code is scanned entirely, so there is none to see) or an effect below ~0.1 % would not.
+  The slow rows are worse: the binary-curve rows have 500 to 1900 samples and median |difference| 0.9 % (up to 4.1 %, with
+  |t| below 4.5 because the per-sample spread is 25 to 30 %), so a leak under a few per cent of a 4 to 70 ms operation is not
+  excluded. SLH-DSA (about 44 ms) and the RSA private operation (150 to 590 us) are in the same position.
+* **RSA unpadding.** OAEP and PKCS#1 v1.5 unpadding are a few hundred ns after a private operation of ~150 (640 bits) or
+  ~550 us (1024 bits). The 0.1 to 0.4 % differences between the classes are the resolution of the row; they would not show a
+  data-dependent loop exit in the unpadding that costs less than that. The structural scan below is what addresses the
+  unpadding, and the two together are still not a proof.
+* **The classes are the ones listed.** Other correlated inputs (a key with a specific bit pattern in a table index, a
+  message whose length crosses a block boundary, a tag whose mismatch is in a middle octet) were not tried.
+* **Fixed against random is a weak test of data-indexed hardware effects and a strong test of repetition effects**; finding 1
+  is the second kind. Variable-time code on a public or derived value (`Uint::rem` on `w`) is reported by it even when no
+  secret is the cause, and the converse (a leak whose cost does not depend on repetition) is only seen if the two classes
+  differ in mean.
+* **RC5 and CAST-128 rotations by a variable amount** (`x <<< (y & 31)` in RC5, the key-derived `Kr` in CAST-128) are a
+  hardware rotate on this x86-64 CPU and showed no difference here (|t| 1.7 and 2.0 to 2.3 respectively). That says nothing
+  about a CPU without a constant-time rotate, which is the documented limit of those two ciphers.
+* **Hardware.** One CPU (AMD Zen 5), one operating system, one compiler. The result for another microarchitecture, another
+  target-cpu or another rustc is not implied.
+* **The parallel groups.** To shorten the wall time the groups were run as separate processes, two or three at a time. The
+  harness serialises measurements within a process, not across processes, so the printed null-run |t| (0.3 to 2.5) is the noise
+  to compare against. The single command `-- --ignored timing_new` in one process was **not** run end to end; the tests
+  were run in several processes (block ciphers and MACs, AEADs, HMAC and KDFs, the curve groups, GOST and EdDSA, the hybrids
+  and SLH-DSA, DSA and RSA), the tables concatenated, and a few groups re-run after a fix to the harness (a superseded run is
+  not in the figures above).
+
+### Structural scan (heuristic, not a proof)
+
+No `objdump` or `llvm-objdump` is installed on the machine (`dumpbin` is, and the `llvm-tools` rustup component is not, and
+was not installed). So the scan is **not of the final binary**: `cargo rustc --release --lib --all-features -- --emit asm -C
+llvm-args=-x86-asm-syntax=intel` produces the compiler's assembly for the same optimised code (one codegen unit of 13 MB), and a
+script (kept outside the repository: it extracts each function by its mangled label, lists the conditional jumps with the
+instruction that set the flags, counts `cmov` and `setcc`, lists memory operands whose index register is not a loop counter,
+and lists variable-count shifts and rotates) was run over the leaf functions. The linker may still duplicate or reorder
+code, and inlined callers are not seen. A conditional jump on a public length or a loop counter is normal and was read, not
+counted as a finding.
+
+| Function | What the assembly shows |
+|---|---|
+| `ct::eq`, `ct::select_bytes` | 89 instructions; every conditional jump is a length check or a loop counter; the body is an OR of XORs (vectorised), then `dec`/`shr`/`and` to a bool behind an `asm` barrier; no `cmov`, no index other than the counter |
+| `sbox` scans, Camellia `f`, ARIA `sl`/`round`, SEED `g`, Kuznyechik, CAST-128 `step_x`/`step_z`/`crypt`, RC2 | the scan is a loop over the whole table with the index equal to the loop counter (vectorised as sequential 16-byte loads and `pcmpgtd`/`pand`/`por` against the broadcast secret); the `#APP`/`#NO_APP` barrier is present. No memory operand is indexed by anything but a loop counter or a round-key offset; Camellia `crypt` has two `xor r, [rcx+rax]` whose `rax` is the round offset, ARIA `crypt` has a chain of `cmp rbx, k; je` on the round number (public) |
+| AES `sub_bytes`, `inv_sub_bytes`, `sub_word`, `encrypt_planes`, `decrypt_planes` | bitsliced: no table, no conditional jump in the S-box; the `[rbx + rax + k]` loads in `decrypt_planes` are the round-key planes (`rax` is `round << 7`, checked in the listing) |
+| Magma `g`, blocks | no indexed operand at all; the 4-bit boxes are branch-free masks |
+| DES `run`, 3DES `run` | 4 indexed operands (loop-indexed), one `cmov`, variable-count `shl` by a loop-derived amount |
+| `gcm::gf_mul` | 583 instructions, 0 jumps, 0 indexed operands |
+| `mgm::store`, `tag_block` | `cmov` for the masked selection (21 and 7 to 11), `shr`/`shrd` by cl where the shift count is the loop's; a few forward branches on lengths |
+| `mont::sub_n`, `Field::add`, `Field::sub`, `Field::mul` (all instantiated widths) | no conditional jump in the arithmetic (`setcc` for the carries and borrow); `mul` has one counted loop |
+| gf2m `fmul` (K/B-233, 283, 409, 571) | one counted loop and three forward jumps (a zero test, a width bound, a comparison against the loop counter); no data index; no `cmov` |
+| `RsaPrivateKey::private_block` | 32 loops and 91 forward jumps (the exponentiation and CRT recombination, public sizes); not read line by line |
+| `decrypt_oaep` (instantiated in a probe crate outside the repository, as it is generic over the hasher) | the unpadding loop over `db[hlen..]` has no conditional jump on the data: each octet is tested by `dec`/`shr`/`and` behind an `asm` barrier and combined with `and`/`xor`/`or`, and the separator index is chosen by a mask (`xor`/`and`/`xor` with a `neg`-ed flag). The jumps that remain after it are `test r13b,1` and `and al, [..]` (the combined `hash_ok & one & y_ok` condition, a branch on the overall result, which is the specified refusal) and the slice length arithmetic on the separator index (`sub rbx, rdi; jb`) taken on the success path only |
+| `decrypt_pkcs1_v15_fixed` | one non-counter-indexed load, `movzx edx, byte [r14 + rcx - 1]`, which is `em[sep]` with `sep = k - l - 1` (public: the length of the fallback), not a secret index; the loop over the padding is vectorised with `paddd`/`pcmpeqd`; the result is selected by a mask |
+| `decrypt_pkcs1_v15` (the generic form) | 15 forward jumps, none of them found inside the padding scan by the script; its own documentation says it is an oracle if misused (`src/rsa.rs`, module comment), so it is not the form to use on a peer's ciphertext and this row is not a claim for it; `_fixed` is the one with the substitution |
+| RC5 blocks, CAST-128 `crypt` | `rol`/`ror ..., cl` with a data-dependent count: the documented hardware-rotate limit above |
+| OCB `crypt` (78 forward jumps), CCM `cbc_mac` (53) | the jumps follow block counts and lengths (public); not read line by line, so this row says only that no `cmov`-free secret-dependent index was found by the script |
+
+What this supports: in the functions above, the compiler did not turn the mask scans back into indexed loads or into
+branches on the scanned value, and the S-box paths of AES, Camellia, ARIA, SEED, Kuznyechik, Magma, RC2 and CAST-128 contain no
+load whose address register is a data or key register. What it does not: a function the script did not name (hashes, the
+remaining modes, `decrypt_oaep` called from a caller that inlines it), the final binary, any other target, any other
+compiler version, or timing of the memory system (a vectorised scan touches every cache line of the table, which is the
+intent). The first `ct_asm_scan` run reported "OTHER-idx" operands in a few functions; each of those listed above was read
+and is a round-key or schedule store/load at a public offset. A `cmp`/`jcc` pair on a register that holds a secret in a
+function the script lists as having forward jumps would not be separated from a length test by the script: the forward-jump
+lists were read for the functions in the table, not for every function in the crate.
