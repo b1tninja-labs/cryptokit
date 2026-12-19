@@ -774,10 +774,11 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/prf.rs` | secret | 0 | 0 |
 | `src/random.rs` | public | - | 0 |
 | `src/rsa.rs` | secret | 159 | 4 |
-| `src/selftest.rs` | public | - | 40 |
+| `src/selftest.rs` | public | - | 41 |
 | `src/sha1.rs` | secret | 1 | 0 |
 | `src/sha2.rs` | secret | 10 | 0 |
 | `src/sha3.rs` | secret | 17 | 0 |
+| `src/slhdsa.rs` | secret | 78 | 2 |
 | `src/sshkdf.rs` | secret | 4 | 0 |
 | `src/streebog.rs` | secret | 10 | 0 |
 | `src/streebog_tables.rs` | public | - | 0 |
@@ -904,6 +905,22 @@ the exhaustive arithmetic tests and the timing runs (`docs/notes/constant-time.m
 
 Residue, not timing (hygiene, as R4 above): the compiler's own copies of the `[i32; 256]` temporaries on the stack (`Signer::attempt` builds each `cs1`, `cs2`, `ct0` in a local array that it wipes by hand before the function returns, but a spill is not reached), the
 hash outputs `ctilde` and `w1e` (the first is public once the signature is released; `w1e` is held in a `Secret`), and the signature buffer, which is public.
+## SLH-DSA (2026-12-19, `docs/notes/slhdsa.md`)
+
+Read in full for `src/slhdsa.rs`. The secrets are `SK.seed` and `SK.prf` (and the signing randomness `opt_rand`, which is public once the signature is released). They enter only as an operand of a hash (`PRF`, `PRF_msg`); there is no arithmetic on them, no index by them and no table. Questions 1 to 9 above:
+
+1. Index on a secret: none. **The FORS leaf indices, the WOTS+ digits, the tree address and the leaf (key pair) index all derive from `H_msg(R, PK.seed, PK.root, M)`, whose inputs are the randomizer `R` (released in the signature), the public key and the message: public.** The verifier recomputes the same digits from the signature. Indexing, branching and trip counts on them are therefore not a leak (the same argument as `lms`, above). `PRF_msg` is keyed by `SK.prf`, but its output `R` is released and `H_msg` is a one-way function of it.
+2. Branch on a secret: none. The only branches are on parameter-set sizes, the public digits, the public tree index and the fips-mode gate. The `?` sites are on `Result`s of lengths and the policy.
+3. Masks: not used. The verification compares `PK.root` by `ct::eq` (public, kept constant-time as house style), and the key import compares the recomputed root to the supplied one by `ct::eq` (the supplied key is secret).
+4. Loop trip counts: `len`, `k`, `a`, `d`, `h'`, all parameter-set values, and the digits above (public).
+5. Copies of a secret in a `Vec`: `SlhDsaKey` holds `Secret<Vec<u8>>` (the 4n-octet encoding, wiped on drop). The `PRF` output is a `Secret<Node>`; the WOTS+ chain start is wiped after each chain (`chain` zeroizes its temporaries); the HMAC states of `PRF_msg` are finalized with `finalize_wiping`.
+6. Wipes: every secret temporary above; `?` returns between a derivation and a wipe do not occur.
+7. Not applicable.
+8. The timing harness was not run: the claim is structural (hash-only use of the secret).
+9. Inventory: `src/slhdsa.rs` is class `secret`, 78 branch sites, 2 `ct::eq` sites.
+
+Residue, as for the other hash-based signers: the compression-function stack temporaries inside `sha2`/`sha3` that hold `SK.seed || ADRS` blocks are those modules' own.
+
 ## Stateful hash-based signatures (2026-12-06, `docs/notes/lms-xmss.md`)
 
 Read against the questions above when the signing half of `lms` (and, with it, of `xmss`) was added.

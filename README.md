@@ -62,6 +62,12 @@ GOST (features `streebog` and `gost3410`): Streebog (GOST R 34.11-2012, RFC 6986
 deterministic mode. The hash is slow on purpose (no secret-indexed table). Kuznyechik, Magma, GOST R 34.11-94, the ASN.1
 forms and SM2, SM3 and SM4 are not built. `docs/notes/gost.md`.
 
+SLH-DSA (feature `slhdsa`, which needs `sha2`, `sha3` and `hmac`): FIPS 205, all twelve parameter sets (SHA-2 and
+SHAKE, 128, 192 and 256, `s` and `f`), pure and pre-hash, hedged (caller-supplied randomness) and deterministic, strict
+verification, byte-exact keys and signatures. The standard has no examples and no vector file of NIST is served: the
+evidence is the RFC 9909 key and certificate signature (SHA2-128s) and an independent Python oracle for all twelve
+sets. `docs/notes/slhdsa.md` says what that does not prove.
+
 ## Develop
 
     cargo fmt --check

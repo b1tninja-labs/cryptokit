@@ -104,6 +104,10 @@ pub enum Alg {
     MlDsa,
     /// HashML-DSA, the pre-hash form.
     HashMlDsa,
+    /// SLH-DSA, pure.
+    SlhDsa,
+    /// HashSLH-DSA, the pre-hash form.
+    HashSlhDsa,
     /// LMS and HSS.
     Lms,
     /// XMSS and XMSS^MT.

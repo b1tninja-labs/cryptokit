@@ -113,6 +113,8 @@ NSA advisory**, which is in no corpus of the `primarysource` server (`nist`, `rf
 `rfc` hits being only the CNSA 1.0 profiles RFC 8603, 9206 and 9212 and a reference in RFC 9958). It refuses what that
 text does not list: RSA, ECDSA, ECDH, finite-field DH, X25519, Ed25519, ChaCha20-Poly1305, AES under 256 bits,
 ML-KEM-512 and -768, ML-DSA-44 and -65, HashML-DSA, and SHA-256 and the other hashes as signature or MAC hashes. It
+leaves SLH-DSA (`Alg::SlhDsa`, `Alg::HashSlhDsa`) off, because the draft does not list it; `Policy::FIPS` allows it. (Adding them
+took `Alg` past 32 variants, so the bit sets behind `AlgSet`, `HashSet` and `CurveSet` are `u64`.) It
 leaves open what the draft does not say: LMS and XMSS parameters, tag lengths, dates, and whether SHA-256 is accepted
 anywhere. **Treat it as a documented stub to be completed from the advisory.**
 

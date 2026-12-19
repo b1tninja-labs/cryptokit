@@ -131,6 +131,8 @@ pub mod sha1;
 pub mod sha2;
 #[cfg(feature = "sha3")]
 pub mod sha3;
+#[cfg(feature = "slhdsa")]
+pub mod slhdsa;
 #[cfg(feature = "sshkdf")]
 pub mod sshkdf;
 #[cfg(feature = "streebog")]

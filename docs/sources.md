@@ -14,6 +14,9 @@ a specification.
 | FIPS 186-5, Digital Signature Standard | ECDSA | Status: final |
 | FIPS 203, ML-KEM | `mlkem` | Status: final |
 | FIPS 204, ML-DSA | `mldsa` | Status: final |
+| FIPS 205, SLH-DSA | `slhdsa` | Status: final. Read through `nist_read`: sections 3 to 11 (Table 1 and Figure 2 of section 4.2 for addresses; algorithms 1 to 24; Table 2 of section 11 for the parameter sets; sections 11.1 and 11.2 for the SHAKE and SHA-2 instantiations) and the pre-hash text of section 10.2.2. The math glyphs of the served text are garbled; the algorithm structure and every number of Table 2 were legible and are asserted against the section 9 formulas in code (`row`) |
+| RFC 8017, section B.2.1 | MGF1 inside SLH-DSA H_msg | `rfc_read` |
+| RFC 9909 | SLH-DSA OIDs (section 3), the SHA2-128s key and certificate (Appendix C) | `rfc_read`; the appendix is the only published SLH-DSA vector found (`tests/data/rfc9909_slhdsa_sha2_128s.tsv`) |
 | SP 800-38A, block cipher modes | CBC, CTR (§6.5, found by `nist_search`) | Status: final |
 | SP 800-38D, GCM | GCM | Status: final |
 | SP 800-186, elliptic curve domain parameters | P-256, P-384, P-521, P-224 | Status: final. See "Curves beyond P-256" below for what was read for P-224, P-192, Brainpool and X448 |
@@ -78,6 +81,7 @@ positions are not stable, so sections are cited.
 | FIPS 186-5 | §5.1, §5.4, §6.3, §6.4.1, §7 (§7.1 to §7.7), §A.2.3, §A.3.3 | RSA and ECDSA restrictions; EdDSA is approved, with SHA-512 for Ed25519, and how its keys are made |
 | FIPS 203 | §3.3 | internal functions, randomness, stored seeds |
 | FIPS 204 | §3.6.1, §3.6.3, §5.4, §6.2 | the same for ML-DSA |
+| FIPS 205 | §9.2, §10.2.2, §10.3 (deterministic variant, caller randomness, pre-hash strength) | the same for SLH-DSA: `opt_rand` other than `PK.seed` or a fresh `n` octets from the generator, the internal functions and key import by seeds are refused; a pre-hash with fewer than `16n` digest bits is refused as for ML-DSA (the strength rule is this crate's reading, not a sentence of the standard: unverified) |
 
 The sources of the self-tests' expected values are beside each constant in `src/selftest/vectors.rs`.
 

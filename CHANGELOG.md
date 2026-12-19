@@ -20,6 +20,15 @@
   - Found by the tests: the complete formulas of `weier` are not complete on a group with a point of order 2, so the
     subgroup check of a public key through them accepted an order-2 point on the two cofactor-4 sets; those sets now check
     `q Q = O` with affine arithmetic that handles the exceptional cases (`weier.rs` is unchanged).
+
+- **SLH-DSA (FIPS 205)**, feature `slhdsa` (in `default` and `full`): all twelve parameter sets, WOTS+, XMSS, hypertree, FORS,
+  pure and pre-hash signing (hedged and deterministic), strict verification, context strings, byte-exact encodings.
+  Evidence: the RFC 9909 SHA2-128s key and certificate signature, and an independent Python oracle
+  (`tests/data/slhdsa_oracle.py`) for every set; **no NIST or Wycheproof vector exists at the pins**
+  (`docs/notes/slhdsa.md`). `Alg::SlhDsa` and `Alg::HashSlhDsa` in `policy` (allowed by `Policy::FIPS`, not listed by
+  `Policy::CNSA2`); **the policy bit sets are now 64 bits wide** (`Alg` has more than 32 variants). `fips-mode`: four
+  self-tests (SHA-2 and SHAKE, sign and verify) and a pair-wise test; `selftest::Test` gains four variants.
+
 - **Hashes and derivations protocols use** (owner rule of 2026-12-16, each its own feature, on by default except the legacy
   two): `md4` and `md2` (legacy, in `full` only; RFC 1320 and RFC 1319 with its erratum 555); `blake2` (RFC 7693,
   `Blake2b<NN>` and `Blake2s<NN>` for any output length, keyed, implementing `Hash`); `pbkdf2` (PBKDF2 over any `Hash`

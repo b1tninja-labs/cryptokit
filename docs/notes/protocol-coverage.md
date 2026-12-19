@@ -201,7 +201,7 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | built (2026-12-19) | GOST R 34.10-2001 and -2012 signatures | TLS, DNSSEC 12 and 23, X.509 | RFC 5832, RFC 7091, RFC 4357, RFC 7836 | ok | medium | `gost3410`. The ASN.1 key and signature structures (RFC 4491, RFC 5832) are not built. |
 | missing | SM2 signature and encryption | TLS, DNSSEC 17, WebAuthn/FIDO registry (not opened) | GM/T, not served | NONE | medium | |
 | built | ML-DSA-44/65/87 and HashML-DSA | TLS 0x0904 to 0x0906, X.509 (RFC 9881), DNSSEC 18 | FIPS 204 | ok | | `mldsa`. |
-| missing | SLH-DSA (12 parameter sets: SHA-2 and SHAKE, 128/192/256, s and f) | TLS 0x0911 to 0x091C (draft), X.509, CMS | FIPS 205 (`nist`, 45 sections) | ok | large | Reuse `sha2`, `sha3`; hypertree and WOTS+ patterns from `xmss`. FIPS-approved, so the FIPS mode will want it. |
+| built | SLH-DSA (12 parameter sets: SHA-2 and SHAKE, 128/192/256, s and f), pure and pre-hash | TLS 0x0911 to 0x091C (draft), X.509, CMS | FIPS 205 (`nist`, 45 sections); RFC 9909 | ok | | `slhdsa`; `docs/notes/slhdsa.md` (evidence: RFC 9909 for one set, an independent oracle for all). |
 | built | LMS/HSS, XMSS, XMSS^MT | CMS (RFC 9708 per search), COSE | RFC 8554, RFC 8391, SP 800-208 | ok | | `lms`, `xmss`. |
 | missing | FN-DSA (FIPS 206), composite ML-DSA, MTL-ML-DSA | X.509, DNSSEC 19 | not served (`nist_info` lists no FIPS 206; composite and MTL are drafts) | NONE | | |
 
@@ -260,7 +260,7 @@ crate it reuses, and (d) whether a Windows or SSH consumer is blocked on it (`PL
    generation, Ed25519ctx/ph, ECDSA on the new curves, the RFC 10024 hybrids. secp256k1 waits for a source of its base
    point and order (`partial`).
 4. **More AEAD and KDF.** OCB, AES-SIV, AES-GCM-SIV, KMAC/cSHAKE, BLAKE2, scrypt, Argon2, XTS, Ascon.
-5. **SLH-DSA.** Large but the text is served and the FIPS mode will otherwise lack an approved hash-based option.
+5. **SLH-DSA.** Built 2026-12-19 (`slhdsa`).
 6. **Regional and legacy clusters (all `ok`)**: Camellia, ARIA, SEED; then the GOST cluster as a unit (Streebog,
    Kuznyechik, Magma, MGM, GOST R 34.10-2001/2012, the curves, VKO, DNSSEC 12 and 23, DS 3 and 5, IKE and TLS
    transforms), since each part is useless alone; then RC2, RC5, CAST-128; last the binary-field curves.

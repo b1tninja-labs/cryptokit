@@ -269,6 +269,24 @@ vector!(
     }
 );
 vector!(
+    #[cfg(feature = "slhdsa")]
+    SlhSign {
+        sk_seed,
+        sk_prf,
+        pk_seed,
+        message,
+        signature_sha256
+    }
+);
+vector!(
+    #[cfg(feature = "slhdsa")]
+    SlhVerify {
+        pk,
+        message,
+        signature
+    }
+);
+vector!(
     #[cfg(feature = "lms")]
     HssKeygen {
         seed,
@@ -766,6 +784,43 @@ mod check {
             .is_ok()
     }
 
+    /// Deterministic SLH-DSA signing of `v.message` under the empty context, compared by its SHA-256 (so SHA-256 is tested
+    /// first, IG 10.3.A `GeneralNote7`). The key is made from its three seeds, so the root of the hypertree is tested too.
+    #[cfg(feature = "slhdsa")]
+    fn slhdsa_sign(set: crate::slhdsa::ParameterSet, v: &SlhSign<'_>) -> bool {
+        sha256(&vectors::SHA256)
+            && crate::slhdsa::SlhDsaKey::from_seeds_unchecked(set, v.sk_seed, v.sk_prf, v.pk_seed)
+                .and_then(|key| key.sign_unchecked(v.message, &[], None))
+                .is_ok_and(|signature| ct::eq(&crate::sha2::sha256(&signature), v.signature_sha256))
+    }
+
+    #[cfg(feature = "slhdsa")]
+    pub(super) fn slhdsa_sha2_sign(v: &SlhSign<'_>) -> bool {
+        slhdsa_sign(crate::slhdsa::ParameterSet::Sha2_128f, v)
+    }
+
+    #[cfg(feature = "slhdsa")]
+    pub(super) fn slhdsa_shake_sign(v: &SlhSign<'_>) -> bool {
+        slhdsa_sign(crate::slhdsa::ParameterSet::Shake128f, v)
+    }
+
+    #[cfg(feature = "slhdsa")]
+    fn slhdsa_verify(set: crate::slhdsa::ParameterSet, v: &SlhVerify<'_>) -> bool {
+        crate::slhdsa::PublicKey::from_bytes(set, v.pk)
+            .and_then(|key| key.verify_unchecked(v.message, &[], v.signature))
+            .is_ok()
+    }
+
+    #[cfg(feature = "slhdsa")]
+    pub(super) fn slhdsa_sha2_verify(v: &SlhVerify<'_>) -> bool {
+        slhdsa_verify(crate::slhdsa::ParameterSet::Sha2_128s, v)
+    }
+
+    #[cfg(feature = "slhdsa")]
+    pub(super) fn slhdsa_shake_verify(v: &SlhVerify<'_>) -> bool {
+        slhdsa_verify(crate::slhdsa::ParameterSet::Shake128s, v)
+    }
+
     /// The state of a test key: the key is public and its signature is only compared, so an index may be used again.
     #[cfg(any(feature = "lms", feature = "xmss"))]
     struct Counter(u64);
@@ -1029,6 +1084,18 @@ tests! {
     /// XMSS^MT verification of a known signature.
     #[cfg(feature = "xmss")]
     XmssVerify, xmss_verify, "XMSS^MT signature verification", vectors::XMSSMT_VERIFY;
+    /// SLH-DSA-SHA2-128f key generation from three seeds and deterministic signing, comparing the signature's digest.
+    #[cfg(feature = "slhdsa")]
+    SlhDsaSign, slhdsa_sha2_sign, "SLH-DSA-SHA2-128f signature generation", vectors::SLHDSA_SHA2_128F_SIGN;
+    /// SLH-DSA-SHA2-128s verification of the signature of the example certificate of RFC 9909, Appendix C.3.
+    #[cfg(feature = "slhdsa")]
+    SlhDsaVerify, slhdsa_sha2_verify, "SLH-DSA-SHA2-128s signature verification", vectors::SLHDSA_SHA2_128S_VERIFY;
+    /// SLH-DSA-SHAKE-128f key generation from three seeds and deterministic signing, comparing the signature's digest.
+    #[cfg(feature = "slhdsa")]
+    SlhDsaShakeSign, slhdsa_shake_sign, "SLH-DSA-SHAKE-128f signature generation", vectors::SLHDSA_SHAKE_128F_SIGN;
+    /// SLH-DSA-SHAKE-128s verification of a signature made by the independent oracle of `tests/data/slhdsa_oracle.py`.
+    #[cfg(feature = "slhdsa")]
+    SlhDsaShakeVerify, slhdsa_shake_verify, "SLH-DSA-SHAKE-128s signature verification", vectors::SLHDSA_SHAKE_128S_VERIFY;
 }
 
 /// A self-test failed: the module is in the error state. It names the test and nothing else.
@@ -1160,6 +1227,7 @@ mod tests {
     }
 
     /// Exhaustive over [`Test`], so that a new test cannot be added without its vector being corrupted here.
+    #[allow(clippy::too_many_lines)]
     fn corrupt_every_field(test: Test) {
         match test {
             #[cfg(feature = "sha1")]
@@ -1242,6 +1310,34 @@ mod tests {
             Test::XmssSign => corrupt!(test, vectors::XMSSMT_SIGN, check::xmss_sign),
             #[cfg(feature = "xmss")]
             Test::XmssVerify => corrupt!(test, vectors::XMSSMT_VERIFY, check::xmss_verify),
+            #[cfg(feature = "slhdsa")]
+            Test::SlhDsaSign => {
+                corrupt!(
+                    test,
+                    vectors::SLHDSA_SHA2_128F_SIGN,
+                    check::slhdsa_sha2_sign
+                );
+            }
+            #[cfg(feature = "slhdsa")]
+            Test::SlhDsaVerify => corrupt!(
+                test,
+                vectors::SLHDSA_SHA2_128S_VERIFY,
+                check::slhdsa_sha2_verify
+            ),
+            #[cfg(feature = "slhdsa")]
+            Test::SlhDsaShakeSign => {
+                corrupt!(
+                    test,
+                    vectors::SLHDSA_SHAKE_128F_SIGN,
+                    check::slhdsa_shake_sign
+                );
+            }
+            #[cfg(feature = "slhdsa")]
+            Test::SlhDsaShakeVerify => corrupt!(
+                test,
+                vectors::SLHDSA_SHAKE_128S_VERIFY,
+                check::slhdsa_shake_verify
+            ),
         }
     }
 

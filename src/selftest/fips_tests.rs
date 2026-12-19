@@ -29,8 +29,9 @@ use crate::rsa::{HashAlg, RsaPrivateKey};
 use crate::sha2::Sha256;
 use crate::{
     aes, cbc, ccm, cmac, ctr, ecdsa, ed448, ed25519, ffdhe, gcm, hkdf, hmac, keywrap, lms, mldsa,
-    mlkem, p224, p256, sha1, sha2, sha3, xmss,
+    mlkem, p224, p256, sha1, sha2, sha3, slhdsa, xmss,
 };
+use slhdsa::SlhDsaKey;
 
 const CHILD: &str = "CRYPTOKIT_FIPS_CHILD";
 
@@ -195,6 +196,12 @@ fn each_service_runs_its_self_test_before_first_use() {
                 let _ = MlDsaKey::generate(mldsa::ParameterSet::MlDsa44, &mut zeros).unwrap();
             },
         );
+        first(&[Test::SlhDsaSign, Test::SlhDsaVerify], &|| {
+            let _ = SlhDsaKey::generate(slhdsa::ParameterSet::Sha2_128f, &mut zeros).unwrap();
+        });
+        first(&[Test::SlhDsaShakeSign, Test::SlhDsaShakeVerify], &|| {
+            let _ = SlhDsaKey::generate(slhdsa::ParameterSet::Shake128f, &mut zeros).unwrap();
+        });
         first(&[Test::LmsVerify], &|| {
             let v = &vectors::HSS_VERIFY;
             lms::verify(v.public_key, v.message, v.signature).unwrap();
@@ -251,6 +258,12 @@ fn every_generated_key_pair_is_tested_before_it_is_returned() {
             tested("ML-DSA", &|| {
                 let _ = MlDsaKey::generate(mldsa::ParameterSet::MlDsa65, &mut zeros).unwrap();
             });
+            tested("SLH-DSA-SHA2", &|| {
+                let _ = SlhDsaKey::generate(slhdsa::ParameterSet::Sha2_128f, &mut zeros).unwrap();
+            });
+            tested("SLH-DSA-SHAKE", &|| {
+                let _ = SlhDsaKey::generate(slhdsa::ParameterSet::Shake192f, &mut zeros).unwrap();
+            });
         },
     );
 }
@@ -304,6 +317,14 @@ fn a_failed_pair_wise_test_blocks_every_operation() {
         let (ciphertext, _) = mlkem::encapsulate_with_message(&ek, &[3; 32]);
         let dsa = MlDsaKey::from_seed(mldsa::ParameterSet::MlDsa44, &[4; 32]);
         let dsa_signature = dsa.sign_deterministic(b"message", b"").unwrap();
+        let slh = SlhDsaKey::from_seeds(
+            slhdsa::ParameterSet::Shake128f,
+            &[1; 16],
+            &[2; 16],
+            &[3; 16],
+        )
+        .unwrap();
+        let slh_signature = slh.sign_deterministic(b"message", b"").unwrap();
         let ed = &vectors::ED25519;
         let ed_public = ed.public.try_into().unwrap();
         let ed_signature = ed.signature.try_into().unwrap();
@@ -465,6 +486,36 @@ fn a_failed_pair_wise_test_blocks_every_operation() {
             public.verify_prehash(b"m", b"", PreHash::Sha256, &dsa_signature),
         );
         refused("verify_mu", public.verify_mu(&[0; 64], &dsa_signature));
+
+        refused(
+            "SLH-DSA key generation",
+            SlhDsaKey::generate(slhdsa::ParameterSet::Shake128f, &mut zeros),
+        );
+        refused(
+            "SLH-DSA private key import",
+            SlhDsaKey::from_private_key_bytes(
+                slhdsa::ParameterSet::Shake128f,
+                slh.private_key_bytes(),
+            ),
+        );
+        refused("SLH-DSA sign", slh.sign(b"m", b"", &mut zeros));
+        refused(
+            "SLH-DSA deterministic sign",
+            slh.sign_deterministic(b"m", b""),
+        );
+        refused(
+            "HashSLH-DSA sign",
+            slh.sign_prehash(b"m", b"", slhdsa::PreHash::Sha512, None),
+        );
+        refused(
+            "SLH-DSA verify",
+            slh.public_key().verify(b"message", b"", &slh_signature),
+        );
+        refused(
+            "HashSLH-DSA verify",
+            slh.public_key()
+                .verify_prehash(b"m", b"", slhdsa::PreHash::Sha512, &slh_signature),
+        );
 
         panics("Ed25519 key from a seed", || {
             ed25519::SecretKey::from_seed([1; 32])

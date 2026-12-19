@@ -242,6 +242,29 @@ pub(crate) mod needs {
     ];
     #[cfg(feature = "lms")]
     pub(crate) const LMS_VERIFY: &[Test] = &[Test::Sha256, Test::Shake256, Test::LmsVerify];
+    /// SLH-DSA signing (and key generation) over the SHA-2 parameter sets: the hashes and HMAC, then the known answer.
+    #[cfg(feature = "slhdsa")]
+    pub(crate) const SLHDSA_SIGN_SHA2: &[Test] = &[
+        Test::Sha256,
+        Test::Sha512,
+        Test::Hmac,
+        Test::SlhDsaSign,
+        Test::SlhDsaVerify,
+    ];
+    /// SLH-DSA signing (and key generation) over the SHAKE parameter sets.
+    #[cfg(feature = "slhdsa")]
+    pub(crate) const SLHDSA_SIGN_SHAKE: &[Test] = &[
+        Test::Shake256,
+        Test::SlhDsaShakeSign,
+        Test::SlhDsaShakeVerify,
+    ];
+    /// SLH-DSA verification over the SHA-2 parameter sets.
+    #[cfg(feature = "slhdsa")]
+    pub(crate) const SLHDSA_VERIFY_SHA2: &[Test] =
+        &[Test::Sha256, Test::Sha512, Test::SlhDsaVerify];
+    /// SLH-DSA verification over the SHAKE parameter sets.
+    #[cfg(feature = "slhdsa")]
+    pub(crate) const SLHDSA_VERIFY_SHAKE: &[Test] = &[Test::Shake256, Test::SlhDsaShakeVerify];
     #[cfg(feature = "xmss")]
     pub(crate) const XMSS_VERIFY: &[Test] =
         &[Test::Sha256, Test::Sha512, Test::Shake256, Test::XmssVerify];

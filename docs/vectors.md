@@ -30,6 +30,7 @@ thinning). Upstream HEAD may have moved since.
 | RSA decryption | 30 | 1,457 | 2 | includes OAEP, which no row asks for |
 | ML-KEM | 12 | 1,725 | 12 | |
 | ML-DSA | 9 | 1,138 | 9 | |
+| SLH-DSA | 0 | 0 | 0 | **the pinned upstream has no SLH-DSA file** (`UPSTREAM.tsv` lists every file of `testvectors_v1` at the pin); see "SLH-DSA" below |
 
 The other files are for algorithms no row asks for (other curves, DSA, AES modes, HPKE, BLS and more); the manifest
 will list them with that reason, so adding a primitive finds its vectors.
@@ -47,6 +48,19 @@ LF to CRLF; hashing the raw upstream bytes made its first run (2026-12-14) repor
 had changed none of them. Whether to restore byte-for-byte LF files and LF pins is an open owner decision. Roughly 50 MB,
 outside the published package. `tlskit` converts most files to text with a script that is not in its repository; verbatim
 files need none. A test that finds no data fails; it never skips.
+
+## SLH-DSA
+
+No NIST ACVP SLH-DSA file is vendored and none is served by `primarysource`; FIPS 205 has no examples. What there is:
+
+| Vector | Source | Covers |
+|---|---|---|
+| a private key, public key, and a 7,856-octet signature over a 363-octet tbsCertificate | RFC 9909 Appendix C, `tests/data/rfc9909_slhdsa_sha2_128s.tsv` | SLH-DSA-SHA2-128s only: key regeneration from the 4n-octet key, verification, every signature octet and every message octet flipped |
+| 24 rows (12 sets, 2 keys) with three signatures each (pure deterministic, pure hedged with a context, pre-hash SHA-256 hedged), as SHA-256 of the signature | `tests/data/slhdsa_oracle.tsv`, made by `tests/data/slhdsa_oracle.py` | all twelve sets; reproduced bit for bit by the Rust code |
+
+The oracle is a plain transcription of FIPS 205 into Python on `hashlib` and `hmac`, written by the same author from the same
+text: it checks the Rust code against a second reading, not the reading against NIST. It was cross-checked with RFC 9909 (its
+derived `PK.root` and its verification of the certificate signature match). **The other eleven sets rest on the oracle alone.**
 
 ## The related work
 

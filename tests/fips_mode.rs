@@ -22,7 +22,7 @@ use cryptokit::random::{Random, RandomError};
 use cryptokit::rsa::{HashAlg, RsaPrivateKey, RsaPublicKey};
 use cryptokit::sha2::{Sha256, Sha384, sha256};
 use cryptokit::{chacha, ecdsa, ffdhe, gcm, hkdf, lms, md5, mldsa, mlkem, p256, p384, p521};
-use cryptokit::{ed448, ed25519, x25519, xmss};
+use cryptokit::{ed448, ed25519, slhdsa, x25519, xmss};
 
 struct Counter(u64);
 
@@ -690,6 +690,47 @@ fn ml_dsa_generates_and_signs_without_its_internal_functions() {
     let weak = mldsa::PreHash::Sha256;
     refused(key.sign_prehash(b"message", b"", weak, &[0; 32]));
     refused(public.verify_prehash(b"message", b"", weak, &signed));
+}
+
+#[test]
+fn slh_dsa_generates_and_signs_without_its_internal_functions() {
+    enter();
+    for set in [
+        slhdsa::ParameterSet::Sha2_128f,
+        slhdsa::ParameterSet::Shake128f,
+    ] {
+        let mut rng = Rng(15);
+        let key = slhdsa::SlhDsaKey::generate(set, &mut octets(&mut rng)).unwrap();
+        let public = key.public_key();
+        let hedged = key.sign(b"message", b"", &mut octets(&mut rng)).unwrap();
+        public.verify(b"message", b"", &hedged).unwrap();
+        let fixed = key.sign_deterministic(b"message", b"").unwrap();
+        slhdsa::verify(set, public.as_bytes(), b"message", b"", &fixed).unwrap();
+        let strong = slhdsa::PreHash::Sha512;
+        let signed = key.sign_prehash(b"message", b"", strong, None).unwrap();
+        public
+            .verify_prehash(b"message", b"", strong, &signed)
+            .unwrap();
+        // a key imported from its octets is a key like any other
+        let again =
+            slhdsa::SlhDsaKey::from_private_key_bytes(set, key.private_key_bytes()).unwrap();
+        assert_eq!(again.public_key().as_bytes(), public.as_bytes());
+        let n = set.n();
+        refused(slhdsa::SlhDsaKey::from_seeds(
+            set,
+            &KEY[..n],
+            &KEY[..n],
+            &KEY[..n],
+        ));
+        refused(key.sign_internal(b"message", None));
+        // signing randomness chosen by the caller
+        refused(key.sign_with_rand(b"message", b"", &KEY[..n]));
+        refused(key.sign_prehash(b"message", b"", strong, Some(&KEY[..n])));
+        // a pre-hash weaker than the parameter set
+        let weak = slhdsa::PreHash::Sha224;
+        refused(key.sign_prehash(b"message", b"", weak, None));
+        refused(public.verify_prehash(b"message", b"", weak, &signed));
+    }
 }
 
 /// `Policy::FIPS` says the same as the mode about the input limits it renders: a case the mode refuses, the policy

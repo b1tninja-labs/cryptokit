@@ -944,3 +944,56 @@ pub(super) const ED448: EddsaSign<'static> = EddsaSign {
         "26b8f91727bd62897af15e41eb43c377efb9c610d48f2335cb0bd0087810f4352541b143c4b981b7e18f62de8ccdf633fc1bf037ab7cd779805e0dbcc0aae1cbcee1afb2e027df36bc04dcecbf154336c19f0af7e0a6472905e799f1953d2a0ff3348ab21aa4adafd1d234441cf807c03a00"
     ),
 };
+
+#[cfg(feature = "slhdsa")]
+/// SLH-DSA-SHA2-128f (FIPS 205) key generation from three seeds and deterministic signing of "abc" with the empty context
+/// (`M'` = `00 00 61 62 63`). ORACLE data, not a published vector (FIPS 205 has none): the SHA-256 of the signature of
+/// `tests/data/slhdsa_oracle.py`, an independent transcription of FIPS 205 in Python, row 1 of `tests/data/slhdsa_oracle.tsv`
+/// for this set.
+pub(super) const SLHDSA_SHA2_128F_SIGN: SlhSign<'static> = SlhSign {
+    sk_seed: hx!("030405060708090a0b0c0d0e0f101112"),
+    sk_prf: hx!("22232425262728292a2b2c2d2e2f3031"),
+    pk_seed: hx!("4142434445464748494a4b4c4d4e4f50"),
+    message: hx!("616263"),
+    signature_sha256: hx!("2ed237a059fe1b705c7f086e95310a17acd0112b87535b872df6ebcfdd06eacc"),
+};
+
+#[cfg(feature = "slhdsa")]
+/// SLH-DSA-SHAKE-128f, the same inputs; oracle data as above (`tests/data/slhdsa_oracle.tsv`).
+pub(super) const SLHDSA_SHAKE_128F_SIGN: SlhSign<'static> = SlhSign {
+    sk_seed: hx!("030405060708090a0b0c0d0e0f101112"),
+    sk_prf: hx!("22232425262728292a2b2c2d2e2f3031"),
+    pk_seed: hx!("4142434445464748494a4b4c4d4e4f50"),
+    message: hx!("616263"),
+    signature_sha256: hx!("649d68403e087f502a2199e37c55e49b2c781e7602ad8fb50b626eedb1a7736b"),
+};
+
+#[cfg(feature = "slhdsa")]
+/// SLH-DSA-SHA2-128s verification of the signature of the example self-signed certificate of RFC 9909, Appendix C.3 (the
+/// message is its 363-octet `tbsCertificate`, the public key that of Appendix C.1; the signature, 7856 octets, is the file
+/// `slhdsa_sha2_128s_rfc9909.sig`, the decoded `signatureValue` of the PEM block of C.3). Published, produced by a third
+/// party; as `tests/data/rfc9909_slhdsa_sha2_128s.tsv`.
+pub(super) const SLHDSA_SHA2_128S_VERIFY: SlhVerify<'static> = SlhVerify {
+    pk: hx!("2b8109ec777caa4e1f024ccfcf9497d99180509280f4256af2b07af80289b494"),
+    message: hx!(
+        "30820167a0030201020214438563a26901992c39cfbc40571b5fa3ccc78845300b06096086480165030403143042310b\
+         3009060355040613024652310e300c06035504070c05506172697331233021060355040a0c1a426f67757320534c482d\
+         4453412d534841322d31323873204341301e170d3234313031363133343231325a170d3334313031343133343231325a\
+         3042310b3009060355040613024652310e300c06035504070c05506172697331233021060355040a0c1a426f67757320\
+         534c482d4453412d534841322d313238732043413030300b06096086480165030403140321002b8109ec777caa4e1f02\
+         4ccfcf9497d99180509280f4256af2b07af80289b494a3633061301d0603551d0e04160414cd5936aafec411c7a47269\
+         3f0be8b38b217b19ed301f0603551d23041830168014cd5936aafec411c7a472693f0be8b38b217b19ed300f0603551d\
+         130101ff040530030101ff300e0603551d0f0101ff040403020106"
+    ),
+    signature: include_bytes!("slhdsa_sha2_128s_rfc9909.sig"),
+};
+
+#[cfg(feature = "slhdsa")]
+/// SLH-DSA-SHAKE-128s verification of a signature of "abc" (empty context) made by the oracle of
+/// `tests/data/slhdsa_oracle.py` for the seeds of the two SHAKE-128f rows above, 7856 octets in the file
+/// `slhdsa_shake_128s_oracle.sig`. ORACLE data.
+pub(super) const SLHDSA_SHAKE_128S_VERIFY: SlhVerify<'static> = SlhVerify {
+    pk: hx!("4142434445464748494a4b4c4d4e4f50e77b3fccaa68f510a9395dcbc9e0fc72"),
+    message: hx!("616263"),
+    signature: include_bytes!("slhdsa_shake_128s_oracle.sig"),
+};

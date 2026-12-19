@@ -113,6 +113,7 @@ document; the section citations travel with the moved code and are recorded in `
 | [ok] | `pq.mldsa`: ML-DSA-44, -65, -87 | FIPS 204 | `tests/pq.rs::mldsa` |
 | [ok] | `pq.lms`: LM-OTS, LMS and HSS verification, and signing only through a state store that reserves before it signs | RFC 8554; SP 800-208 | `tests/pq.rs::lms` |
 | [ok] | `pq.xmss`: XMSS and XMSS^MT, with the same rule for state | RFC 8391; SP 800-208 | `tests/pq.rs::xmss` |
+| [ok] | `pq.slhdsa`: SLH-DSA, all twelve parameter sets, pure and pre-hash (the RFC 9909 SHA2-128s key and certificate signature; the other eleven sets against an independent oracle, `docs/notes/slhdsa.md`) | FIPS 205; RFC 9909 | `tests/slhdsa.rs::the_oracle_table_is_reproduced_bit_for_bit` |
 
 ## Self-tests (`selftest` feature, `docs/notes/fips-selftests.md`)
 

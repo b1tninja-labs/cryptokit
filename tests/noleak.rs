@@ -472,6 +472,18 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         "an ML-DSA public key, which is in the certificate",
     ),
     (
+        "slhdsa.rs",
+        "SlhDsaKey",
+        Class::Secret,
+        "an SLH-DSA private key: SK.seed, SK.prf, PK.seed and PK.root (FIPS 205 Figure 15)",
+    ),
+    (
+        "slhdsa.rs",
+        "PublicKey",
+        Class::Public,
+        "an SLH-DSA public key, which is in the certificate",
+    ),
+    (
         "md5.rs",
         "Md5",
         Class::NoDebug,
@@ -1363,6 +1375,7 @@ fn no_secret_in_debug_or_error() {
     stateful_signature_keys(&mut cov);
     mldsa_keys(&mut cov);
     gost_keys(&mut cov);
+    slhdsa_keys(&mut cov);
 
     // Every entry that holds a secret was built and looked at.
     let mut unexercised = Vec::new();
@@ -1427,6 +1440,7 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("mlkem.rs", "DecapsulationKey", Via("ct.rs", "Secret")),
     ("mlkem.rs", "SharedSecret", Via("ct.rs", "Secret")),
     ("mldsa.rs", "MlDsaKey", Via("ct.rs", "Secret")),
+    ("slhdsa.rs", "SlhDsaKey", Via("ct.rs", "Secret")),
     ("weier.rs", "SecretKey", Own),
     ("gost3410.rs", "SecretKey", Own),
     ("gost3410.rs", "SharedSecret", Own),
@@ -1599,5 +1613,51 @@ fn mldsa_keys(cov: &mut Coverage) {
         assert_error_clean("mldsa inconsistent key", &e, &marks);
         let e = key.public_key().verify(b"m", b"", &[0u8; 10]).unwrap_err();
         assert_error_clean("mldsa signature length", &e, &marks);
+    }
+}
+
+fn slhdsa_keys(cov: &mut Coverage) {
+    use cryptokit::slhdsa::{ParameterSet, SlhDsaKey};
+    for set in [
+        ParameterSet::Sha2_128f,
+        ParameterSet::Shake192f,
+        ParameterSet::Sha2_256f,
+    ] {
+        let n = set.n();
+        let key = SlhDsaKey::from_seeds(
+            set,
+            &arr::<32>(121)[..n],
+            &arr::<32>(122)[..n],
+            &arr::<32>(123)[..n],
+        )
+        .unwrap();
+        let sk = key.private_key_bytes().to_vec();
+        // SK.seed and SK.prf are the secret parts of the encoding (PK.seed and PK.root are public)
+        let marks: Marks = vec![
+            ("slhdsa SK.seed", &sk[..n]),
+            ("slhdsa SK.prf", &sk[n..2 * n]),
+        ];
+        assert_debug_clean("slhdsa::SlhDsaKey", &key, &marks);
+        assert_debug_clean(
+            "slhdsa::SlhDsaKey (from octets)",
+            &SlhDsaKey::from_private_key_bytes(set, &sk).unwrap(),
+            &marks,
+        );
+        assert_debug_clean("slhdsa::PublicKey", key.public_key(), &marks);
+        cov.hit("slhdsa.rs", "SlhDsaKey");
+        cov.hit("slhdsa.rs", "PublicKey");
+        // errors of a refused sign, verify or import carry no input
+        let e = key.sign_deterministic(b"m", &[0u8; 256]).unwrap_err();
+        assert_error_clean("slhdsa context too long", &e, &marks);
+        let e = SlhDsaKey::from_private_key_bytes(set, &sk[1..]).unwrap_err();
+        assert_error_clean("slhdsa private key length", &e, &marks);
+        let mut bad = sk.clone();
+        bad[3 * n] ^= 1;
+        let e = SlhDsaKey::from_private_key_bytes(set, &bad).unwrap_err();
+        assert_error_clean("slhdsa inconsistent key", &e, &marks);
+        let e = key.public_key().verify(b"m", b"", &[0u8; 10]).unwrap_err();
+        assert_error_clean("slhdsa signature length", &e, &marks);
+        let e = key.sign_with_rand(b"m", b"", &sk[..n - 1]).unwrap_err();
+        assert_error_clean("slhdsa randomness length", &e, &marks);
     }
 }
