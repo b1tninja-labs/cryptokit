@@ -655,6 +655,72 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
     ),
     ("magma.rs", "Magma", Class::Secret, "the eight key words"),
     (
+        "gost28147.rs",
+        "Gost28147",
+        Class::Secret,
+        "the eight key words",
+    ),
+    (
+        "gost28147.rs",
+        "Cnt",
+        Class::Secret,
+        "a cipher and the counter registers",
+    ),
+    (
+        "gost28147.rs",
+        "Imit",
+        Class::Secret,
+        "a cipher and the MAC state",
+    ),
+    (
+        "gost28147.rs",
+        "DerivedKey",
+        Class::Secret,
+        "a diversified or unwrapped 32-octet key",
+    ),
+    (
+        "gostsym.rs",
+        "KeyBytes",
+        Class::Secret,
+        "a derived, re-keyed or unwrapped GOST symmetric key",
+    ),
+    (
+        "gostsym.rs",
+        "CtrAcpkm",
+        Class::Secret,
+        "the section key and the counter of CTR-ACPKM",
+    ),
+    (
+        "gostsym.rs",
+        "KtreeSa",
+        Class::Secret,
+        "the root key and the salt of a KTREE transform key",
+    ),
+    (
+        "gostsym.rs",
+        "KtreeCipher",
+        Class::Public,
+        "a two-valued choice of cipher",
+    ),
+    (
+        "gostsym.rs",
+        "TlsTreeConstants",
+        Class::Public,
+        "the public TLSTREE masks of RFC 9189 and RFC 9367",
+    ),
+    (
+        "kerberos_camellia.rs",
+        "UsageKeys",
+        Class::Secret,
+        "the Kc, Ke and Ki of one key usage",
+    ),
+    (
+        "kerberos_camellia.rs",
+        "CamelliaEnctype",
+        Class::Public,
+        "the choice of the 128 or 256-bit type",
+    ),
+    (
         "cast128.rs",
         "Cast128",
         Class::Secret,
@@ -1108,6 +1174,56 @@ fn primitives(cov: &mut Coverage) {
             cov.hit("kuznyechik.rs", "Kuznyechik");
             assert_debug_clean("Magma", &cryptokit::magma::Magma::new(&k).unwrap(), &marks);
             cov.hit("magma.rs", "Magma");
+            #[cfg(feature = "gost28147")]
+            {
+                use cryptokit::gost28147::{
+                    Cnt, Gost28147, Imit, ParamSet, cryptopro_kek_diversify,
+                };
+                let c = Gost28147::new(&k, ParamSet::Tc26Z).unwrap();
+                assert_debug_clean("Gost28147", &c, &marks);
+                cov.hit("gost28147.rs", "Gost28147");
+                assert_debug_clean("Cnt", &Cnt::new(c.clone(), &[0x5a; 8], true), &marks);
+                cov.hit("gost28147.rs", "Cnt");
+                assert_debug_clean("Imit", &Imit::new(c, &[0x5a; 8], true), &marks);
+                cov.hit("gost28147.rs", "Imit");
+                let d = cryptopro_kek_diversify(
+                    &k[..32].try_into().unwrap(),
+                    &[0x5a; 8],
+                    ParamSet::CryptoProA,
+                );
+                assert_debug_clean("DerivedKey", &d, &marks);
+                cov.hit("gost28147.rs", "DerivedKey");
+            }
+            #[cfg(feature = "gostsym")]
+            {
+                use cryptokit::gostsym::{
+                    CtrAcpkm, KeyBytes, KtreeCipher, KtreeSa, TLSTREE_KUZNYECHIK,
+                };
+                let kb: KeyBytes =
+                    cryptokit::gostsym::acpkm::<cryptokit::kuznyechik::Kuznyechik>(&k[..32])
+                        .unwrap();
+                assert_debug_clean("KeyBytes", &kb, &marks);
+                cov.hit("gostsym.rs", "KeyBytes");
+                let ctr = CtrAcpkm::<cryptokit::kuznyechik::Kuznyechik>::new(
+                    &k[..32],
+                    &[0x5a; 8],
+                    8,
+                    Some(256),
+                )
+                .unwrap();
+                assert_debug_clean("CtrAcpkm", &ctr, &marks);
+                cov.hit("gostsym.rs", "CtrAcpkm");
+                let sa = KtreeSa::new(
+                    KtreeCipher::Kuznyechik,
+                    &[k.to_vec(), marked(77, 12)].concat(),
+                )
+                .unwrap();
+                assert_debug_clean("KtreeSa", &sa, &marks);
+                cov.hit("gostsym.rs", "KtreeSa");
+                cov.hit("gostsym.rs", "KtreeCipher");
+                let _ = TLSTREE_KUZNYECHIK;
+                cov.hit("gostsym.rs", "TlsTreeConstants");
+            }
             assert_debug_clean(
                 "Cast128",
                 &cryptokit::cast128::Cast128::new(&k[..16]).unwrap(),
@@ -1553,6 +1669,8 @@ fn primitives(cov: &mut Coverage) {
     );
     assert!(!has_debug!(cryptokit::md4::Md4));
     assert!(!has_debug!(cryptokit::streebog::Streebog256));
+    #[cfg(feature = "gost341194")]
+    assert!(!has_debug!(cryptokit::gost341194::Gost341194Test));
     assert!(!has_debug!(cryptokit::md2::Md2));
     assert!(!has_debug!(cryptokit::prf::HmacPrf<Sha256>));
     assert!(!has_debug!(cryptokit::sha1::Sha1));
@@ -1726,6 +1844,16 @@ fn kdf_keys(cov: &mut Coverage) {
     assert_debug_clean("kerberos derived key", &u.ke, &marks);
     cov.hit("kerberos.rs", "Key");
     cov.hit("kerberos.rs", "UsageKeys");
+    #[cfg(feature = "kerberos-camellia")]
+    {
+        use cryptokit::kerberos_camellia as kc;
+        let ck = kerberos::Key::new(&k16);
+        let cu = kc::usage_keys(kc::CamelliaEnctype::Camellia128CtsCmac, &ck, 3).unwrap();
+        assert_debug_clean("kerberos_camellia::UsageKeys", &cu, &marks);
+        assert_debug_clean("kerberos_camellia derived key", &cu.ke, &marks);
+        cov.hit("kerberos_camellia.rs", "UsageKeys");
+        cov.hit("kerberos_camellia.rs", "CamelliaEnctype");
+    }
     for e in [
         kerberos::usage_keys(kerberos::Enctype::Aes256CtsSha1, &key, 3).unwrap_err(),
         kerberos::decrypt(
@@ -1829,6 +1957,18 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("seed.rs", "Seed", Via("ct.rs", "Secret")),
     ("kuznyechik.rs", "Kuznyechik", Via("ct.rs", "Secret")),
     ("magma.rs", "Magma", Via("ct.rs", "Secret")),
+    ("gost28147.rs", "Gost28147", Via("ct.rs", "Secret")),
+    ("gost28147.rs", "Cnt", Own),
+    ("gost28147.rs", "Imit", Own),
+    ("gost28147.rs", "DerivedKey", Via("ct.rs", "Secret")),
+    ("gostsym.rs", "KeyBytes", Via("ct.rs", "Secret")),
+    ("gostsym.rs", "CtrAcpkm", ViaGeneric("ct.rs", "Secret")),
+    ("gostsym.rs", "KtreeSa", ViaGeneric("ct.rs", "Secret")),
+    (
+        "kerberos_camellia.rs",
+        "UsageKeys",
+        ViaGeneric("ct.rs", "Secret"),
+    ),
     ("cast128.rs", "Cast128", Via("ct.rs", "Secret")),
     ("rc2.rs", "Rc2", Via("ct.rs", "Secret")),
     ("rc5.rs", "Rc5", Via("ct.rs", "Secret")),

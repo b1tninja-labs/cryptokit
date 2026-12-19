@@ -724,6 +724,24 @@ Read against the questions below; the fingerprint rows are in the inventory.
 * **Secrets that leave the module** (`SecretKey`, `SharedSecret`) have a redacting `Debug` and a wiping `Drop`
   (`tests/noleak.rs`); the intermediate limbs are in `Secret` or `SecretLimbs` guards.
 
+
+## GOST 28147-89 and GOST R 34.11-94: `gost28147`, `gost341194` (2026-12-19)
+
+* **`gost28147.rs`, the S-boxes.** Eight 4-bit substitutions per round on a secret-dependent word. Each is read with
+  `sbox::lookup_small` (a scan of the sixteen entries), never an indexed load. The key index of a round is a function of
+  the round number only. The sets are public tables.
+* **`gost28147.rs`, branches.** The 38 sites are loop bounds, the round-number key schedule, the length checks of the
+  caller's buffers and the `used == 8` / `count == 1024` counters of the streams; all are functions of public lengths
+  and positions. The one comparison of secret data, the CEK_MAC check in `kimp28147` and `cryptopro_unwrap`, goes
+  through `ct::eq`; the other `ct::eq` site is the `DerivedKey` equality. The addition modulo `2^32 - 1` of the CNT
+  counter is branch-free (end-around carry as a masked add).
+* **`gost28147.rs`, wiping.** The key words sit in `ct::Secret`; the CNT registers, the gamma block, the IMIT state, the
+  diversification sums and every temporary key are zeroised before the function returns (the guard-count unit test
+  `keys_and_stream_state_are_wiped_on_drop` in `src/gost28147.rs`).
+* **`gost341194.rs`.** The hash keys the cipher with message-derived values, which are public inputs of an unkeyed hash; the
+  state is still wiped on drop because HMAC_GOSTR3411 and the PRF absorb secrets through it. The four branch sites are
+  the byte-counting of `update` and the `i == 2` constant of the key generation.
+
 ## File inventory
 
 The fingerprint that ties this review to the source. `tests/secret_flow.rs::secret_dependent_branches_reviewed` recomputes
@@ -783,6 +801,10 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/gcm.rs` | secret | 46 | 1 |
 | `src/gost3410.rs` | secret | 109 | 1 |
 | `src/gost3410_params.rs` | public | - | 0 |
+| `src/gost28147.rs` | secret | 40 | 2 |
+| `src/gost341194.rs` | secret | 4 | 0 |
+| `src/gostsym.rs` | secret | 101 | 2 |
+| `src/kerberos_camellia.rs` | secret | 50 | 1 |
 | `src/selftest.rs` | public | - | 41 |
 | `src/hash.rs` | secret | 6 | 1 |
 | `src/hkdf.rs` | secret | 13 | 0 |
@@ -874,6 +896,13 @@ branch site was read. What each does with a secret:
   compare a derived DES key against the 16 weak and semi-weak keys with `ct::eq` over all 16 and OR the results (no early
   exit), so the other sites counted above are `?` and length checks; the MAC of `decrypt` and `rc4_hmac_decrypt` and the
   checksum verify are `ct::eq` (the 4 sites counted). The DES and AES primitives are the reviewed ones.
+- `gostsym`, `kerberos_camellia` (2026-12-19): reviewed by listing every `if`, `match` and `while`. Every condition is a length, a
+  counter, a section index, a cipher choice or a constant table index (the TLSTREE masks and the KTREE indexes are public
+  protocol values). The one octet test on state, `if *b != 0` in the CTR-ACPKM counter increment, is on the public counter
+  (ICN and block count), not on key bytes. The doubling of the final-block subkey in OMAC-ACPKM-Master reads the top bit
+  of a derived block as a shift (`>> 7`), without a branch, and the position test beside it is on the octet index. The MAC
+  and tag checks are `ct::eq` (`kimp15` and the Kerberos CMAC; the MGM tag is checked inside `mgm.rs`). Camellia and the
+  Kuznyechik and Magma ciphers are the reviewed primitives. Every derived key is a `KeyBytes` or `Key`.
 - `ntlm`, `rdpsec`: key schedules and MACs by composition of reviewed primitives; branches are on mode flags and lengths.
   The CRC-32 of NTLM signing is a table lookup indexed by the message octet: it runs over the plaintext of a sealed
   message, so the table access is plaintext-dependent (a cache-timing channel on the plaintext, the same as the CRC-32

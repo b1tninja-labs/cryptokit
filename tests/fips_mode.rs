@@ -1302,3 +1302,71 @@ fn the_prehash_and_context_forms_of_eddsa_are_refused_in_the_mode() {
     // the pure forms are unaffected
     assert!(k25.sign(MESSAGE).len() == 64 && k448.sign(MESSAGE).len() == 114);
 }
+
+/// GOST R 34.11-94, GOST 28147-89 and the GOST symmetric protocols (CTR-ACPKM, OMAC-ACPKM, TLSTREE, `KExp15`, KTREE) and the
+/// Camellia Kerberos types are not approved: a key is refused with the FIPS error, the hash and the key-less derivations
+/// panic. The protocol functions take a cipher that cannot be made in the mode or call the gate themselves.
+#[cfg(all(
+    feature = "gost28147",
+    feature = "gost341194",
+    feature = "gostsym",
+    feature = "kerberos-camellia"
+))]
+#[test]
+fn gost_symmetric_and_kerberos_camellia_are_refused() {
+    use cryptokit::gost28147::{self, Gost28147, ParamSet};
+    use cryptokit::gostsym::{self, KtreeCipher, KtreeSa, TLSTREE_KUZNYECHIK};
+    use cryptokit::{gost341194, kerberos, kerberos_camellia as kc};
+    enter();
+    for set in ParamSet::ALL {
+        refused(Gost28147::new(&[7u8; 32], set));
+    }
+    panics("GOST R 34.11-94 CryptoPro", || {
+        gost341194::gost341194_cryptopro(b"abc")
+    });
+    panics("GOST R 34.11-94 test set", || {
+        gost341194::gost341194_test(b"abc")
+    });
+    panics("CPDivers", || {
+        gost28147::cryptopro_kek_diversify(&[1; 32], &[2; 8], ParamSet::Tc26Z)
+    });
+    panics("CryptoPro wrap", || {
+        gost28147::cryptopro_wrap(&[1; 32], &[2; 8], &[3; 32], ParamSet::Tc26Z)
+    });
+    refused(gost28147::cryptopro_unwrap(
+        &[1; 32],
+        &[0; 44],
+        ParamSet::Tc26Z,
+    ));
+    refused(gost28147::cryptopro_diversify(
+        &[1; 32],
+        &[0; 8],
+        ParamSet::Tc26Z,
+    ));
+    refused(gostsym::acpkm::<cryptokit::kuznyechik::Kuznyechik>(
+        &[1; 32],
+    ));
+    refused(gostsym::tlstree(&[1; 32], 5, TLSTREE_KUZNYECHIK));
+    refused(KtreeSa::new(KtreeCipher::Kuznyechik, &[1; 44]));
+    refused(gostsym::kexp15::<cryptokit::kuznyechik::Kuznyechik>(
+        &[1; 32], &[2; 32], &[3; 32], &[4; 8],
+    ));
+    let k = kerberos::Key::new(&[9; 16]);
+    refused(kc::usage_keys(
+        kc::CamelliaEnctype::Camellia128CtsCmac,
+        &k,
+        1,
+    ));
+    refused(kc::string_to_key(
+        kc::CamelliaEnctype::Camellia128CtsCmac,
+        b"p",
+        b"s",
+        Some([0, 0, 0, 1]),
+    ));
+    refused(kc::checksum(
+        kc::CamelliaEnctype::Camellia128CtsCmac,
+        &k,
+        1,
+        b"m",
+    ));
+}

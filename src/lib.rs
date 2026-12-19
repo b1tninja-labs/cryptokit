@@ -50,7 +50,8 @@ pub mod cast128;
     feature = "cast128",
     feature = "rc5",
     feature = "kuznyechik",
-    feature = "magma"
+    feature = "magma",
+    feature = "gost28147"
 ))]
 pub mod cbc;
 #[cfg(feature = "ccm")]
@@ -91,8 +92,14 @@ pub mod ffdhe;
 pub mod fips;
 #[cfg(feature = "gcm")]
 pub mod gcm;
+#[cfg(feature = "gost28147")]
+pub mod gost28147;
 #[cfg(feature = "gost3410")]
 pub mod gost3410;
+#[cfg(feature = "gost341194")]
+pub mod gost341194;
+#[cfg(feature = "gostsym")]
+pub mod gostsym;
 #[cfg(feature = "gost3410")]
 #[rustfmt::skip]
 mod gost3410_params;
@@ -109,6 +116,8 @@ pub mod ikeprf;
 pub mod kbkdf;
 #[cfg(feature = "kerberos")]
 pub mod kerberos;
+#[cfg(feature = "kerberos-camellia")]
+pub mod kerberos_camellia;
 #[cfg(feature = "kw")]
 pub mod keywrap;
 #[cfg(feature = "kuznyechik")]
@@ -181,7 +190,8 @@ pub mod rsa;
     feature = "cast128",
     feature = "kuznyechik",
     feature = "magma",
-    feature = "rc2"
+    feature = "rc2",
+    feature = "gost28147"
 ))]
 mod sbox;
 #[cfg(feature = "scrypt")]

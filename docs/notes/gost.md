@@ -121,18 +121,15 @@ run because the mutations were foreseen. The subgroup defect of decision 2 was f
 
 ## Not built, and why
 
-* **GOST R 34.11-94 and GOST 28147-89** (DNSSEC 12 and DS 3, TLS and X.509 of the 2001 generation; RFC 5831, RFC 5830 and
-  RFC 4357 section 11.2 are served): not built for lack of time. `tests/gost3410.rs::gost_r_34_11_94_and_28147_89` is an
-  ignored stub. A consequence: a DNSSEC algorithm 12 signature cannot be verified end to end (its digest is not here); the
-  curves and the signature are.
-* **Kuznyechik, Magma, MGM, KExp15, KExp28147, CPDiversify, CTR-OMAC, CNT-IMIT**: another agent owns the ciphers. No VKO or
-  KEG hook over `BlockCipher` was designed: `keg` returns the 64 octets `K_EXP_MAC | K_EXP_ENC` and the export is a function of
-  those, so no hook is needed. `KExp15` is `CTR-Encrypt` and `OMAC` over Kuznyechik or Magma and belongs with them.
+* **GOST R 34.11-94, GOST 28147-89, KExp15, KExp28147, CPDiversify, CTR-OMAC, CNT-IMIT, TLSTREE, KTREE**: built in round 9,
+  see `docs/notes/gost-symmetric.md`. `tests/gost3410.rs::gost_r_34_11_94_and_28147_89` and `gost_key_export_and_ctr_omac`
+  are now real one-vector tests (with the features of the new modules); the full vectors are in the new test files. The
+  DNSSEC algorithm 12 example of RFC 5933 runs end to end (`tests/gost_dnssec.rs`).
 * **The ASN.1 forms** of RFC 4491, RFC 5832 and RFC 9215.
 * **SM2, SM3, SM4**: `gm_search("SM3 hash")` found nothing and `gm_search("SM2 elliptic curve public key")` only unrelated
   automotive documents; `gm_info` lists no GM/T or GB/T document (2026-12-19). Nothing is built; no constant or vector
   from memory.
-* The IKEv2 vectors of RFC 9385 appendix A and the TLS 1.3 vectors of RFC 9367 were not run.
+* Of the IKEv2 vectors of RFC 9385 appendix A only scenario 1, sub-scenario 1 (steps 1 to 37) was run in round 9; the rest of the appendix was not. The TLS 1.3 vectors of RFC 9367 appendix A were run (`tests/gost_tls13.rs`).
 * In the FIPS mode the refusal of `sign_with_nonce`, `verify`, VKO and KEG is read, not run: no key can be made once the mode
   is on, the switch is one way and the `fips_mode` test binary is shared, so only the Streebog, the key-import and the
   public-key-validation refusals are exercised (`tests/fips_mode.rs::streebog_and_gost3410_are_refused`).

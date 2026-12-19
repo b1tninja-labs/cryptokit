@@ -210,6 +210,8 @@ published vector in the served corpus (SP 800-38B appendix D is a link). SP 800-
 
 ## GOST: Streebog and GOST R 34.10 (2026-12-19)
 
+**Superseded in part by round 9 (the last section of this file):** the statements below that RFC 5830, RFC 5831, RFC 4357 section 11.2, RFC 5933, RFC 9367 and the RFC 9385 vectors were "not read", "not used" or "not built" described the state before round 9; those texts are now read and built.
+
 Read through `rfc_read`, `rfc_errata` and, for the long tables and the vectors, the served corpus text itself
 (`D:\reference\rfc\mirror\rfc`), which `tools/gen_gost_constants.py` and `tools/gost_oracle.py` parse. The constants of
 `src/streebog_tables.rs` and `src/gost3410_params.rs` are **generated from that text**, not typed; the generator also
@@ -353,3 +355,27 @@ decisions and what was not verified are in `docs/notes/rsa-ext.md`.
 `docs/notes/protocol-coverage.md`). A PKCS #1 v1.5 `DigestInfo` for SHAKE (no RFC defines one; `Unsupported`). RFC 8017 §7.2
 (RSAES-PKCS1-v1_5) was not re-read: that scheme was already here, and the implicit-rejection form is `decrypt_pkcs1_v15_fixed`.
 FIPS 186-5 appendix A.1.2 (probable primes from auxiliary primes) and the provable-prime methods are not built.
+
+## GOST 28147-89, GOST R 34.11-94 and the GOST symmetric protocols (round 9, 2026-12-19)
+
+Read through `rfc_read`, `rfc_errata` and `rfc_grep` (the `primarysource` server). Where a value is printed as a long
+table, it is the RFC text as served; nothing is from memory. "Vector" means a value the RFC prints that a test reproduces.
+
+| Document | Read | Used for |
+|---|---|---|
+| RFC 5830 (GOST 28147-89) | the round function, the 32-round order of keys, the counter mode (`C1 = 01010104`, `C2 = 01010101`, `N4` modulo `2^32 - 1`), CFB, the MAC mode (16 rounds) | `gost28147` |
+| RFC 4357 (CryptoPro parameters; errata 1467, 1473, 5927, 5928 do not change a number) | §11.1 (the S-boxes: test, CryptoPro A to D, the two GOST R 34.11-94 sets) as the 64-octet `OCTET STRING` of each, §2.3.2 (the key meshing and its constant `C`), §6.5 (`CPDivers`), §6.4 (key wrap), §7 (the key diversification `D`) | `gost28147` S-box tables (`tests/gost28147.rs`, and a unit test that unpacks every table to the printed columns); **§7 `cryptopro_diversify` has no vector and is unverified** |
+| RFC 5831 (GOST R 34.11-94) + errata 2863, 4262, 5739 | §5 (`A`, `P`, `PSI`, `chi`), §6 (the step function and the finish), §7.3.1 and §7.3.2 (the two examples with `s[1..4]`). **Erratum 2863 is applied**: `K[1]` of the second step in 7.3.2 | `gost341194`. The RFC prints numbers high-order first: the digest octets are the printed value reversed |
+| RFC 8645 (re-keying) | §6.2.1 (`ACPKM`, `D = 80 81 ... FF`), §6.2.2 (`CTR-ACPKM`: counter `ICN | 0^c` continuing across sections), §6.3 (`ACPKM-Master`, `OMAC-ACPKM-Master`), appendix A.2.1 and A.2.2 (**AES-256 only**: RFC 8645 prints no Kuznyechik or Magma vector) | `gostsym::acpkm`, `CtrAcpkm`, `acpkm_master`, `omac_acpkm_master`. The partial final block of OMAC-ACPKM-Master has no RFC vector: it is checked against a model of the CMAC rule |
+| RFC 9189 (GOST TLS 1.2; no errata) | §4.1.1, §4.3.3 (section sizes 4 KB and 1 KB, MAC lengths), §8.1 (`TLSTREE`), §8.2 (`KExp15`/`KImp15`), §8.3 (`KEG`), appendix A.1.1 (14 `TLSTREE` keys), A.1.2 (the Magma and Kuznyechik records), A.1.3 (`KExp15`), A.2.1 (CNT and IMIT records with meshing, parameter set `id-tc26-gost-28147-param-Z`), A.2.2 (`KEG_28147`, `CPDivers`, `KExp28147`) | `gostsym`, `gost28147`. In A.2.2 the printed `K_EXP` is the VKO_256 output itself and the cipher key is `CPDivers (K_EXP, UKM)` with set Z; the TLS record header length is the fragment plus the MAC |
+| RFC 9227 (GOST in ESP/IKEv2; no errata) | §4.1 to §4.8 (the `KTREE` levels, nonce, IV, 44 and 36 octet transform keys, ICV 12 and 8, AAD) and appendix A (all eight examples) | `gostsym::KtreeSa` |
+| RFC 9367 (GOST TLS 1.3; no errata) | §4.1.1 (the nonce: `iv` xor `seqnum`, first bit cleared), §4.1.2 table 1 (the `TLSTREE` constants), §5.3 (the signature), appendix A (examples 1 and 2, the `CertificateVerify` of example 1) | `gostsym::tls13_seal/open`, `tests/gost_tls13.rs`. The RFC elides the middle of some ciphertexts: only the printed heads and tails were compared there |
+| RFC 9385 (GOST IKEv2; no errata) | §5, §6 (the shared key), appendix A.1.1 steps 1 to 37 (the 512-bit key exchange, `SKEYSEED`, `prf+`, the `KTREE` keys, the protected `IKE_AUTH`) | `tests/gost_ike.rs`. Appendix A after step 37 of scenario 1 sub-scenario 1 (the later sub-scenarios of scenario 1, which end at line 2529 of the served text, rekeying, and scenario 2, lines 2530 to 6740) was **not run** |
+| RFC 5933 (GOST DNSSEC, 12; no errata) | §2, §2.2, §3, §3.1, §4, §4.1 | `tests/gost_dnssec.rs`: the DNSKEY and its key tag (59732, 40692), the RRSIG verified, the DS digest of type 3 reproduced. The RFC says the signature differs between runs; the printed one is verified, not regenerated |
+| RFC 6803 (Camellia in Kerberos; erratum 4326 on file, "reported": the encryption samples lack their key usage) | §2 to §7, §9, §10 (every sample) | `kerberos_camellia`, `tests/kerberos_camellia.rs`. The usage of each encryption sample is found by trying 0 to 31; one number reproduces each, so the pairing is data of the test, not of the RFC |
+| RFC 7836 | the `KDF_GOSTR3411_2012_256` that `TLSTREE` and `KTREE` iterate | see the section above |
+
+**Skipped or unverified, with the reason.** RFC 4357 §7 `CPDiversify`: no published vector. `OMAC-ACPKM-Master` over a
+partial final block: no vector (model only). RFC 9367 records whose ciphertext the RFC prints only in part. RFC 9385
+rekeying and scenario 2 of its appendix A. A Kuznyechik or Magma vector for RFC 8645: none exists in the RFC, the A.1.2
+records of RFC 9189 stand in for them.

@@ -964,12 +964,27 @@ fn random_octets_clear_the_excess_bits() {
 
 // ------------------------------------------------------------------------------------------------ not built
 
-/// GOST R 34.11-94 (RFC 5831) and the GOST 28147-89 cipher it needs (RFC 5830, S-boxes in RFC 4357 section 11.2):
-/// DNSSEC algorithm 12 and DS digest type 3, both deprecated by RFC 9906. The texts are served; not built for lack of time.
+/// GOST R 34.11-94 (RFC 5831) and the GOST 28147-89 cipher it needs (RFC 5830, S-boxes in RFC 4357 section 11.2), with
+/// DNSSEC algorithm 12 and DS digest type 3 (both deprecated by RFC 9906). Built in round 9: the full vectors are in
+/// `tests/gost341194.rs`, `tests/gost28147.rs` and `tests/gost_dnssec.rs`; this is the one-line check of the row, the DS
+/// digest of RFC 5933 section 4.1, which needs `gost3410` only for the surrounding tests in this file.
 #[test]
-#[ignore = "GOST R 34.11-94 and GOST 28147-89 are not built (docs/notes/gost.md)"]
 fn gost_r_34_11_94_and_28147_89() {
-    unreachable!("an open row: RFC 5933 section 3 DNSSEC examples are the vectors to add");
+    #[cfg(all(feature = "gost341194", feature = "gost28147"))]
+    {
+        use cryptokit::gost341194::gost341194_cryptopro;
+        // RFC 5933 section 4.1: owner `example.net.`, the KSK DNSKEY RDATA (flags 257, protocol 3, algorithm 12)
+        let key = unhex(
+            "2cc817447cd26c82469fa8b5e8afac0e36837ff935a3d0dbc5270e80462a612feb961d8c7fe051018dd01cf6f0a0f8767e40ca06ba05491191ed961cc7e60843",
+        );
+        let mut data = b"\x07example\x03net\x00".to_vec();
+        data.extend_from_slice(&[1, 1, 3, 12]);
+        data.extend_from_slice(&key);
+        assert_eq!(
+            gost341194_cryptopro(&data).to_vec(),
+            unhex("22261A8B0E0D799183E35E24E2AD6BB58533CBA7E3B14D659E9CA09B2071398F")
+        );
+    }
 }
 
 /// The ASN.1 forms of RFC 4491, RFC 5832 and RFC 9215: `SubjectPublicKeyInfo`, the parameter OIDs and the signature
@@ -980,12 +995,33 @@ fn gost_asn1_forms() {
     unreachable!("an open row");
 }
 
-/// Kuznyechik, Magma, MGM, KExp15, KExp28147, CPDiversify, CTR-OMAC and CNT-IMIT: another agent owns the ciphers, and
-/// the TLS and IKE profiles built on them need those.
+/// Kuznyechik, Magma, MGM, KExp15, KExp28147, CPDiversify, CTR-OMAC and CNT-IMIT. Built in round 9 in `gostsym` and
+/// `gost28147`: the full vectors are in `tests/gostsym.rs`, `tests/gost28147.rs`, `tests/gost_tls13.rs` and
+/// `tests/gost_ike.rs`; this is the `KExp15` example of RFC 9189 appendix A.1.3 for Kuznyechik, so that the row has a test
+/// in this file.
 #[test]
-#[ignore = "needs Kuznyechik and Magma, which are built elsewhere (docs/notes/gost.md)"]
 fn gost_key_export_and_ctr_omac() {
-    unreachable!("an open row");
+    #[cfg(feature = "gostsym")]
+    {
+        use cryptokit::gostsym::kexp15;
+        use cryptokit::kuznyechik::Kuznyechik;
+        let pms = unhex(
+            "A5 57 6C E7 92 4A 24 F5 81 13 80 8D BD 9E F8 56 F5 BD C3 B1 83 CE 5D AD CA 36 A5 3A A0 77 65 1D",
+        );
+        let keys = unhex(
+            "7D AC 56 E4 8A 4D C1 70 FA A8 FC BA E2 0D B8 45 45 0C CC C4 C6 32 8B DC 8D 01 15 7C EF A2 A5 F1 \
+             1F 1C BA D8 86 61 66 F0 1F FA AB 01 52 E2 4B F4 60 9D 5F 46 A5 C8 99 C7 87 90 0D 08 B9 FC AD 24",
+        );
+        let iv = unhex("21 4A 6A 29 8E 99 E3 25");
+        let want = unhex(
+            "25 0D 1B 67 A2 70 AB 04 D3 F6 54 18 E1 D3 80 B4 CB 94 5F 0A 3D CA 51 50 0C F3 A1 BE F3 7F 76 C0 \
+             73 41 A9 83 9C CF 6C BA 71 89 DA 61 EB 67 17 6C",
+        );
+        assert_eq!(
+            kexp15::<Kuznyechik>(&pms, &keys[..32], &keys[32..], &iv).unwrap(),
+            want
+        );
+    }
 }
 
 /// SM2, SM3 and SM4: no GM/T or GB/T text is served (`gm_search` found only unrelated documents on 2026-12-19).

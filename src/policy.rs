@@ -205,6 +205,8 @@ pub enum Alg {
     RdpStandardSecurity,
     /// The PKCS #12 key and MAC derivation (RFC 7292 appendix B).
     Pkcs12Kdf,
+    /// GOST 28147-89 (RFC 5830) with the parameter sets of RFC 4357 and RFC 7836, in any mode, and `gost28147IMIT`.
+    Gost28147,
 }
 
 bit_set! {
@@ -269,6 +271,8 @@ pub enum HashId {
     Streebog256,
     /// GOST R 34.11-2012 with a 512-bit output (RFC 6986).
     Streebog512,
+    /// GOST R 34.11-94 (RFC 5831), with either parameter set of RFC 4357 section 11.2.
+    Gost341194,
 }
 
 /// How a [`crate::hash::Hash`] is named to a policy. A hash of this crate whose output and block lengths equal another's
@@ -534,7 +538,8 @@ impl Policy {
             .without(Alg::Kerberos)
             .without(Alg::Ntlm)
             .without(Alg::RdpStandardSecurity)
-            .without(Alg::Pkcs12Kdf),
+            .without(Alg::Pkcs12Kdf)
+            .without(Alg::Gost28147),
         sign_hashes: FIPS_SIGN_HASHES,
         verify_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
         mac_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),

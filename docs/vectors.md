@@ -168,7 +168,7 @@ The Wycheproof files `aes_ccm_test`, `aes_cmac_test`, `aes_kwp_test` and `aes_wr
 | Points outside the subgroup of order `q` | `tests/data/gost3410_small_subgroup.txt` | 12 (6 per cofactor-4 set: full-group and torsion points) | the same oracle |
 
 Wycheproof has no GOST file. The IKE vectors of RFC 9385 appendix A, the TLS 1.3 vectors of RFC 9367 and the DNSSEC example of
-RFC 5933 are not used (the last needs GOST R 34.11-94).
+RFC 5933 were not used in that round; round 9 uses them (the last section of this file).
 
 ## Vector sets added with the modes and AEADs of 2026-12-19
 
@@ -230,3 +230,23 @@ Wycheproof has no scrypt, Argon2, PKCS #12, SP 800-56C, Kerberos, NTLM or RDP fi
 | RSA OAEP, PKCS #1 v1.5, PSS with 11 hashes | `tests/data/rsa_ext_oracle.tsv`, `tests/rsa_ext.rs` | 42 OAEP, 31 PKCS #1, 93 PSS rows over three keys (2048 bits, 1536 bits with `e = 3`, 1024 bits) | **Oracle, not published**: python `cryptography` 46.0.7 over OpenSSL 3.5.6, made by `tests/data/rsa_ext_oracle.py`. OpenSSL refused 51 combinations (OAEP with a SHA-3 or SHA-512/t label hash, a few PKCS #1 and PSS with SHA-3 hashes the key could not hold); those are covered by the independent encoder in the test and by Wycheproof |
 | CRT against the plain path | `tests/rsa_ext.rs::the_crt_path_equals_the_plain_path_on_edge_inputs`, `bignum::crt::tests` | 5 keys, p below and above q, inputs 0, 1, 2, `n - 1`, multiples of each prime and their neighbours | the plain `d` exponentiation, which is the control |
 
+## GOST 28147-89, GOST R 34.11-94, the GOST symmetric protocols and Camellia in Kerberos (round 9, 2026-12-19)
+
+| Vector | Where | Count | Source |
+|---|---|---|---|
+| GOST R 34.11-94 | `tests/gost341194.rs::rfc_5831_section_7_3_1`, `_7_3_2`, `_cipher_steps` | 2 digests (test set) and the `s[1..4]` values of both messages | RFC 5831 7.3.1, 7.3.2, with erratum 2863 |
+| DNSSEC 12 and DS type 3 | `tests/gost_dnssec.rs` | 2 key tags, 1 RRSIG verified, 1 DS digest | RFC 5933 2.2, 3.1, 4.1 |
+| CNT with meshing, CNT-IMIT | `tests/gost28147.rs::rfc_9189_a2_1_records` | the records of A.2.1 (CNT encryption and IMIT) with the key meshing | RFC 9189 A.2.1 |
+| `KEG_28147`, `CPDivers`, `KExp28147` | `tests/gost28147.rs::rfc_9189_a2_2_keg_28147_and_kexp` | 1 exchange (UKM, cipher key, `PMSEXP`) | RFC 9189 A.2.2 |
+| Magma is 28147-89 with set Z | `tests/gost28147.rs::magma_is_gost_28147_with_param_z_and_big_endian_integers` | differential | RFC 8891, RFC 7836 |
+| `CTR-ACPKM`, `OMAC-ACPKM-Master` | `tests/gostsym.rs::rfc_8645_a2_1_ctr_acpkm_aes_256`, `rfc_8645_a2_2_omac_acpkm_master_aes_256` | 1 ciphertext with the section keys; 144 octets of key material and 1 tag | RFC 8645 A.2.1, A.2.2 (AES-256) |
+| `TLSTREE` | `tests/gostsym.rs::rfc_9189_a1_1_tlstree` | 14 keys | RFC 9189 A.1.1 |
+| `CTR_OMAC` records | `tests/gostsym.rs::rfc_9189_a1_2_1_magma_records`, `_a1_2_2_kuznyechik_records` | Magma seq 0, 4095, 4096; Kuznyechik seq 0, 63, 64 (key, ciphertext, MAC) | RFC 9189 A.1.2 |
+| `KExp15` and `KImp15` | `tests/gostsym.rs::rfc_9189_a1_3_kexp15` | 2 (Magma, Kuznyechik) | RFC 9189 A.1.3 |
+| `KTREE` | `tests/gostsym.rs::rfc_9227_appendix_a` | 8 examples (key, nonce, IV, ciphertext, ICV) | RFC 9227 appendix A |
+| TLS 1.3 records and signature | `tests/gost_tls13.rs` | Kuznyechik MGM_S seq 0, 2; Magma MGM_L seq 0, 1, 127 to 130 (keys; the complete seq 130 record; heads and tails of 0 and 1); the CertificateVerify signature | RFC 9367 appendix A |
+| IKEv2 | `tests/gost_ike.rs::rfc_9385_a1_1_ike_sa_init_and_protected_ike_auth` | 2 public keys, shared key, `SKEYSEED`, `SK_d`, `SK_ei`, `SK_er`, `SK_pi`, `SK_pr`, the `KTREE` leaf key, nonce, 282 octets of ciphertext, ICV | RFC 9385 A.1.1 |
+| Camellia Kerberos | `tests/kerberos_camellia.rs` | 14 string-to-key keys (7 inputs at two sizes), 6 usage keys, 10 encryptions, 4 checksums | RFC 6803 section 10 |
+| CNT counter, OMAC partial block, PRF, default iterations | `tests/gost28147.rs`, `tests/gostsym.rs`, `tests/kerberos_camellia.rs` | models | **Not published**: written from the specification text (`docs/notes/gost-symmetric.md`) |
+
+Wycheproof has no GOST or Camellia-Kerberos file.

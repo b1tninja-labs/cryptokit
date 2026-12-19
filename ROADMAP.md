@@ -116,9 +116,20 @@ document; the section citations travel with the moved code and are recorded in `
 | [ok] | `pk.gost3410.subgroup`: a public key outside the subgroup of order `q` (the points of order 2, 4 of the cofactor-4 sets) is refused | RFC 7836 4.3 erratum 6201 | `tests/gost3410.rs::small_subgroup_public_keys_are_refused` |
 | [ok] | `pk.gost3410.refusals`: a zero or oversized nonce, scalar, `r` or `s`, a short or long digest, an off-curve key, coordinates above `p` | RFC 7091 6 | `tests/gost3410.rs::bad_inputs_are_refused` |
 | [ok] | `pk.gost3410.fips`: Streebog and GOST R 34.10 are refused in the FIPS mode and by `Policy::FIPS` | docs/notes/gost.md | `tests/fips_mode.rs::streebog_and_gost3410_are_refused` |
-| [open] | `hash.gost94`: GOST R 34.11-94 and the 28147-89 cipher, DNSSEC 12 and DS 3 (deprecated) | RFC 5831; RFC 5830; RFC 4357 11.2 | `tests/gost3410.rs::gost_r_34_11_94_and_28147_89` |
+| [ok] | `hash.gost94`: GOST R 34.11-94 (test and CryptoPro sets) and the 28147-89 cipher with the RFC 4357 S-boxes; DNSSEC 12 and DS 3 end to end (deprecated) | RFC 5831 7.3; RFC 5830; RFC 4357 11; RFC 5933 | `tests/gost3410.rs::gost_r_34_11_94_and_28147_89` |
+| [ok] | `hash.gost94.vectors`: the two digests of RFC 5831 7.3 and the `s[1..4]` step values, with erratum 2863 | RFC 5831 7.3.1, 7.3.2 | `tests/gost341194.rs::rfc_5831_section_7_3_1` |
+| [ok] | `pk.gost3410.dnssec12`: the RFC 5933 DNSKEY (key tag 59732), RRSIG (verified) and DS type 3 (key tag 40692) examples | RFC 5933 2.2, 3.1, 4.1 | `tests/gost_dnssec.rs::rfc_5933_ds_digest_type_3` |
+| [ok] | `cipher.gost28147`: CNT with CryptoPro meshing, `CNT-IMIT`, `KEG_28147`, `CPDivers`, `KExp28147` | RFC 9189 A.2.1, A.2.2; RFC 4357 | `tests/gost28147.rs::rfc_9189_a2_1_records` |
+| [ok] | `cipher.gost28147.counter`: the CNT counter arithmetic (modulo `2^32 - 1` with the end-around carry) against a model | RFC 5830 6.1 | `tests/gost28147.rs::cnt_counter_arithmetic_matches_a_model_across_the_carry` |
 | [open] | `pk.gost3410.asn1`: the ASN.1 key and signature structures | RFC 4491; RFC 5832 | `tests/gost3410.rs::gost_asn1_forms` |
-| [open] | `pk.gost.key_export`: KExp15, KExp28147, CPDiversify, CTR-OMAC, CNT-IMIT (need Kuznyechik, Magma, 28147-89) | RFC 9189 | `tests/gost3410.rs::gost_key_export_and_ctr_omac` |
+| [ok] | `pk.gost.key_export`: KExp15 and KImp15 over Kuznyechik and Magma, KExp28147, CPDivers, CTR-OMAC, CNT-IMIT | RFC 9189 8.2, A.1.3, A.2 | `tests/gost3410.rs::gost_key_export_and_ctr_omac` |
+| [ok] | `gostsym.acpkm`: ACPKM and CTR-ACPKM (RFC 8645 AES-256 vector; the section keys) | RFC 8645 6.2, A.2.1 | `tests/gostsym.rs::rfc_8645_a2_1_ctr_acpkm_aes_256` |
+| [ok] | `gostsym.omac_acpkm_master`: ACPKM-Master and OMAC-ACPKM-Master (the AES-256 vector; the partial final block against a model, no RFC vector) | RFC 8645 6.3, A.2.2 | `tests/gostsym.rs::rfc_8645_a2_2_omac_acpkm_master_aes_256` |
+| [ok] | `gostsym.tlstree_ctr_omac`: TLSTREE (14 keys) and the Magma and Kuznyechik CTR_OMAC records across the section boundaries | RFC 9189 8.1, A.1.1, A.1.2 | `tests/gostsym.rs::rfc_9189_a1_1_tlstree` |
+| [ok] | `gostsym.ktree`: the KTREE keys, nonce, IV and ICV of the eight RFC 9227 examples | RFC 9227 4, A | `tests/gostsym.rs::rfc_9227_appendix_a` |
+| [ok] | `gostsym.tls13`: the TLS 1.3 records of both RFC 9367 examples, the table 1 constants, the little-endian CertificateVerify signature | RFC 9367 4.1, 5.3, A | `tests/gost_tls13.rs::rfc_9367_a1_kuznyechik_mgm_s_records` |
+| [ok] | `gostsym.ike`: RFC 9385 appendix A.1.1: public keys, shared key, SKEYSEED, prf+, KTREE keys, the protected IKE_AUTH message | RFC 9385 6, A.1.1 | `tests/gost_ike.rs::rfc_9385_a1_1_ike_sa_init_and_protected_ike_auth` |
+| [ok] | `gost.fips`: GOST 28147-89, GOST R 34.11-94, the GOST symmetric protocols and the Camellia Kerberos types are refused in the FIPS mode | docs/notes/gost-symmetric.md | `tests/fips_mode.rs::gost_symmetric_and_kerberos_camellia_are_refused` |
 | [open] | `pk.sm2`: SM2, SM3, SM4 (no source served) | GM/T, not served | `tests/gost3410.rs::sm2_sm3_sm4` |
 | [open] | `pk.secp256k1`: secp256k1 (base point and order are in no served specification) | SEC 2 (not served); SP 800-186 H.2 | `tests/ec_curves.rs::secp256k1` |
 | [open] | `pk.secp_small_curves`: secp160r1, secp160r2, secp160k1, secp192k1, secp224k1 (the same reason) | SEC 2 (not served) | `tests/ec_curves.rs::secp_small_koblitz_curves` |
@@ -177,7 +188,8 @@ document; the section citations travel with the moved code and are recorded in `
 | [ok] | `kerberos.aes_sha2`: the encryption, checksum and PRF of the AES-SHA2 types | RFC 8009 appendix A | `tests/kerberos.rs::rfc8009_encryption_checksum_prf` |
 | [ok] | `kerberos.simplified_profile`: encryption and checksum of des3 and AES-SHA1 (oracle data) | RFC 3961 5.3; RFC 3962 | `tests/kerberos.rs::oracle_simplified_profile` |
 | [ok] | `kerberos.rc4_hmac`: RC4-HMAC with a caller-supplied stream cipher | RFC 4757 with errata 2628 and 1646 | `tests/kerberos.rs::rc4_hmac` |
-| [open] | `kerberos.camellia`: Camellia types of RFC 6803 (Camellia is another agent's work) | RFC 6803 | `tests/round8_open.rs::kerberos_camellia` |
+| [ok] | `kerberos.camellia`: camellia128/256-cts-cmac and cmac-camellia128/256 (feature `kerberos-camellia`, legacy) | RFC 6803 3 to 7, 10 | `tests/round8_open.rs::kerberos_camellia` |
+| [ok] | `kerberos.camellia.vectors`: every string-to-key, key derivation, encryption and checksum sample of RFC 6803 section 10 | RFC 6803 10 | `tests/kerberos_camellia.rs::rfc_6803_encryptions` |
 | [open] | `kerberos.simplified_prf`: the PRF of the des3 and AES-SHA1 types | RFC 3961 5.3; RFC 3962 | `tests/round8_open.rs::kerberos_simplified_prf` |
 | [ok] | `ntlm.v1_v2`: the one-way functions, responses, session and key exchange keys, signing and sealing keys, MAC (feature `ntlm`, legacy) | MS-NLMP 3.3, 3.4, 4.2 | `tests/ntlm.rs::v2_values_and_wrap_ex` |
 | [ok] | `rdp.standard_security`: the session keys, MAC, key update and the FIPS variant (feature `rdpsec`, legacy) | MS-RDPBCGR 5.3.5, 5.3.6, 5.3.7 | `tests/rdpsec.rs::non_fips_keys_mac_and_update` |

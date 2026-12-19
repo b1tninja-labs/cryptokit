@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **GOST, the older generation, and the GOST symmetric protocols** (round 9; features `gost28147`, `gost341194` and `gostsym`,
+  in `default` and `full`; `kerberos-camellia` in `full` only, as `kerberos`). `gost28147`: GOST 28147-89 (RFC 5830) as a
+  `BlockCipher` with the eight S-box sets of RFC 4357 section 11 (constant time: `sbox::lookup_small` over the 4-bit boxes),
+  CFB, CNT with the CryptoPro key meshing (the counter registers are re-encrypted at the mesh point), `CNT-IMIT`, the
+  CryptoPro KEK diversification (`CPDivers`), `KExp28147`/`KImp28147` and the CryptoPro key wrap. `gost341194`: GOST R
+  34.11-94 (RFC 5831) with the test and CryptoPro sets, as a `Hash`. `gostsym`: `ACPKM`, `CTR-ACPKM`, `ACPKM-Master` and
+  `OMAC-ACPKM-Master` (RFC 8645), `TLSTREE` and `KExp15`/`KImp15` (RFC 9189), the TLS 1.3 record protection (RFC 9367) and the
+  `KTREE` security association of the `*_MGM_KTREE` transforms (RFC 9227, RFC 9385), generic over Kuznyechik, Magma and, for
+  the RFC 8645 vectors, AES. `kerberos_camellia` (feature `kerberos-camellia`): `camellia128/256-cts-cmac` and
+  `cmac-camellia128/256` of RFC 6803 (string-to-key, `KDF-FEEDBACK-CMAC`, encryption, checksum, PRF).
+  Evidence: RFC 5831 sections 7.3.1 and 7.3.2 (and the K[1] erratum 2863); RFC 5933 (the DNSKEY and its key tag, the RRSIG
+  verified, the DS digest of type 3); RFC 9189 appendix A.1.1 (all 14 `TLSTREE` keys), A.1.2 (the Magma and Kuznyechik
+  `CTR_OMAC` records, across the section boundaries), A.1.3 (`KExp15`) and A.2.1 and A.2.2 (the CNT/IMIT records with meshing,
+  `KEG_28147`, `CPDivers`, `KExp28147`); RFC 8645 appendix A (AES-256 `CTR-ACPKM` and `OMAC-ACPKM-Master`, which RFC 8645
+  prints only for AES); RFC 9227 appendix A (all eight examples); RFC 9367 appendix A (both record examples, with the
+  `TLSTREE` keys at the section boundaries, and the little-endian `CertificateVerify` signature verified); RFC 9385
+  appendix A.1.1 (the 512-bit key exchange, the shared key, `SKEYSEED`, `prf+`, the `KTREE` keys and the protected
+  `IKE_AUTH` message); RFC 6803 section 10 (every string-to-key, key derivation, encryption and checksum sample).
+  Hand-made mutations of the new code are in `docs/notes/gost-symmetric.md`. Not verified: the RFC 4357 section 7
+  `CPDiversify` (no vector), the RFC 9189 and RFC 9367 records that the RFC prints only in part, and the rest of RFC 9385
+  appendix A (rekeying, scenario 2). `policy`: `Alg::Gost28147` and `HashId::Gost341194`; `Policy::FIPS` leaves both out
+  and the FIPS mode refuses all of it.
+
 - **GOST** (feature `streebog`, feature `gost3410`, both in `default` and `full`; owner rule of 2026-12-16). `streebog`: GOST
   R 34.11-2012, 256 and 512 bits, `Hash` (so `Hmac<Streebog256>` is `HMAC_GOSTR3411_2012_256`, and PBKDF2, the TLS PRF and IKEv2
   `prf+` work over it); every vector of RFC 6986 section 10 and the HMAC, TLS PRF and `prf+` vectors of RFC 7836 appendix B.

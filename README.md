@@ -69,8 +69,17 @@ specification). `docs/notes/ec-curves.md`.
 GOST (features `streebog` and `gost3410`): Streebog (GOST R 34.11-2012, RFC 6986) with HMAC, and GOST R 34.10-2012 and
 -2001 signatures (RFC 7091) over eight parameter sets, with the little-endian wire forms of RFC 9558, VKO, `KDF_TREE` and
 `KEG` (RFC 7836, RFC 9189) and the IKEv2 shared value (RFC 9385). Signing takes the caller's nonce; there is no
-deterministic mode. The hash is slow on purpose (no secret-indexed table). Kuznyechik, Magma, GOST R 34.11-94, the ASN.1
-forms and SM2, SM3 and SM4 are not built. `docs/notes/gost.md`.
+deterministic mode. The hash is slow on purpose (no secret-indexed table). The ASN.1 forms and SM2, SM3 and SM4 are not
+built. `docs/notes/gost.md`.
+
+GOST, the older generation and the protocols over the ciphers (round 9; features `gost28147`, `gost341194` and `gostsym`,
+in `default` and `full`): GOST 28147-89 (RFC 5830) with the S-boxes of RFC 4357 (the test set, CryptoPro A to D, the
+TC26 set Z and the two hash sets) as a `BlockCipher`, with CFB, CNT with the CryptoPro key meshing, the `CNT-IMIT` MAC and
+the CryptoPro key diversification and wrap; GOST R 34.11-94 (RFC 5831), so that DNSSEC algorithm 12 and DS digest type 3
+(RFC 5933) work end to end; and over Kuznyechik and Magma the `ACPKM` re-keying, `CTR-ACPKM`, `ACPKM-Master`,
+`OMAC-ACPKM-Master` (RFC 8645), `TLSTREE` (RFC 9189, RFC 9367), `KExp15`/`KImp15` (RFC 9189), the TLS 1.3 record
+protection (RFC 9367) and the `KTREE` of the IKEv2/ESP transforms (RFC 9227, RFC 9385). GOST 28147-89 and GOST R 34.11-94
+are legacy and are refused by `Policy::FIPS` and in the FIPS mode. `docs/notes/gost-symmetric.md`.
 
 SLH-DSA (feature `slhdsa`, which needs `sha2`, `sha3` and `hmac`): FIPS 205, all twelve parameter sets (SHA-2 and
 SHAKE, 128, 192 and 256, `s` and `f`), pure and pre-hash, hedged (caller-supplied randomness) and deterministic, strict

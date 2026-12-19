@@ -18,8 +18,8 @@ include = ["/src/**/*", "/README.md", "/LICENSE", "/Cargo.toml"]
 # `--all-features`: without the legacy features their tests are not built.
 [features]
 # SHA-1 and MD5 are legacy and never on by default (AGENTS.md invariant 9).
-default = ["sha2", "sha3", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "ctr", "camellia", "aria", "seed", "kuznyechik", "magma", "mgm", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "sp80056c", "pbes", "pkcs12", "slhdsa", "streebog", "gost3410"]
-full = ["sha1", "sha2", "sha3", "md5", "md4", "md2", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "des", "camellia", "aria", "seed", "rc2", "cast128", "rc5", "kuznyechik", "magma", "mgm", "ctr", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "bignum", "rsa", "ffdh", "dsa", "x25519", "ed25519", "ed448", "ecc", "ecc-p192", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "sp80056c", "pbes", "pkcs12", "kerberos", "ntlm", "rdpsec", "slhdsa", "streebog", "gost3410", "selftest"]
+default = ["sha2", "sha3", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "ctr", "camellia", "aria", "seed", "kuznyechik", "magma", "mgm", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "sp80056c", "pbes", "pkcs12", "slhdsa", "streebog", "gost3410", "gost28147", "gost341194", "gostsym"]
+full = ["sha1", "sha2", "sha3", "md5", "md4", "md2", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "des", "camellia", "aria", "seed", "rc2", "cast128", "rc5", "kuznyechik", "magma", "mgm", "ctr", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "bignum", "rsa", "ffdh", "dsa", "x25519", "ed25519", "ed448", "ecc", "ecc-p192", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "sp80056c", "pbes", "pkcs12", "kerberos", "kerberos-camellia", "ntlm", "rdpsec", "slhdsa", "streebog", "gost3410", "gost28147", "gost341194", "gostsym", "selftest"]
 sha1 = []
 sha2 = []
 sha3 = []
@@ -100,6 +100,14 @@ xmss = ["lms", "sha2", "sha3"]
 streebog = []
 # gost3410 takes the Weierstrass engine of `ecc` (`src/weier.rs`) and HMAC for the KDFs.
 gost3410 = ["ecc", "streebog", "hmac"]
+# GOST 28147-89 (RFC 5830, parameter sets of RFC 4357 and RFC 7836) with CNT, CFB, `gost28147IMIT`, the CryptoPro key
+# meshing and key wrap; and GOST R 34.11-94 (RFC 5831) on top of it. Neither is approved by FIPS; DNSSEC 12 and DS 3 and the
+# first-generation GOST TLS suites use them, so they are in `default` (as Streebog is).
+gost28147 = []
+gost341194 = ["gost28147"]
+# The symmetric GOST protocol pieces over Kuznyechik and Magma: ACPKM and CTR-ACPKM (RFC 8645), TLSTREE and KExp15 (RFC 9189),
+# the KTREE of RFC 9227 with MGM. Not approved by FIPS; the protocols that use them are in `default`, so it is too.
+gostsym = ["kuznyechik", "magma", "mgm", "cmac", "streebog", "hmac"]
 # SLH-DSA (FIPS 205): the SHA-2 sets need HMAC for PRF_msg.
 slhdsa = ["hmac", "sha2", "sha3"]
 # Round 8 (KDFs and Windows/Kerberos legacy): scrypt (RFC 7914) over PBKDF2-HMAC-SHA-256, Argon2 (RFC 9106) over BLAKE2b, CRC-32 (the one
@@ -112,6 +120,8 @@ sp80056c = ["kbkdf", "cshake", "cmac", "sha2"]
 pbes = ["pbkdf2", "sha2"]
 pkcs12 = ["hmac", "sha2"]
 kerberos = ["hmac", "sha1", "sha2", "md4", "md5", "aes", "des", "cts", "cmac", "pbkdf2"]
+# The Camellia types of RFC 6803 in `src/kerberos_camellia.rs`: legacy like `kerberos`, so in `full` only.
+kerberos-camellia = ["kerberos", "camellia"]
 ntlm = ["hmac", "md4", "md5", "des", "crc32"]
 rdpsec = ["sha1", "md5", "hmac"]
 # Known-answer self-tests of the enabled algorithms and a latched error state. Not on by default.
