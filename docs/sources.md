@@ -237,3 +237,27 @@ the Hasse bound, the Edwards-to-Weierstrass maps, and that `XchA` is `CryptoPro-
 CPDiversify, CTR-OMAC, CNT-IMIT). **Not built, because no text is served** (`gm_search` and `gm_info`, 2026-12-19: only
 unrelated automotive documents are in that corpus): SM2, SM3, SM4. The independent oracle (`tools/gost_oracle.py`) uses
 Python integers and `hashlib` only for its pseudorandom inputs; it is oracle data, not a source of any constant.
+
+## Symmetric modes and AEADs added 2026-12-19 (`ecb`, `cfb`, `ofb`, `xcbc`, `ocb`, `siv`, `gcm-siv`, `Gmac`)
+
+Read through `primarysource` on 2026-12-19. "Oracle" means Python `cryptography` 46.0.7 (OpenSSL 3.5.6) or `openssl enc`, used
+as a differential check only.
+
+| Document | Read | Used for |
+|---|---|---|
+| SP 800-38A | section 6.1 (ECB), 6.3 (CFB with segment 1, 8 and 128 bits), 6.4 (OFB), appendix F.1.1, F.1.3, F.1.5 (ECB), F.3.1 to F.3.6 and F.3.13 to F.3.14 (CFB), F.4.1 (OFB); the CFB1 text served after the first 11 ciphertext bits is garbled | `ecb`, `cfb`, `ofb`; the CFB1 values beyond the 11 bits read, the CFB8 values past the first six segments and the 192/256-bit CFB1/CFB8/OFB values are **oracle** (`docs/vectors.md`) |
+| SP 800-38D | section 5.2 (GMAC is GCM with the whole input as additional data) | `gcm::Gmac` |
+| RFC 4543 | sections 2 and 3.2 (GMAC; nonce is a 4-octet salt then the 8-octet IV) | `gcm::Gmac`, `gcm::gmac_nonce`. The RFC's test vectors point to the GCM specification appendix B, which is not served: **not read** |
+| RFC 3566 | section 4 (K1, K2, K3 from the constants 0x01.., 0x02.., 0x03..; K2 for a whole last block, K3 for a padded one), section 4.6 and test cases 1 to 7 | `xcbc` |
+| RFC 4434 | section 2 and its vectors (a key not of 16 octets is padded with zeros or replaced by the MAC of itself under the zero key) | `xcbc::prf128` |
+| RFC 7253 | sections 2 (`double`), 3.1 (the three AEAD sets), 3.2, 4.1 to 4.3 (L_*, L_$, L_i, Ktop, Stretch, Offset_0, HASH, tag), appendix A (16 sample tuples and the 128-iteration parameter-set outputs). The text has no patent statement; the patent position is **unverified** | `ocb` |
+| RFC 5297 | sections 2.4 (S2V), 2.5 to 2.7 (SIV-ENCRYPT, SIV-DECRYPT, bits 31 and 63 of the counter cleared), 3 (vector of at most 126 strings and the nonce), 6 (the IANA entries), 7, appendix A.1 and A.2 | `siv` |
+| RFC 8452 | sections 3 and appendix A (POLYVAL through GHASH), 4 (derived keys, 2^36 limits), 5, 6, 7 (the `dot` example), 8 (the worked example) and appendix C.3 (the counter-wrap vectors). Erratum 5854 touches appendix A text only | `gcmsiv` |
+| Wycheproof `c0cfeee` | `aes_siv_cmac_test.json` (442 cases), `aead_aes_siv_cmac_test.json` (900), `aes_gcm_siv_test.json` (202), and the existing `aes_gmac_test.json` through the named `Gmac` API | `tests/wycheproof_siv.rs` |
+
+Not built, and why. **AES-XTS**: SP 800-38E (read in full) approves XTS-AES as specified in IEEE Std 1619-2007, adds the
+2^20-block limit on a data unit and the swap convention for the last two blocks, and does not state the algorithm (tweak
+multiplication, the cipher-text-stealing order); IEEE 1619 is not served (`ieee802_*` finds nothing on it, no RFC describes it).
+The Wycheproof file `aes_xts_test.json` is therefore not vendored. **XChaCha20-Poly1305**: no RFC; `draft_search` returned
+no draft for it. **`chacha20-poly1305@openssh.com`**: the OpenSSH `PROTOCOL.chacha20poly1305` text is not served. **UMAC**
+(RFC 4418): not started; time ran out, nothing was left half-built.

@@ -168,3 +168,19 @@ The Wycheproof files `aes_ccm_test`, `aes_cmac_test`, `aes_kwp_test` and `aes_wr
 
 Wycheproof has no GOST file. The IKE vectors of RFC 9385 appendix A, the TLS 1.3 vectors of RFC 9367 and the DNSSEC example of
 RFC 5933 are not used (the last needs GOST R 34.11-94).
+
+## Vector sets added with the modes and AEADs of 2026-12-19
+
+| Set | File or place | Cases | Source |
+|---|---|---|---|
+| AES-ECB | `tests/modes_named.rs` | F.1.1, F.1.3, F.1.5 and a 70-block batch against block-at-a-time | SP 800-38A appendix F.1 |
+| AES-CFB 128, 8, 1 and OFB | `tests/modes_named.rs` | CFB128 and OFB with 128-bit keys, CFB8 first 6 segments and CFB1 first 11 bits | SP 800-38A appendix F.3, F.4 (read) |
+| the same, beyond what could be read | `tests/modes_named.rs` | CFB8 and CFB1 at 128, 192 and 256 bits, OFB and CFB128 at 192 and 256 bits | **Oracle, not published**: Python `cryptography` 46.0.7, `openssl enc -aes-N-cfb1` 3.5.6 |
+| GMAC | `tests/modes_named.rs`, `tests/wycheproof_siv.rs::aes_gmac_named_api` | differential against `Aes128Gcm` with empty plaintext; 414 Wycheproof cases (90 valid, 324 invalid) through `Gmac` | SP 800-38D 5.2; Wycheproof |
+| AES-XCBC-MAC-96, PRF-128 | `tests/modes_named.rs` | RFC 3566 test cases 1 to 7 at every split; the RFC 4434 vectors | RFC 3566 section 4.6; RFC 4434 section 2 |
+| AES-OCB3 | `tests/ocb.rs` | 16 sample tuples (appendix A), the 96-bit tag example, the nine parameter-set outputs of the 128-iteration test | RFC 7253 appendix A |
+| AES-SIV | `tests/siv.rs`, `tests/wycheproof_siv.rs` | RFC 5297 A.1 and A.2 (with S2V); Wycheproof 442 + 900 cases (valid 118 + 252, invalid 324 + 648) | RFC 5297; Wycheproof |
+| AES-GCM-SIV, POLYVAL | `tests/gcmsiv.rs`, `tests/wycheproof_siv.rs` | the section 7 `dot` example, the section 8 worked example, C.3 counter wrap; Wycheproof 202 cases (136 valid, 66 invalid) | RFC 8452; Wycheproof |
+
+The Wycheproof manifest (`tests/data/wycheproof/manifest/other.tsv`) moves `aes_siv_cmac_test`, `aead_aes_siv_cmac_test` and
+`aes_gcm_siv_test` from `excluded` to `run`; `aes_xts_test` and `aes_eax_test` stay excluded.

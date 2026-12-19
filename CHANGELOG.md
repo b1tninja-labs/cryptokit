@@ -29,6 +29,19 @@
   `Policy::CNSA2`); **the policy bit sets are now 64 bits wide** (`Alg` has more than 32 variants). `fips-mode`: four
   self-tests (SHA-2 and SHAKE, sign and verify) and a pair-wise test; `selftest::Test` gains four variants.
 
+- **Symmetric modes and AEADs added** (features `ecb`, `cfb`, `ofb`, `xcbc`, `ocb`, `siv`, `gcm-siv`, all in `default` and
+  `full`; GMAC is in `gcm`): `ecb`, `cfb` (segments of 1, 8 and 128 bits, bit-granular entry points) and `ofb` over any
+  `BlockCipher` (SP 800-38A); `gcm::Gmac` and `gmac_nonce` (SP 800-38D 5.2, RFC 4543); `xcbc` (AES-XCBC-MAC-96 and
+  AES-XCBC-PRF-128, RFC 3566 and RFC 4434); `ocb::{Ocb, AesOcb}` (RFC 7253, tags of 1 to 16 octets, nonces of 1 to 15);
+  `siv::{S2v, Siv, AesSivAead}` (RFC 5297, 256, 384 and 512-bit keys); `gcmsiv::{Polyval, AesGcmSiv}` (RFC 8452, POLYVAL on
+  the constant-time GHASH multiplier). `policy::Alg` gains ten variants and its set is now 64 bits wide; `Policy::FIPS`
+  refuses XCBC, OCB, SIV and GCM-SIV. `fips-mode` refuses those four, refuses GMAC generation under a caller's IV (as for
+  GCM) and runs ECB, CFB and OFB over AES on the AES self-tests. GCM already took tags of 4, 8 and 12 to 16 octets and any
+  IV length; the inventory row was stale. Wycheproof: `aes_siv_cmac`, `aead_aes_siv_cmac` and `aes_gcm_siv` are vendored
+  and run. **Not built:** AES-XTS (SP 800-38E does not state the algorithm and IEEE 1619 is not served),
+  XChaCha20-Poly1305 and `chacha20-poly1305@openssh.com` (no readable specification), UMAC. Mutation table and what was not
+  verified: `docs/notes/modes-aead.md`.
+
 - **Hashes and derivations protocols use** (owner rule of 2026-12-16, each its own feature, on by default except the legacy
   two): `md4` and `md2` (legacy, in `full` only; RFC 1320 and RFC 1319 with its erratum 555); `blake2` (RFC 7693,
   `Blake2b<NN>` and `Blake2s<NN>` for any output length, keyed, implementing `Hash`); `pbkdf2` (PBKDF2 over any `Hash`
@@ -142,3 +155,4 @@
 - The primitives of `tlskit` `3e0632a`, one feature each, with their unit tests, integration tests and vectors.
   `Error` carries no TLS alert; the TLS 1.2 CBC padding and the TLS HKDF labels stayed in `tlskit`.
 - Every Wycheproof file at `c0cfeee` run or listed with its reason, and a weekly drift check.
+

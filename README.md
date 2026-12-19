@@ -13,7 +13,7 @@ One feature per primitive. Everything except the legacy `sha1`, `md5` and `des` 
 only what you need with `default-features = false`.
 
 Block cipher modes are generic over `cryptokit::blockcipher::BlockCipher` (AES; with `des`, DES and Triple DES): `cbc`,
-`ctr`, `cmac`, `ccm`, `keywrap` (feature `kw`) and `cts`. DES is legacy and constant time by bitslicing (one pass costs 6 us for one block and 10 us for 64, see
+`ctr`, `cmac`, `ccm`, `keywrap` (feature `kw`) and `cts`; `ecb`, `cfb`, `ofb`, `xcbc`, `ocb`, `siv` and `gcm-siv` (OCB, SIV, GCM-SIV and XCBC are not approved; the FIPS mode refuses them), and `gcm::Gmac`. DES is legacy and constant time by bitslicing (one pass costs 6 us for one block and 10 us for 64, see
 `docs/notes/cipher.md`). RC4 is not built: its algorithm is in no source this project
 can read (`docs/notes/cipher.md`).
 

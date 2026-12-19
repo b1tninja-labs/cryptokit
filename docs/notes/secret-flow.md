@@ -33,6 +33,28 @@ bodies of the engines outside the sites above. There was no disassembly and no `
 code is the timing measurement of `docs/notes/constant-time.md`, which is one machine, one compiler, a few input
 classes, and cannot see cache-line effects of a table that fits in L1 (the harness was shown not to see one).
 
+## Round 8: the modes and AEADs added after the move (`ecb`, `cfb`, `ofb`, `xcbc`, `ocb`, `siv`, `gcmsiv`, `Gmac` in `gcm`)
+
+Read in full against the questions below (2026-12-19). What each branch site is:
+
+* `ecb`, `ofb`: loops and `?` over public lengths; no data-dependent test.
+* `cfb`: the segment `match` (public), the `decrypt` flag (public) and loops over the public bit count; the data bit is
+  shifted and exclusive-ored (`result << shift`), never tested.
+* `xcbc`: the whole-or-partial last block (a length), `Ordering` of the key length in `prf128` (a length); the masks
+  `K2`/`K3` are selected by that public length. `ct::eq` on the tag.
+* `ocb`: nonce length (public), `ntz(i)` of the public block counter, whole or partial last block (lengths), tag
+  length. Offsets, checksum, pad and hash sum are exclusive-or and AES only. `ct::eq` on the tag; on a mismatch the
+  buffer is re-encrypted (a branch on the verdict, which the caller learns anyway).
+* `siv`: `len(Sn) >= 128` selects the S2V ending (a length), string counts. `ct::eq` on `V`; on a mismatch CTR is
+  applied again.
+* `gcmsiv`: lengths and the batch count only; POLYVAL is the constant-time GHASH multiplier with a doubling that uses a
+  masked reduction (`0x87 & 0u128.wrapping_sub(msb)`). `ct::eq` on the tag; on a mismatch the keystream is applied again.
+* `gcm` `Gmac`: the FIPS-mode `restrict` calls and the policy checks.
+
+The new secret-holding types are in `tests/noleak.rs` (Debug and error cases, wipe verdicts) and each guard-count wipe is
+asserted in the unit tests of `src/xcbc.rs`. Not checked: the compiled code (no disassembly), and the timing of any of the
+new modes (they are not in `tests/timing.rs`).
+
 ## Findings
 
 R1 (the TLS 1.3 receiver) and R4 (engine residue) are about code that did not move.
@@ -733,6 +755,13 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/ccm.rs` | secret | 46 | 1 |
 | `src/chacha.rs` | secret | 28 | 1 |
 | `src/cmac.rs` | secret | 21 | 1 |
+| `src/cfb.rs` | secret | 13 | 0 |
+| `src/ecb.rs` | secret | 7 | 0 |
+| `src/gcmsiv.rs` | secret | 29 | 1 |
+| `src/ocb.rs` | secret | 35 | 1 |
+| `src/ofb.rs` | secret | 3 | 0 |
+| `src/siv.rs` | secret | 40 | 1 |
+| `src/xcbc.rs` | secret | 20 | 1 |
 | `src/cshake.rs` | secret | 17 | 1 |
 | `src/ct.rs` | secret | 13 | 0 |
 | `src/ctr.rs` | secret | 19 | 0 |
@@ -746,7 +775,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/error.rs` | public | - | 0 |
 | `src/ffdhe.rs` | secret | 34 | 1 |
 | `src/fips.rs` | public | - | 0 |
-| `src/gcm.rs` | secret | 35 | 1 |
+| `src/gcm.rs` | secret | 43 | 1 |
 | `src/gost3410.rs` | secret | 109 | 1 |
 | `src/gost3410_params.rs` | public | - | 0 |
 | `src/hash.rs` | secret | 6 | 1 |

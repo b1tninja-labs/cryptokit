@@ -2,7 +2,7 @@ file	status	reason
 a128cbc_hs256_test.json	excluded	JOSE composite AEAD, a construction the crate does not have; `cbc` and `hmac` are run on their own
 a192cbc_hs384_test.json	excluded	JOSE composite AEAD, a construction the crate does not have; `cbc` and `hmac` are run on their own
 a256cbc_hs512_test.json	excluded	JOSE composite AEAD, a construction the crate does not have; `cbc` and `hmac` are run on their own
-aead_aes_siv_cmac_test.json	excluded	the algorithm is not implemented
+aead_aes_siv_cmac_test.json	run	every case, tests/wycheproof_siv.rs::aead_aes_siv_cmac; 900 cases computed (the RFC 5116 form: associated data, then the nonce, then the plaintext)
 aegis128_test.json	excluded	the algorithm is not implemented
 aegis128L_test.json	excluded	the algorithm is not implemented
 aegis256_test.json	excluded	the algorithm is not implemented
@@ -29,9 +29,9 @@ aes_ff1_radix64_test.json	excluded	the algorithm is not implemented
 aes_ff1_radix65535_test.json	excluded	the algorithm is not implemented
 aes_ff1_radix65536_test.json	excluded	the algorithm is not implemented
 aes_ff1_radix85_test.json	excluded	the algorithm is not implemented
-aes_gcm_siv_test.json	excluded	the algorithm is not implemented
-aes_siv_cmac_test.json	excluded	the algorithm is not implemented
-aes_xts_test.json	excluded	the algorithm is not implemented
+aes_gcm_siv_test.json	run	every case, tests/wycheproof_siv.rs::aes_gcm_siv; 202 cases computed
+aes_siv_cmac_test.json	run	every case, tests/wycheproof_siv.rs::aes_siv_cmac; 442 cases computed (deterministic form, no nonce string)
+aes_xts_test.json	excluded	AES-XTS is not built: SP 800-38E only approves IEEE Std 1619-2007 and does not state the algorithm, and no served source states it (docs/notes/modes-aead.md)
 aria_cbc_pkcs5_test.json	excluded	the algorithm is not implemented
 aria_ccm_test.json	excluded	the algorithm is not implemented
 aria_cmac_test.json	excluded	the algorithm is not implemented

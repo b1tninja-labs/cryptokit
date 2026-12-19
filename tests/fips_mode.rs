@@ -1029,3 +1029,47 @@ fn streebog_and_gost3410_are_refused() {
         "a signature is only integers"
     );
 }
+
+/// The modes and AEADs of the OCB, SIV and XCBC family in the mode: OCB, AES-SIV, AES-GCM-SIV and AES-XCBC are not in any
+/// SP 800-38 part, so no key is made. GMAC is GCM without plaintext (SP 800-38D): it is checked, and a caller's IV is
+/// not accepted for generating, as for GCM. ECB, CFB and OFB (SP 800-38A) run over AES on the AES self-tests, as CBC and
+/// CTR do, and are refused over DES like every other mode.
+#[test]
+fn ocb_siv_gcm_siv_and_xcbc_are_refused_and_gmac_follows_gcm() {
+    use cryptokit::cfb::Segment;
+    let setup = enter();
+    refused(cryptokit::ocb::AesOcb::new(&KEY[..16], 16));
+    refused(cryptokit::siv::Siv::new(&KEY));
+    refused(cryptokit::siv::S2v::new(&KEY[..16]));
+    refused(cryptokit::siv::AesSivAead::new(&KEY));
+    refused(cryptokit::gcmsiv::AesGcmSiv::new(&KEY[..16]));
+    refused(cryptokit::xcbc::Xcbc::new(&KEY[..16]));
+    let g = cryptokit::gcm::Gmac::new(&KEY[..16]).unwrap();
+    refused(g.compute(&[0; 12], b"aad", &mut [0u8; 16]));
+    // a tag made before the mode would still be checked, but only a 128-bit one
+    refused(g.verify(&[0; 12], b"aad", &[0u8; 12]));
+    assert!(g.verify(&[0; 12], b"aad", &[0u8; 16]).is_err());
+    assert!(!matches!(
+        g.verify(&[0; 12], b"aad", &[0u8; 16]),
+        Err(Error::Fips(_))
+    ));
+    let aes = Aes::new(&KEY[..16]).unwrap();
+    let mut data = [3u8; 32];
+    cryptokit::ecb::encrypt_in_place(&aes, &mut data).unwrap();
+    cryptokit::ecb::decrypt_in_place(&aes, &mut data).unwrap();
+    cryptokit::cfb::encrypt_in_place(&aes, &[0; 16], &mut data, Segment::Block).unwrap();
+    cryptokit::cfb::decrypt_in_place(&aes, &[0; 16], &mut data, Segment::Octet).unwrap();
+    cryptokit::ofb::apply_in_place(&aes, &[0; 16], &mut data).unwrap();
+    refused(cryptokit::ecb::encrypt_in_place(&setup.tdes, &mut data));
+    refused(cryptokit::cfb::encrypt_in_place(
+        &setup.des,
+        &[0; 8],
+        &mut data,
+        Segment::Block,
+    ));
+    refused(cryptokit::ofb::apply_in_place(
+        &setup.tdes,
+        &[0; 8],
+        &mut data,
+    ));
+}

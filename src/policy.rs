@@ -47,7 +47,7 @@ macro_rules! bit_set {
                 let mut bits = 0u64;
                 let mut i = 0;
                 while i < items.len() {
-                    bits |= 1 << (items[i] as u32);
+                    bits |= 1u64 << (items[i] as u32);
                     i += 1;
                 }
                 Self(bits)
@@ -56,19 +56,19 @@ macro_rules! bit_set {
             /// Whether `item` is a member.
             #[must_use]
             pub const fn contains(self, item: $item) -> bool {
-                self.0 & (1 << (item as u32)) != 0
+                self.0 & (1u64 << (item as u32)) != 0
             }
 
             /// This set with `item` added.
             #[must_use]
             pub const fn with(self, item: $item) -> Self {
-                Self(self.0 | (1 << (item as u32)))
+                Self(self.0 | (1u64 << (item as u32)))
             }
 
             /// This set with `item` removed.
             #[must_use]
             pub const fn without(self, item: $item) -> Self {
-                Self(self.0 & !(1 << (item as u32)))
+                Self(self.0 & !(1u64 << (item as u32)))
             }
         }
     };
@@ -145,6 +145,22 @@ pub enum Alg {
     TripleDes,
     /// GOST R 34.10-2012 and GOST R 34.10-2001 signatures, and the VKO key agreement over them.
     Gost3410,
+    /// AES in ECB (SP 800-38A section 6.1): no chaining, equal blocks give equal ciphertext.
+    AesEcb,
+    /// AES in CFB (SP 800-38A section 6.3), segment sizes of 1, 8 and 128 bits.
+    AesCfb,
+    /// AES in OFB (SP 800-38A section 6.4).
+    AesOfb,
+    /// GMAC (SP 800-38D section 8.2, RFC 4543): GCM with no plaintext.
+    AesGmac,
+    /// AES-XCBC-MAC-96 and AES-XCBC-PRF-128 (RFC 3566, RFC 4434): not an approved MAC.
+    AesXcbc,
+    /// AES-OCB3 (RFC 7253): not approved.
+    AesOcb,
+    /// AES-SIV and AES-SIV-PRF (RFC 5297): not approved.
+    AesSiv,
+    /// AES-GCM-SIV (RFC 8452): not approved.
+    AesGcmSiv,
 }
 
 bit_set! {
@@ -447,7 +463,11 @@ impl Policy {
             .without(Alg::ChaCha20Poly1305)
             .without(Alg::Des)
             .without(Alg::TripleDes)
-            .without(Alg::Gost3410),
+            .without(Alg::Gost3410)
+            .without(Alg::AesXcbc)
+            .without(Alg::AesOcb)
+            .without(Alg::AesSiv)
+            .without(Alg::AesGcmSiv),
         sign_hashes: FIPS_SIGN_HASHES,
         verify_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
         mac_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),

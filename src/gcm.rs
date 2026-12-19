@@ -111,7 +111,7 @@ fn clmul(x: u64, y: &Operand) -> u128 {
 
 /// The hash subkey prepared as the three right operands of the Karatsuba split.
 #[derive(Clone, Copy, Default)]
-struct HKey {
+pub(crate) struct HKey {
     b0: Operand,
     b1: Operand,
     bm: Operand,
@@ -126,7 +126,7 @@ const fn halves(x: u128) -> (u64, u64) {
 impl HKey {
     /// Boxed, and filled in place, so that moving the cipher moves a pointer and leaves no copy of the hash
     /// subkey behind.
-    fn new(h: u128) -> Box<Self> {
+    pub(crate) fn new(h: u128) -> Box<Self> {
         let (b0, b1) = halves(h);
         let mut key = Box::<Self>::default();
         key.b0.set(b0);
@@ -135,7 +135,7 @@ impl HKey {
         key
     }
 
-    fn wipe(&mut self) {
+    pub(crate) fn wipe(&mut self) {
         self.b0.wipe();
         self.b1.wipe();
         self.bm.wipe();
@@ -145,7 +145,7 @@ impl HKey {
 /// Multiplication in GF(2^128) of a block `a` in the *reflected* representation (`u128::from_be_bytes` of the block,
 /// then `reverse_bits`, so that the coefficient of `x^i` is bit `i`) by the prepared hash subkey: a carry-less
 /// product, Karatsuba over 64-bit halves, and reduction modulo `x^128 + x^7 + x^2 + x + 1` (SP 800-38D section 6.3).
-fn gf_mul(a: u128, h: &HKey) -> u128 {
+pub(crate) fn gf_mul(a: u128, h: &HKey) -> u128 {
     let (a0, a1) = halves(a);
     let lo = clmul(a0, &h.b0);
     let hi = clmul(a1, &h.b1);
@@ -502,6 +502,113 @@ gcm_type!(
     32
 );
 
+/// GMAC (SP 800-38D section 5.2: "the resulting variant of GCM is called GMAC"; RFC 4543 section 2): GCM with a plaintext
+/// of zero length, so that the only output is the tag over the additional data. It is the `AUTH_AES_GMAC` of `IKEv2`
+/// and the `ENCR_NULL_AUTH_AES_GMAC` of ESP and AH (RFC 4543). The key is 16, 24 or 32 octets; the IV is any length from
+/// 1 octet (`IPsec` uses the 12 octets of [`gmac_nonce`]); the tag is any of [`TAG_LENS`].
+///
+/// The nonce must never repeat under one key (RFC 4543 section 2); this type cannot enforce it.
+pub struct Gmac(Gcm);
+
+impl core::fmt::Debug for Gmac {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Gmac{ key: <redacted> }")
+    }
+}
+
+/// The 12-octet nonce of RFC 4543 section 3.2: the 4-octet salt of the security association and the 8-octet IV of the
+/// packet.
+#[must_use]
+pub fn gmac_nonce(salt: &[u8; 4], iv: &[u8; 8]) -> [u8; 12] {
+    let mut nonce = [0u8; 12];
+    nonce[..4].copy_from_slice(salt);
+    nonce[4..].copy_from_slice(iv);
+    nonce
+}
+
+impl Gmac {
+    /// Builds the MAC from `key`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] unless `key` is 16, 24 or 32 octets.
+    pub fn new(key: &[u8]) -> Result<Self, Error> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::AES_ENCRYPT)?;
+        Gcm::new(key).map(Self)
+    }
+
+    /// Writes the tag over `aad` under `iv` to `tag`, which is any of [`TAG_LENS`] octets long.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] for an empty IV or a tag length not in [`TAG_LENS`]; [`Error::TooLong`] for an over-long
+    /// `aad`; [`Error::Fips`] in the FIPS mode, which does not let a caller choose the IV.
+    pub fn compute(&self, iv: &[u8], aad: &[u8], tag: &mut [u8]) -> Result<(), Error> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            false,
+            "FIPS mode: GMAC generation with a caller's IV is not approved (IG C.H)",
+        )?;
+        self.0.seal(iv, aad, &mut [], tag)
+    }
+
+    /// Checks `tag` over `aad` under `iv`, in constant time.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] when the tag does not match (or the lengths are wrong); [`Error::Fips`] in the FIPS mode when
+    /// the self-test fails or the tag is not 128 bits.
+    pub fn verify(&self, iv: &[u8], aad: &[u8], tag: &[u8]) -> Result<(), Error> {
+        #[cfg(feature = "fips-mode")]
+        crate::fips::require(crate::fips::needs::GCM_DECRYPT)?;
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            tag.len() == TAG_LEN,
+            "FIPS mode: a GMAC tag is 128 bits here",
+        )?;
+        self.0.open(iv, aad, &mut [], tag)
+    }
+
+    /// [`Gmac::compute`] after the rules of `policy`: GMAC allowed, the key at least `aes_min_key_len` and the tag at
+    /// least `aead_min_tag_len`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`Gmac::compute`].
+    pub fn compute_under_policy(
+        &self,
+        iv: &[u8],
+        aad: &[u8],
+        tag: &mut [u8],
+        policy: &crate::policy::Policy,
+    ) -> Result<(), Error> {
+        self.check_policy(tag.len(), policy)?;
+        self.compute(iv, aad, tag)
+    }
+
+    /// [`Gmac::verify`] after the rules of `policy`; see [`Gmac::compute_under_policy`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`Gmac::verify`].
+    pub fn verify_under_policy(
+        &self,
+        iv: &[u8],
+        aad: &[u8],
+        tag: &[u8],
+        policy: &crate::policy::Policy,
+    ) -> Result<(), Error> {
+        self.check_policy(tag.len(), policy)?;
+        self.verify(iv, aad, tag)
+    }
+
+    fn check_policy(&self, tag_len: usize, policy: &crate::policy::Policy) -> Result<(), Error> {
+        policy.check_alg(crate::policy::Alg::AesGmac)?;
+        policy.check_aes_key(self.0.aes.key_len())?;
+        policy.check_aead_tag(tag_len)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

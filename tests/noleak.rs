@@ -722,6 +722,55 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         "numeric limits and name sets chosen by the caller; no key material",
     ),
     (
+        "gcm.rs",
+        "Gmac",
+        Class::Secret,
+        "the AES key schedule and the GHASH subkey of a GMAC key",
+    ),
+    (
+        "xcbc.rs",
+        "Xcbc",
+        Class::Secret,
+        "the AES key K1 and the masks K2 and K3 derived from an XCBC key",
+    ),
+    (
+        "xcbc.rs",
+        "XcbcStream",
+        Class::Secret,
+        "the chaining value and the last block of the message so far",
+    ),
+    (
+        "ocb.rs",
+        "AesOcb",
+        Class::Secret,
+        "the AES key schedule and the offsets L_*, L_$ and L_i of an OCB key",
+    ),
+    (
+        "siv.rs",
+        "S2v",
+        Class::Secret,
+        "the CMAC key (cipher and subkeys) of S2V",
+    ),
+    (
+        "siv.rs",
+        "Siv",
+        Class::Secret,
+        "the S2V key and the CTR key of AES-SIV",
+    ),
+    ("siv.rs", "AesSivAead", Class::Secret, "an AES-SIV key"),
+    (
+        "gcmsiv.rs",
+        "AesGcmSiv",
+        Class::Secret,
+        "the key-generating key",
+    ),
+    (
+        "gcmsiv.rs",
+        "Polyval",
+        Class::Secret,
+        "the prepared message-authentication key and the accumulator",
+    ),
+    (
         "random.rs",
         "RandomError",
         Class::Public,
@@ -931,6 +980,46 @@ fn primitives(cov: &mut Coverage) {
     let pk: [u8; 32] = arr(4);
     assert_debug_clean("Poly1305", &Poly1305::new(&pk), &[("poly key", &pk)]);
     cov.hit("chacha.rs", "Poly1305");
+
+    {
+        // the named modes and AEADs added with the SIV and OCB family: none prints its key
+        let (g, x, o, s, a, sv, gs, pv);
+        g = cryptokit::gcm::Gmac::new(&k16).unwrap();
+        assert_debug_clean("Gmac", &g, &s16);
+        cov.hit("gcm.rs", "Gmac");
+        x = cryptokit::xcbc::Xcbc::new(&k16).unwrap();
+        assert_debug_clean("Xcbc", &x, &s16);
+        let mut stream = x.stream();
+        stream.update(&marked(50, 20));
+        assert_debug_clean("XcbcStream", &stream, &s16);
+        cov.hit("xcbc.rs", "Xcbc");
+        cov.hit("xcbc.rs", "XcbcStream");
+        o = cryptokit::ocb::AesOcb::new(&k16, 16).unwrap();
+        assert_debug_clean("AesOcb", &o, &s16);
+        cov.hit("ocb.rs", "AesOcb");
+        s = cryptokit::siv::S2v::new(&k16).unwrap();
+        assert_debug_clean("S2v", &s, &s16);
+        cov.hit("siv.rs", "S2v");
+        sv = cryptokit::siv::Siv::new(&k32).unwrap();
+        assert_debug_clean("Siv", &sv, &s32);
+        cov.hit("siv.rs", "Siv");
+        a = cryptokit::siv::AesSivAead::new(&k32).unwrap();
+        assert_debug_clean("AesSivAead", &a, &s32);
+        cov.hit("siv.rs", "AesSivAead");
+        gs = cryptokit::gcmsiv::AesGcmSiv::new(&k16).unwrap();
+        assert_debug_clean("AesGcmSiv", &gs, &s16);
+        cov.hit("gcmsiv.rs", "AesGcmSiv");
+        pv = cryptokit::gcmsiv::Polyval::new(&k16[..].try_into().unwrap());
+        assert_debug_clean("Polyval", &pv, &s16);
+        cov.hit("gcmsiv.rs", "Polyval");
+        // their errors name the rule, never the input
+        let e = cryptokit::siv::Siv::new(&k24).unwrap_err();
+        assert_error_clean("Siv::new", &e, &[("key24", &k24)]);
+        let e = cryptokit::ocb::AesOcb::new(&k24[..7], 16).unwrap_err();
+        assert_error_clean("AesOcb::new", &e, &[("key24", &k24)]);
+        let e = cryptokit::gcmsiv::AesGcmSiv::new(&k24).unwrap_err();
+        assert_error_clean("AesGcmSiv::new", &e, &[("key24", &k24)]);
+    }
 
     // Bad key lengths give a fixed-string error.
     let e = Aes::new(&k24[..7]).unwrap_err();
@@ -1415,6 +1504,15 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("cmac.rs", "Cmac", Via("ct.rs", "Secret")),
     ("cmac.rs", "CmacStream", Via("ct.rs", "Secret")),
     ("ctr.rs", "Ctr", Via("ct.rs", "Secret")),
+    ("gcm.rs", "Gmac", Via("gcm.rs", "Gcm")),
+    ("gcmsiv.rs", "AesGcmSiv", Via("aes.rs", "Aes")),
+    ("siv.rs", "Siv", Via("aes.rs", "Aes")),
+    ("siv.rs", "AesSivAead", ViaGeneric("aes.rs", "Aes")),
+    ("xcbc.rs", "Xcbc", Via("ct.rs", "Secret")),
+    ("xcbc.rs", "XcbcStream", Via("ct.rs", "Secret")),
+    ("ocb.rs", "AesOcb", ViaGeneric("ct.rs", "Secret")),
+    ("siv.rs", "S2v", ViaGeneric("ct.rs", "Secret")),
+    ("gcmsiv.rs", "Polyval", Own),
     ("des.rs", "Des", Via("ct.rs", "Secret")),
     ("des.rs", "TripleDes", Via("ct.rs", "Secret")),
     ("bignum.rs", "Uint", Own),

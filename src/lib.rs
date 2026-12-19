@@ -36,6 +36,8 @@ pub mod bp512r1;
 pub mod cbc;
 #[cfg(feature = "ccm")]
 pub mod ccm;
+#[cfg(feature = "cfb")]
+pub mod cfb;
 #[cfg(feature = "chacha")]
 pub mod chacha;
 #[cfg(feature = "cmac")]
@@ -53,6 +55,8 @@ pub mod des;
 pub mod dh;
 #[cfg(feature = "dsa")]
 pub mod dsa;
+#[cfg(feature = "ecb")]
+pub mod ecb;
 #[cfg(feature = "ecc")]
 pub mod ecdsa;
 #[cfg(feature = "ed25519")]
@@ -71,6 +75,8 @@ pub mod gost3410;
 #[cfg(feature = "gost3410")]
 #[rustfmt::skip]
 mod gost3410_params;
+#[cfg(feature = "gcm-siv")]
+pub mod gcmsiv;
 pub mod hash;
 #[cfg(feature = "hkdf")]
 pub mod hkdf;
@@ -105,6 +111,10 @@ pub mod modp;
     feature = "ed448"
 ))]
 mod mont;
+#[cfg(feature = "ocb")]
+pub mod ocb;
+#[cfg(feature = "ofb")]
+pub mod ofb;
 #[cfg(feature = "ecc-p192")]
 pub mod p192;
 #[cfg(feature = "ecc")]
@@ -131,6 +141,8 @@ pub mod sha1;
 pub mod sha2;
 #[cfg(feature = "sha3")]
 pub mod sha3;
+#[cfg(feature = "siv")]
+pub mod siv;
 #[cfg(feature = "slhdsa")]
 pub mod slhdsa;
 #[cfg(feature = "sshkdf")]
@@ -148,6 +160,8 @@ mod weier;
 pub mod x25519;
 #[cfg(feature = "x448")]
 pub mod x448;
+#[cfg(feature = "xcbc")]
+pub mod xcbc;
 #[cfg(feature = "xmss")]
 pub mod xmss;
 
