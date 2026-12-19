@@ -87,11 +87,26 @@ the table, the seed and the `Drop` fields, as for Ed25519.
 
 ## Miri
 
-`.github/workflows/assurance-miri.yml` runs in 16 jobs. Before Ed25519 and the last mutation tests were added it
-ran 308 tests and the doctest and left out 248; those counts have not been redone. In the first GitHub run (started
-by hand on `120cf83`, 2026-12-13) all 16 jobs passed; the longest took 121 minutes.
-Left out are mostly RSA, finite-field and curve arithmetic, the post-quantum and
-hash-based suites, the Wycheproof files and the `fips_mode` tests. Of the tests left out, 74 have been timed only on a
-loaded machine and may be practical. Two `robustness` tests fail under Miri on their own 20 second wall-clock limit.
+`.github/workflows/assurance-miri.yml` runs in 20 jobs. `cargo miri test --all-features -- --list` names 712 tests
+(148 in the library, 564 in the test targets) besides the doctests (2026-12-18). 38 of them are `ignore`d under Miri by
+the tests themselves (all six of `timing`, five library tests of the FIPS self-test, 14 of `constant_time`, and a few
+others); 402 run in the jobs, with the doctest run, and 272 are left out. The earlier header said 308 and 248; those
+counts predated Ed25519, Ed448, `policy` and the mutation tests, and the first GitHub run (started by hand on
+`120cf83`, 2026-12-13) had all 16 jobs pass, the longest in 121 minutes.
+
+A fourth pass on 2026-12-18 (6 processes at once, 15 minutes of CPU time per test) timed what no shard named. Passed:
+the ten `ed448` unit tests that multiply a point (45 to 721 seconds, lib-slow-4 and lib-slow-5), the five `ed25519` ones
+that the `lib` shard skips and that were in no shard (14 to 440 seconds, lib-slow-5), ten of the eleven `policy` tests
+(0 to 144 seconds, tests-slow-5), `pq` mlkem (298 seconds) and `wycheproof_hmac_hkdf` hmac (439 seconds), both of which
+read files (files-slow-2). Over 15 minutes, so left out: `differential_ed448`, all 19 of `fips_mode`, all 8 of
+`pk_speed`, all 3 of `wipe`, all 4 of `xmss_sign`, `pq` lms, mldsa and xmss, `wycheproof_hmac_hkdf` hkdf, the `policy`
+test `an_exponent_of_hundreds_of_bits_works_and_one_of_4096_bits_is_a_key`, and `ed448::tests::multiplication_agrees_with_repeated_addition`.
+The new library tests that are not slow (policy, the in-place finishers, the self-test) run in `lib` by `--skip`.
+The jobs added are estimated at 31, 34, 8 and 12 minutes of CPU, so under 70 minutes on a runner twice as slow; the
+length of `lib` and of the older jobs was not remeasured. The `public_key` tests ed25519, ed448, modp and rsa, and
+the tests the third pass left to be timed again, are still untimed.
+
+Left out are mostly RSA, finite-field and curve arithmetic, the post-quantum and hash-based suites, the Wycheproof
+files and the `fips_mode` tests. Two `robustness` tests fail under Miri on their own 20 second wall-clock limit.
 No undefined-behaviour report in any run.
 A new test target is not picked up until a shard names it.

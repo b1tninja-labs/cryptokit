@@ -4,8 +4,10 @@ name: assurance-miri
 # this runs the tests that finish under it and names what it leaves out. A Miri diagnostic or a test failure fails
 # the job.
 #
-# The lists were measured (nightly of 2026-12-12, on a 16-core machine, one process per test): 308 tests and the
-# doctest run, 248 are left out.
+# The lists were measured (nightly of 2026-12-12 and 2026-12-18, on a 32-core machine shared with other builds, one
+# process per test): `cargo miri test --all-features -- --list` names 712 tests (148 in the library, 564 in the test
+# targets) besides the doctests. 38 of them carry an `ignore` under Miri of their own (timing smoke tests, a process
+# start, lattice and public-key work); 402 run in the jobs below with the doctest run, and 272 are left out.
 #   - A first pass allowed 7 minutes per integration test and about 30 per library unit test, with 26 or more
 #     processes at once. A second gave 10 minutes, with 10 to 12 at once, to 117 of those it dropped and added
 #     15 of them.
@@ -17,14 +19,24 @@ name: assurance-miri
 #     suites, the Wycheproof files, and the library's operation-count, exhaustive-range and XMSS signing tests.
 #   - robustness::primitives_survive_hostile_input and robustness::public_key_code_survives_hostile_input FAIL under
 #     Miri on their own 20 second wall-clock limit per call (no Miri diagnostic).
-#   - The counts above predate Ed25519 and the mutants_ecdsa, mutants_macros and x_mod_n tests; the last three run
-#     (the longest test took 35 seconds).
-#   - They also predate mutants_ed25519 (in the mutants shard) and the four Ed25519 point tests of the lib shard,
-#     which run: the longest took 409 seconds, one process per test on a loaded machine (2026-12-13).
-#   - Ed448 (2026-12-16) is added the same way: mutants_ed448 runs, the eleven unit tests of `ed448` that multiply a
-#     point are skipped like the Ed25519 ones, and wycheproof_ed448 runs only its manifest test. They were NOT timed
-#     under Miri; differential_ed448 and the Ed448 test of public_key are left out like the other long suites.
-#   - The fips_mode target is left out: the first of its tests tried exceeded 15 minutes, and the rest were not timed.
+#   - A fourth pass (2026-12-18, 6 at once, 15 minutes of CPU time per test, MIRIFLAGS as in the shard that runs the
+#     test) timed the tests of the targets that no shard named and the library tests added since the third:
+#       passed, and are in: the ten `ed448` unit tests that multiply a point (45 to 721 seconds of CPU each, lib-slow-4
+#       and lib-slow-5; the rest of the library's new tests, 2 to 30 seconds, run in `lib`), the five `ed25519` ones
+#       the `lib` shard skips (14 to 440 seconds, lib-slow-5; they were in no shard), ten of the eleven `policy`
+#       tests (tests-slow-5; 0 to 144 seconds), `pq` mlkem (298 seconds) and `wycheproof_hmac_hkdf` hmac (439 seconds),
+#       both of which read files (files-slow-2).
+#       exceeded 15 minutes, and are left out: `differential_ed448` (1 test), `fips_mode` (all 19), `pk_speed` (all 8),
+#       `wipe` (all 3), `xmss_sign` (all 4), `pq` lms, mldsa and xmss, `wycheproof_hmac_hkdf` hkdf, the `policy` test
+#       an_exponent_of_hundreds_of_bits_works_and_one_of_4096_bits_is_a_key, and the `ed448` unit test
+#       multiplication_agrees_with_repeated_addition.
+#       ignored under Miri by the tests themselves, so nothing to run: all 6 of `timing`, and the library's
+#       selftest::fips_tests (three that start a process and one lattice test) and selftest::tests public-key test.
+#     Not timed in this pass and still left out: the `public_key` tests ed25519, ed448, modp and rsa, and the others
+#     the third pass left to be timed again.
+#   - Job lengths are the sum of the per-test CPU times; no job added in the fourth pass is expected to run longer
+#     than about 70 minutes on a runner twice as slow as that machine (lib-slow-4 31 minutes of CPU, lib-slow-5 34,
+#     tests-slow-5 8, files-slow-2 12). The length of `lib`, `files` and the older jobs was not remeasured.
 # A command that uses `--skip` picks up a new test of its target by itself; one that names its tests does not, and
 # a new test target must be added to a shard here.
 
@@ -67,6 +79,16 @@ jobs:
             miriflags: -Zmiri-strict-provenance
             run: |
               cargo +nightly miri test --all-features --lib -- --exact lms::tests::generate_allocates_the_level_seeds_once rsa::tests::decryption_wipes_the_decrypted_block xmss::tests::a_leaf_matches_the_tree_a_signature_commits_to xmss::tests::a_store_that_repeats_an_index_is_refused xmss::tests::refusals_and_redaction
+          # The Ed448 and Ed25519 unit tests that multiply a point, measured alone (2026-12-18): 14 to 721 seconds of CPU
+          # each.
+          - shard: lib-slow-4
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --lib -- --exact ed448::tests::a_key_of_mixed_order_is_accepted ed448::tests::an_r_with_a_component_of_small_order_verifies ed448::tests::verification_is_cofactored ed448::tests::dropping_the_key_and_signing_wipe_their_secrets ed448::tests::the_base_point_has_order_l ed448::tests::the_addition_is_complete_and_the_group_laws_hold
+          - shard: lib-slow-5
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --lib -- --exact ed448::tests::decoding_agrees_with_the_curve_equation ed448::tests::signing_performs_the_same_operations_for_every_secret ed448::tests::every_point_of_small_order_is_refused_as_a_key ed448::tests::the_torsion_group_is_cyclic_of_order_4 ed25519::tests::multiplication_agrees_with_repeated_addition ed25519::tests::signing_performs_the_same_operations_for_every_secret ed25519::tests::verification_is_cofactored ed25519::tests::dropping_the_key_and_signing_wipe_their_secrets ed25519::tests::the_base_point_has_order_l
           - shard: tests-1
             miriflags: -Zmiri-strict-provenance
             run: |
@@ -147,6 +169,10 @@ jobs:
               cargo +nightly miri test --all-features --test second_reader -- --exact ghash_polynomial_second_computation_matches_crate
               cargo +nightly miri test --all-features --test dh -- --exact tiny_groups_agree_with_the_definition_exhaustively
               cargo +nightly miri test --all-features --test dsa -- --exact a_tiny_group_agrees_with_the_definition_exhaustively
+          - shard: tests-slow-5
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test policy -- --exact --skip an_exponent_of_hundreds_of_bits_works_and_one_of_4096_bits_is_a_key
           # Tests written for mutation-run survivors; five of them are too slow here.
           - shard: mutants
             miriflags: -Zmiri-strict-provenance
@@ -177,6 +203,12 @@ jobs:
             run: |
               cargo +nightly miri test --all-features --test wycheproof_cipher -- --exact aes_cbc_pkcs5 aes_gcm aes_gmac
               cargo +nightly miri test --all-features --test public_key -- --exact ecdh
+          # Slow tests that read the repository's files, measured 2026-12-18.
+          - shard: files-slow-2
+            miriflags: -Zmiri-strict-provenance -Zmiri-disable-isolation
+            run: |
+              cargo +nightly miri test --all-features --test pq -- --exact mlkem
+              cargo +nightly miri test --all-features --test wycheproof_hmac_hkdf -- --exact hmac
     env:
       MIRIFLAGS: ${{ matrix.miriflags }}
     steps:
