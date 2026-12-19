@@ -38,6 +38,7 @@ octets.
   file and no `ecdh_sect163` or `ecdh_sect233` file. None of them is vendored and no local copy exists (searched
   `D:\code` and `D:\reference`). Fetching them is a download that needs the owner's permission, which this task did not have, so
   they are **not run**; `manifest/*.tsv` keeps them `excluded`. The evidence below is therefore an own oracle plus RFC vectors
+  (and, since 2026-12-19, a cross-check against OpenSSL 3.5.6: `docs/notes/crosscheck-pk.md`)
   and not the Wycheproof edge cases (invalid points of the sect curves, malformed signatures for secp256k1).
 
 ## secp256k1: where `G` comes from
@@ -208,6 +209,9 @@ masked shifts of an `N`-limb value.
 * SEC 1 is not served: the `02`/`03` compressed-point octet for binary curves (`2 + t`) is SEC 1's convention, not SP 800-186's;
   SP 800-186 D.2.2 defines only the bit `t`. The oracle's compressed forms use the same convention, so they do not check it
   independently; RFC 5480 2.2 names the octets `02` and `03` without defining the mapping for binary curves.
+  **Confirmed by OpenSSL 3.5.6 on 2026-12-19** (`tests/crosscheck_ec.rs`): `openssl pkey -ec_conv_form compressed` gives the
+  same octet as `to_sec1_compressed` for 8 keys on each of the 8 curves, with both `02` and `03` on every curve, and cryptokit
+  decompresses OpenSSL's points to OpenSSL's uncompressed ones. SEC 1 itself is still not read here.
 * The projective formulas are derived and tested, not taken from a source, so there is no reference to compare their
   operation counts with. The identity of `Z = 0` points under the select is covered by tests for the cases listed, not proved
   for all inputs.

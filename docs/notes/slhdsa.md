@@ -21,7 +21,13 @@ and signature (`(1 + k(1 + a) + h + d * len) * n`, 7,856 to 49,856 octets). **Th
   pure hedged with a context, and pre-hash SHA-256 hedged. The Rust code reproduces all 72 bit for bit
   (`the_oracle_table_is_reproduced_bit_for_bit`). The oracle derives `PK.root` of the RFC 9909 key and verifies the certificate
   signature, which ties it to a published vector for one set.
-* **The limit.** The oracle and the Rust code were written by the same author from the same reading of the same text. Agreement
+* **A second implementation (2026-12-19).** `tests/crosscheck_slhdsa.rs` reads `tests/data/ossl_slhdsa.tsv`, made by OpenSSL
+  3.5.6 (`tests/data/ossl_slhdsa_oracle.py`): for every one of the twelve sets, four signatures from a seed (deterministic, with a
+  context, hedged with a given `opt_rand`, and `M'` handed to Algorithm 19) are reproduced bit for bit and the public keys are
+  equal, and one whole signature per set verifies here. The other direction (cryptokit signs, OpenSSL verifies, 48 signatures) is
+  recorded in `docs/notes/crosscheck-pk.md`. No disagreement. HashSLH-DSA is not in OpenSSL 3.5 and stays on the own oracle.
+  The paragraph below was written before this and is kept as the account of the own oracle.
+* **The limit of the own oracle.** The oracle and the Rust code were written by the same author from the same reading of the same text. Agreement
   rules out transcription and optimisation errors; it does not rule out a misreading shared by both. For eleven of the twelve
   sets there is no vector from anyone else. The glyphs of the math in the served FIPS 205 text are garbled (the algorithm
   structure, Table 2 and section 11 were legible), so the oracle's formulas for `m`, `len2` and the masks were checked

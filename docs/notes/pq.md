@@ -36,6 +36,9 @@ an ML-KEM seed that is not 64 octets (`generate_from_seed`) and an ML-DSA seed t
 - `openssl_agrees_on_keys_and_signatures_in_both_directions` is `#[ignore]`d; it needs OpenSSL outputs in
   `CRYPTOKIT_MLDSA_INTEROP_DIR`. In tlskit it passed without doing anything when the variable was unset.
 - The unreduced ACVP ML-DSA run (`CRYPTOKIT_ACVP_FULL`).
+- The OpenSSL interop that the ignored test above stands for is replaced since 2026-12-19 by `tests/crosscheck_pq.rs` (a checked-in
+  table from OpenSSL 3.5.6, runs in `cargo test`) and `tests/data/ossl_pq_oracle.py back` (cryptokit -> OpenSSL), for ML-KEM and
+  ML-DSA: `docs/notes/crosscheck-pk.md`.
 - Three stubs carried as `#[ignore]`d: a file-backed state store, LMS trees of height 25, outside XMSS signatures
   beyond the two of RFC 9802.
 - Debug builds are slow where trees are built: `tests/pq.rs::xmss` takes about 90 s and `tests/xmss_sign.rs` 70 s.

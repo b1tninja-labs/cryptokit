@@ -61,7 +61,10 @@ No NIST ACVP SLH-DSA file is vendored and none is served by `primarysource`; FIP
 
 The oracle is a plain transcription of FIPS 205 into Python on `hashlib` and `hmac`, written by the same author from the same
 text: it checks the Rust code against a second reading, not the reading against NIST. It was cross-checked with RFC 9909 (its
-derived `PK.root` and its verification of the certificate signature match). **The other eleven sets rest on the oracle alone.**
+derived `PK.root` and its verification of the certificate signature match). ~~The other eleven sets rest on the oracle alone.~~ Since
+2026-12-19 all twelve sets are also cross-checked against OpenSSL 3.5.6, a second implementation by another author, in both
+directions (`tests/crosscheck_slhdsa.rs`, `tests/data/ossl_slhdsa.tsv`; section "OpenSSL 3.5.6 cross-checks" below,
+`docs/notes/crosscheck-pk.md`). Still no NIST ACVP value.
 
 ## The related work
 
@@ -253,15 +256,15 @@ Wycheproof has no GOST or Camellia-Kerberos file.
 
 | OpenPGP composite KEM (ML-KEM-768+X25519, ML-KEM-1024+X448) | `tests/hybrid_rfc9980.rs`, `tests/data/rfc9980/` | 2 samples | RFC 9980 appendices A.3 and A.4: secret subkey, public key re-derived, PKESK decapsulated, `mlkemKeyShare`, `ecdhKeyShare`, KEK and session key as printed (extracted from the RFC text by script) |
 | OpenPGP composite signature (ML-DSA-65+Ed25519, ML-DSA-87+Ed448) | `tests/composite_rfc9980.rs`, `tests/data/rfc9980/` | 2 keys, 2 detached signatures | RFC 9980 appendices A.3 and A.4: the signatures verify, the secret keys expand to the published public keys |
-| TLS hybrid groups, SSH hybrid methods | `tests/hybrid.rs` | per group and method | **No published vector exists** (RFC 10024 has none; RFC 10042 has none). Recomputed from this crate's own ML-KEM, X25519, P-256, P-384 and hashes with a scripted random source: self-consistency only, not independent |
+| TLS hybrid groups, SSH hybrid methods | `tests/hybrid.rs` | per group and method | **No published vector exists** (RFC 10024 has none; RFC 10042 has none). Recomputed from this crate's own ML-KEM, X25519, P-256, P-384 and hashes with a scripted random source: self-consistency only, not independent. **The three TLS groups are now also checked against OpenSSL 3.5.6** by loopback handshakes in both roles (`tests/data/ossl_hybrid_oracle.py`, run by hand; shares, order of the halves and the secret layout confirmed through the TLS 1.3 key schedule and OpenSSL's key log: `docs/notes/crosscheck-pk.md`). The SSH methods remain self-consistency only |
 
 ## secp256k1 and the binary-field curves (2026-12-19)
 
 | File | What | Source |
 |---|---|---|
 | `tests/data/rfc6979_ecdsa_binary.tsv` | the 80 ECDSA vectors of RFC 6979 appendix A.2.9 to A.2.12 and A.2.14 to A.2.17 (K-233, K-283, K-409, K-571, B-233, B-283, B-409, B-571; SHA-1 to SHA-512 x "sample", "test"), and one `q` row per curve | copied by script (`rfc6979_binary_extract.py`) from the RFC text of the local mirror; K-163 and B-163 (A.2.8, A.2.13) are not copied because their curves are not built |
-| `tests/data/binary_curves_oracle.tsv` | per curve: 1 `param` row, 14 scalar multiples (both SEC1 forms), 3 low-order points (`lowpoint`), 4 ECDH, 4 ECDSA with a given nonce | **our own oracle**, not a published vector: `binary_oracle.py` is a big-integer GF(2^m) and curve implementation written from the definition (SP 800-186 3.3 and A.2.1), with the parameters transcribed from SP 800-186 |
-| `tests/data/secp256k1_oracle.tsv` | `param`, 28 scalar multiples, 35 ECDH and 35 ECDSA signatures with a given nonce | **our own oracle** (`secp256k1_oracle.py`, same layout as `ec_curves_oracle.tsv`); `G` from `secp256k1_derive_g.py` (RFC 9380, RFC 9591) |
+| `tests/data/binary_curves_oracle.tsv` | per curve: 1 `param` row, 14 scalar multiples (both SEC1 forms), 3 low-order points (`lowpoint`), 4 ECDH, 4 ECDSA with a given nonce | **our own oracle** (also cross-checked against OpenSSL 3.5.6 since 2026-12-19, `tests/crosscheck_ec.rs`, including the `02`/`03` octet), not a published vector: `binary_oracle.py` is a big-integer GF(2^m) and curve implementation written from the definition (SP 800-186 3.3 and A.2.1), with the parameters transcribed from SP 800-186 |
+| `tests/data/secp256k1_oracle.tsv` | `param`, 28 scalar multiples, 35 ECDH and 35 ECDSA signatures with a given nonce | **our own oracle** (also cross-checked against OpenSSL 3.5.6, `tests/crosscheck_ec.rs`) (`secp256k1_oracle.py`, same layout as `ec_curves_oracle.tsv`); `G` from `secp256k1_derive_g.py` (RFC 9380, RFC 9591) |
 | RFC 9591 appendix E.5 | five (scalar, compressed point) pairs, held in `tests/ec_curves.rs` | the independent check of `G`: the crate's public key of each scalar is the RFC's point |
 | Project Wycheproof `ecdh_secp256k1*`, `ecdsa_secp256k1_*`, `ecdh_sect283k1` to `ecdh_sect571r1` | **not vendored, not run**: they are in the pin (`UPSTREAM.tsv`) but no copy was available offline, and fetching needs the owner's permission. `manifest/*.tsv` keeps them `excluded` | C2SP/wycheproof `c0cfeee` |
 
@@ -303,3 +306,20 @@ with a PRK shorter than the hash output, which this crate refuses, RFC 5869 2.3)
 | `tests/data/ossl_sym_kdf.tsv` | 1 158 | PBKDF2, HKDF (three modes), TLS 1.0 and 1.2 PRF, SP 800-56C one-step (hash, HMAC, KMAC), SP 800-108 (counter and feedback; HMAC and CMAC), SSH KDF, Kerberos DR and RFC 6803 KDF-FEEDBACK-CMAC, scrypt, Argon2d/i/id, PKCS #12 KDF | `crosscheck_sym::kdfs` |
 | `tests/data/ossl_sym_ntlm.tsv` | 226 | NT hash, NTOWFv2, LM hash, `des_7`, `desl` | `crosscheck_sym::ntlm_pieces_match_openssl` |
 | `tests/data/ossl_sym_crc.tsv` | 89 | CRC-32 against `zlib.crc32` (not OpenSSL) | `crosscheck_sym::crc32_matches_zlib_and_streams` |
+
+## OpenSSL 3.5.6 cross-checks (2026-12-19)
+
+ORACLE data, not published vectors and not a source of constants: made by the scripts `tests/data/ossl_*_oracle.py` with the
+`openssl` 3.5.6 command line and the Python `cryptography` 46.0.7 package that links it; the Rust tests read only the `.tsv`
+files and need no OpenSSL. Each table is checked in the direction OpenSSL -> cryptokit by a normal test; the direction cryptokit
+-> OpenSSL is run by hand (`tests/crosscheck_emit.rs`, `... back`). Results, cases and commands: `docs/notes/crosscheck-pk.md`.
+
+| File | Test | Covers | Evidence |
+|---|---|---|---|
+| `ossl_slhdsa.tsv` | `tests/crosscheck_slhdsa.rs` | 12 parameter sets x 4 signatures (48), 12 whole signatures | cross-checked against OpenSSL 3.5.6 |
+| `ossl_mlkem.tsv`, `ossl_mldsa.tsv` | `tests/crosscheck_pq.rs` | ML-KEM-512/768/1024 (9 keys, encaps, decaps, implicit rejection); ML-DSA-44/65/87 (6 keys, 24 signatures: det, hedged, `M'`, `mu`) | cross-checked against OpenSSL 3.5.6 (in addition to ACVP) |
+| `ossl_ec.tsv` | `tests/crosscheck_ec.rs` | 19 curves: P-192/224/256/384/521, secp256k1, brainpoolP224r1 to P512r1, K/B-233/283/409/571: 152 keys with both SEC1 forms, 380 ECDSA signatures, 57 ECDH | cross-checked against OpenSSL 3.5.6; the binary-curve `02`/`03` octet is OpenSSL's |
+| `ossl_dsa.tsv`, `ossl_dh.tsv` | `tests/crosscheck_ff.rs` | DSA 1024/160, 2048/224, 2048/256, 3072/256 (80 signatures); DH over 14 named groups (RFC 3526, RFC 5114, RFC 7919) | cross-checked against OpenSSL 3.5.6 |
+| `ossl_rsa.tsv` | `tests/crosscheck_rsa.rs` | 2 keys (3072 bits, 2048 bits with `e` = 17), PSS 162, OAEP 100, v1.5 signatures 22, v1.5 encryptions 6 | cross-checked against OpenSSL 3.5.6 |
+| `ossl_ed.tsv`, `ossl_x.tsv` | `tests/crosscheck_ed.rs` | Ed25519, Ed25519ctx, Ed25519ph, Ed448, Ed448ph (48 signatures); X25519, X448 (12 pairs) | cross-checked against OpenSSL 3.5.6 |
+| (no file) | `tests/data/ossl_hybrid_oracle.py` | TLS hybrid groups, 6 loopback handshakes | cross-checked against OpenSSL 3.5.6 |

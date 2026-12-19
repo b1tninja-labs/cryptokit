@@ -414,7 +414,7 @@ curve, `[n]G` the identity, decimal and hex `n` equal) and, for `n`, against the
 | RFC 5480 | section 2.2 (ECPoint forms `04`, `02`, `03`; hybrid forms not used) | the SEC1 forms accepted |
 | RFC 5656 | section 10.2 (SSH names `nistk233`, `nistb233`, `nistk283`, `nistk409`, `nistb409`, `nistt571`) | which binary curves SSH names; sect283r1 and sect571r1 are not in that table |
 | RFC 4492, RFC 8422 | appendix A (equivalence of the NIST, SEC 2 and X9.62 names) | the curve names in `docs/notes/ec-binary.md` |
-| SEC 1 | not served | the `02`/`03` octet mapping for binary curves (`2 + t`) is SEC 1's and is **unverified** here; the compression bit `t` itself is SP 800-186 D.2.2 |
+| SEC 1 | not served | the `02`/`03` octet mapping for binary curves (`2 + t`) is SEC 1's and is not read here; it is **confirmed against OpenSSL 3.5.6** (`-ec_conv_form compressed`, `tests/crosscheck_ec.rs`, 2026-12-19: test data, not a specification); the compression bit `t` itself is SP 800-186 D.2.2 |
 | FIPS 186-4 | not served | K-163, B-163, sect193 and sect239 are not built |
 | Lopez and Dahab, "Improved algorithms for elliptic curve arithmetic in GF(2^n)" | **not served, not read**; the projective formulas in `gf2m` were derived from the affine law of SP 800-186 A.2.1 and are proved against an affine implementation of that law in `src/gf2m.rs`'s tests | `gf2m` |
 
@@ -478,3 +478,12 @@ No test vector is new: the fuzz targets reuse the fixtures already cited (`tests
 
 The timing harness and the structural scan take no layout, constant or vector from a specification. The ratio of curve order to
 2^bits quoted in the notes (0.55 to 0.83) was computed from the orders already in the code, not read from a document.
+
+## OpenSSL cross-check (2026-12-19)
+
+Not a source: no constant, layout or algorithm in `src/` comes from OpenSSL. `OpenSSL 3.5.6 7 Apr 2026` and Python `cryptography`
+46.0.7 produced labelled test data (`tests/data/ossl_*.tsv`) and checked cryptokit's output; the parameters, sizes and layouts
+tested were read from the documents already listed above (FIPS 203, 204, 205, SP 800-186, RFC 8017, RFC 8032, RFC 7748, RFC 5114,
+RFC 3526, RFC 7919, RFC 10024, RFC 8446 section 7.1 for the key schedule the hybrid check recomputes, which was checked against a
+plain X25519 handshake). Where OpenSSL's `genpkey -genparam` named groups were compared with `modp`/`ffdhe`, the equality is the
+check, not a source. See `docs/notes/crosscheck-pk.md`.

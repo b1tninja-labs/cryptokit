@@ -7,7 +7,7 @@ is cited in `docs/sources.md`; nothing here is from memory.
 
 | What | Source | Evidence class |
 |---|---|---|
-| TLS 1.3 groups `X25519MLKEM768` (4588), `SecP256r1MLKEM768` (4587), `SecP384r1MLKEM1024` (4589): client and server shares, order of the halves, shared secret | RFC 10024 | **Self-consistency only.** The RFC has no test vector; `tests/hybrid.rs` recomputes the shares and the secret from this crate's own ML-KEM, X25519, P-256 and P-384 with a scripted random source. It would not notice a misreading shared by both the code and the test. |
+| TLS 1.3 groups `X25519MLKEM768` (4588), `SecP256r1MLKEM768` (4587), `SecP384r1MLKEM1024` (4589): client and server shares, order of the halves, shared secret | RFC 10024 | **Independent for the three TLS groups since 2026-12-19: cross-checked against OpenSSL 3.5.6** (`tests/data/ossl_hybrid_oracle.py`, loopback handshakes in both roles, shares, order and secret confirmed through the TLS 1.3 key schedule and OpenSSL's key log; `docs/notes/crosscheck-pk.md`). Before that: self-consistency only. The RFC has no test vector; `tests/hybrid.rs` recomputes the shares and the secret from this crate's own ML-KEM, X25519, P-256 and P-384 with a scripted random source. It would not notice a misreading shared by both the code and the test. |
 | SSH `mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `mlkem1024nistp384-sha384`: `C_INIT`, `S_REPLY`, `K = HASH(K_PQ \|\| K_CL)`, the exchange hash, compressed NIST points accepted, lengths checked first | RFC 10042 | **Self-consistency only** (no vector in the RFC; errata 9159 and 9160 read and not material). |
 | OpenPGP composite KEMs ML-KEM-768+X25519 (algorithm 35) and ML-KEM-1024+X448 (36): key formats (ECDH secret, 64-octet ML-KEM seed), `multiKeyCombine`, encapsulation, decapsulation | RFC 9980 section 4 | **Independent**: the sample secret subkeys and PKESKs of appendices A.3 and A.4 decapsulate to the printed `mlkemKeyShare`, `ecdhKeyShare`, KEK and session key. The encapsulation side is self-consistency (round trip). |
 | OpenPGP composite signatures ML-DSA-65+Ed25519 (30) and ML-DSA-87+Ed448 (31) | RFC 9980 section 5 | **Independent**: the A.3 and A.4 detached signatures verify, the secret keys expand to the published public keys. Our own signatures are checked by round trip and by the EdDSA half being equal to the RFC's (deterministic). |
@@ -80,7 +80,8 @@ none equivalent; one survived the first run.
 
 ## Not verified
 
-* The TLS and SSH layouts against any independent implementation or vector (none published, none served).
+* The SSH layouts against any independent implementation or vector (none published, none served; OpenSSL has no SSH). The TLS
+  layouts were checked against OpenSSL 3.5.6 on 2026-12-19 (`docs/notes/crosscheck-pk.md`).
 * Constant-time behaviour: reviewed against the secret-flow questions only (`docs/notes/secret-flow.md` rows), not measured. The
   ML-KEM, X25519, X448, P-256, P-384, ML-DSA and EdDSA parts are the existing modules, unchanged.
 * The composite signature hedging: ML-DSA signs with caller-supplied randomness (RFC 9980 asks for the hedged variant).
