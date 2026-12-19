@@ -323,3 +323,16 @@ files and need no OpenSSL. Each table is checked in the direction OpenSSL -> cry
 | `ossl_rsa.tsv` | `tests/crosscheck_rsa.rs` | 2 keys (3072 bits, 2048 bits with `e` = 17), PSS 162, OAEP 100, v1.5 signatures 22, v1.5 encryptions 6 | cross-checked against OpenSSL 3.5.6 |
 | `ossl_ed.tsv`, `ossl_x.tsv` | `tests/crosscheck_ed.rs` | Ed25519, Ed25519ctx, Ed25519ph, Ed448, Ed448ph (48 signatures); X25519, X448 (12 pairs) | cross-checked against OpenSSL 3.5.6 |
 | (no file) | `tests/data/ossl_hybrid_oracle.py` | TLS hybrid groups, 6 loopback handshakes | cross-checked against OpenSSL 3.5.6 |
+
+## RDP licensing, the RDP RSA, PKINIT and CredSSP (round 12)
+
+| Primitive | Where | Count | Source |
+|---|---|---|---|
+| PKINIT `octetstring2key` | `tests/pkinit.rs` | 4 | RFC 4556 appendix B (published) |
+| PKINIT reply key from DH secret and nonces, AES and des3 seed lengths | `tests/pkinit.rs` | 3 | oracle (Python `hashlib`), labelled |
+| RDP proprietary certificate signature | `tests/rdpsec_rsa.rs` | 1 verification and 1 exact re-signature | MS-RDPBCGR 4.1.4 with the 5.3.3.1.1 key (published) |
+| RDP 4.8 and 4.9 sample keys | `tests/rdpsec_rsa.rs` | 2 | keys and inputs from MS-RDPBCGR 4.8 and 4.9, outputs from an independent integer implementation (oracle, labelled) |
+| 512-bit key generated, signed, verified, exchanged | `tests/rdpsec_rsa.rs` | 4 keys | round trip |
+| RDP licensing keys, MAC, RC4 | `tests/rdplic.rs` | 3 and 2 | inputs from MS-RDPELE 4.1 and 4.2, outputs oracle (the 4.4 and 4.5 dumps do not reproduce; see `docs/sources.md`) |
+| CredSSP binding hashes | `tests/credssp.rs` | 2 | inputs: the 270-octet `RSAPublicKey` of MS-RDPELE 4.1 and a counting nonce; outputs oracle and recomputed with `sha2::sha256` |
+| FIPS chain and Security Exchange | `tests/rdp_support.rs` | 2 | composition of the pieces above |

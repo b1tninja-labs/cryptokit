@@ -330,3 +330,15 @@ pub fn prf(enctype: CamelliaEnctype, key: &Key, input: &[u8]) -> Result<[u8; 16]
     let kp = kdf_feedback_cmac(key, b"prf", enctype.key_bits())?;
     cmac_of(kp.as_bytes(), &[input])
 }
+
+/// `octetstring2key (x)` of RFC 4556 section 3.2.3.1 for a Camellia AS reply key: the first `key_len` octets of
+/// `SHA1 (0x00 | x) | SHA1 (0x01 | x) | ...` (the key-generation seed length is the key size and `random-to-key` the
+/// identity, RFC 6803 section 6). See [`crate::kerberos::octetstring2key`].
+///
+/// # Errors
+///
+/// [`Error::Fips`] in the FIPS mode.
+pub fn octetstring2key(x: &[u8], enctype: CamelliaEnctype) -> Result<Key, Error> {
+    gate()?;
+    crate::kerberos::octetstring2key_seed(x, enctype.key_len())
+}

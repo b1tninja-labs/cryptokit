@@ -136,7 +136,7 @@ fn the_legacy_features_are_never_in_default() {
     let features = manifest_features();
     for legacy in [
         "sha1", "md5", "md4", "md2", "des", "rc2", "cast128", "rc5", "dsa", "ecc-p192", "kerberos",
-        "ntlm", "rdpsec",
+        "ntlm", "rdpsec", "rdplic",
     ] {
         assert!(
             !features["default"].iter().any(|f| f == legacy),

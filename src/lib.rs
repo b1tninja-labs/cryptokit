@@ -137,7 +137,9 @@
 //! | `kerberos` | full only | `hmac`, `sha1`, `sha2`, `md4`, `md5`, `aes`, `des`, `cts`, `cmac`, `pbkdf2` | `kerberos` | refused | ct | Kerberos encryption and checksum types (RFC 3961 and following, RFC 4757); legacy |
 //! | `kerberos-camellia` | full only | `kerberos`, `camellia` | `kerberos_camellia` | refused | ct | Kerberos Camellia types (RFC 6803); legacy |
 //! | `ntlm` | full only | `hmac`, `md4`, `md5`, `des`, `crc32` | `ntlm` | inherits from md4 and md5 (refused) | ct | NTLM (MS-NLMP) keys and signing; legacy |
-//! | `rdpsec` | full only | `sha1`, `md5`, `hmac` | `rdpsec` | refused | ct | RDP Standard Security (MS-RDPBCGR 5.3); legacy |
+//! | `rdpsec` | full only | `sha1`, `md5`, `hmac` | `rdpsec` | refused | ct | RDP Standard Security (MS-RDPBCGR 5.3) and the RSA of the RDP exchange (5.3.3.1.2, 5.3.4.1); legacy |
+//! | `rdplic` | full only | `rdpsec` | `rdplic` | refused | ct | RDP licensing key schedule, MAC and RC4 wrapper (MS-RDPELE 5.1); legacy |
+//! | `credssp` | default, full | `sha2` | `credssp` | not gated (SHA-256 over public values, an approved hash) | ct | CredSSP public-key binding hashes and the version 2 to 4 echo (MS-CSSP 3.1.5) |
 //! | `selftest` | full only | - | `selftest` | not applicable | not applicable | Known-answer self-tests and a latched error state |
 //! | `fips-mode` | neither | `selftest` | `fips` | not applicable | not applicable | An opt-in mode that gates on the self-tests; not FIPS validated |
 //! <!-- feature-matrix:end -->
@@ -241,6 +243,8 @@ pub mod gostsym;
 #[cfg(feature = "gost3410")]
 #[rustfmt::skip]
 mod gost3410_params;
+#[cfg(feature = "credssp")]
+pub mod credssp;
 #[cfg(feature = "ecc-binary")]
 mod ecdsa_binary;
 #[cfg(feature = "gcm-siv")]
@@ -323,6 +327,8 @@ pub mod random;
 pub mod rc2;
 #[cfg(feature = "rc5")]
 pub mod rc5;
+#[cfg(feature = "rdplic")]
+pub mod rdplic;
 #[cfg(feature = "rdpsec")]
 pub mod rdpsec;
 #[cfg(feature = "rsa")]
@@ -385,7 +391,12 @@ pub mod ascon;
 pub mod blake3;
 #[cfg(feature = "sp80056c")]
 pub mod sp80056c;
-#[cfg(any(feature = "kerberos", feature = "ntlm", feature = "rdpsec"))]
+#[cfg(any(
+    feature = "kerberos",
+    feature = "ntlm",
+    feature = "rdpsec",
+    feature = "rdplic"
+))]
 pub mod streamcipher;
 #[cfg(feature = "tlsprf")]
 pub mod tlsprf;

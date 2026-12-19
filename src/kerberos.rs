@@ -870,6 +870,78 @@ pub fn rc4_hmac_decrypt<C: StreamCipher>(
     Ok(plain[8..].to_vec())
 }
 
+/// The most octets of seed that [`octetstring2key_seed`] makes: the counter of RFC 4556 3.2.3.1 is one octet, so 256
+/// SHA-1 blocks.
+pub const OCTETSTRING2KEY_MAX_SEED: usize = 256 * 20;
+
+/// `K-truncate (SHA1 (0x00 | x) | SHA1 (0x01 | x) | SHA1 (0x02 | x) | ...)` to `seed_len` octets: the seed of
+/// `octetstring2key` of RFC 4556 section 3.2.3.1 before the `random-to-key` of the enctype, which is the caller's for an
+/// enctype this module has no name for (RFC 4556 Appendix B prints this seed for 32 octets). `seed_len` is the
+/// key-generation seed length of the AS reply key's enctype in octets.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] for a `seed_len` of 0 or over [`OCTETSTRING2KEY_MAX_SEED`]; [`Error::Fips`] in the FIPS mode.
+pub fn octetstring2key_seed(x: &[u8], seed_len: usize) -> Result<Key, Error> {
+    gate()?;
+    if seed_len == 0 || seed_len > OCTETSTRING2KEY_MAX_SEED {
+        return Err(Error::Invalid("octetstring2key seed length"));
+    }
+    let mut seed = ct::Secret::new(Vec::with_capacity(seed_len.div_ceil(20) * 20));
+    let mut counter = 0u8;
+    while seed.len() < seed_len {
+        let mut h = Sha1::new();
+        h.update(&[counter]);
+        h.update(x);
+        seed.extend_from_slice(h.finalize().as_bytes());
+        counter = counter.wrapping_add(1);
+    }
+    Ok(Key::new(&seed[..seed_len]))
+}
+
+/// `octetstring2key (x) = random-to-key (K-truncate (SHA1 (0x00 | x) | SHA1 (0x01 | x) | ...))` of RFC 4556 section
+/// 3.2.3.1 for the enctype of the AS reply key. The key-generation seed length is the key size and `random-to-key` the
+/// identity for the AES types (RFC 3962 section 6, RFC 8009 section 5); for `des3-cbc-hmac-sha1-kd` it is 168 bits and
+/// [`des3_random_to_key`] (RFC 3961 6.3.1). `rc4-hmac` is not here: RFC 4757 states no seed length (use
+/// [`octetstring2key_seed`] with the 16 octets of the key if you take the RC4 key to be that, which is not read here).
+///
+/// # Errors
+///
+/// [`Error::Fips`] in the FIPS mode.
+pub fn octetstring2key(x: &[u8], enctype: Enctype) -> Result<Key, Error> {
+    if enctype == Enctype::Des3CbcSha1Kd {
+        let seed = octetstring2key_seed(x, 21)?;
+        let mut s = ct::Secret::new([0u8; 21]);
+        s.copy_from_slice(seed.as_bytes());
+        return Ok(des3_random_to_key(&s));
+    }
+    octetstring2key_seed(x, enctype.key_len())
+}
+
+/// The AS reply key of RFC 4556 section 3.2.3.1 with Diffie-Hellman (and of RFC 5349 section 4 with ECDH): `k =
+/// octetstring2key (DHSharedSecret | n_c | n_k)`. `dh_shared_secret` is `ZZ` padded with leading zeros to the size of
+/// the modulus, big-endian ([`crate::dh::SharedSecret::as_bytes`] and the `ffdh` shared secret are that), or for ECDH the
+/// x-coordinate as the field-element octet string of fixed length. `client_dh_nonce` and `server_dh_nonce` are the
+/// `clientDHNonce` and `serverDHNonce` when the KDC reuses its DH keys, and empty otherwise.
+///
+/// # Errors
+///
+/// [`Error::Fips`] in the FIPS mode.
+pub fn pkinit_dh_reply_key(
+    dh_shared_secret: &[u8],
+    client_dh_nonce: &[u8],
+    server_dh_nonce: &[u8],
+    enctype: Enctype,
+) -> Result<Key, Error> {
+    let mut x = ct::Secret::new(Vec::with_capacity(
+        dh_shared_secret.len() + client_dh_nonce.len() + server_dh_nonce.len(),
+    ));
+    x.extend_from_slice(dh_shared_secret);
+    x.extend_from_slice(client_dh_nonce);
+    x.extend_from_slice(server_dh_nonce);
+    octetstring2key(&x, enctype)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

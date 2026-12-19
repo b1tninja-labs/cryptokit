@@ -435,6 +435,12 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         "a password in the PKCS #12 encoding",
     ),
     (
+        "rdplic.rs",
+        "LicensingKeys",
+        Class::Secret,
+        "the MAC salt key and the RC4 key of the RDP licensing exchange",
+    ),
+    (
         "rdpsec.rs",
         "FipsKeys",
         Class::Secret,
@@ -2079,7 +2085,7 @@ fn hybrid_keys(cov: &mut Coverage) {
 /// `Debug` is looked at, and so is every error they provoke.
 fn kdf_keys(cov: &mut Coverage) {
     use cryptokit::sha1::Sha1;
-    use cryptokit::{kerberos, ntlm, pbes, pkcs12, rdpsec};
+    use cryptokit::{kerberos, ntlm, pbes, pkcs12, rdplic, rdpsec};
     let k16: [u8; 16] = arr(150);
     let k24 = marked(151, 24);
     let cr: [u8; 32] = arr(152);
@@ -2141,6 +2147,20 @@ fn kdf_keys(cov: &mut Coverage) {
     cov.hit("rdpsec.rs", "SessionKeys");
     cov.hit("rdpsec.rs", "Key");
     cov.hit("rdpsec.rs", "FipsKeys");
+    // RDP licensing (MS-RDPELE 5.1)
+    let pm: [u8; 48] = arr(154);
+    let l = rdplic::licensing_keys(&cr, &sr, &pm).unwrap();
+    assert_debug_clean(
+        "rdplic::LicensingKeys",
+        &l,
+        &[
+            ("premaster", &pm),
+            ("client random", &cr),
+            ("server random", &sr),
+        ],
+    );
+    assert_debug_clean("rdplic mac salt key", &l.mac_salt_key, &marks);
+    cov.hit("rdplic.rs", "LicensingKeys");
     // PKCS #12 and PBES
     let pw = b"zq7-Xv#Lm2kdQ";
     let bmp = pkcs12::BmpPassword::new("zq7-Xv#Lm2kdQ");
@@ -2185,6 +2205,7 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("ntlm.rs", "ResponseV2", ViaGeneric("ct.rs", "Secret")),
     ("pbes.rs", "Pbes1KeyIv", Via("ct.rs", "Secret")),
     ("pkcs12.rs", "BmpPassword", Via("ct.rs", "Secret")),
+    ("rdplic.rs", "LicensingKeys", ViaGeneric("ct.rs", "Secret")),
     ("rdpsec.rs", "FipsKeys", ViaGeneric("ct.rs", "Secret")),
     ("rdpsec.rs", "Key", Via("ct.rs", "Secret")),
     ("rdpsec.rs", "SessionKeys", ViaGeneric("ct.rs", "Secret")),

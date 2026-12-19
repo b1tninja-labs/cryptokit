@@ -829,6 +829,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/chacha.rs` | secret | 28 | 1 |
 | `src/cmac.rs` | secret | 21 | 1 |
 | `src/cfb.rs` | secret | 17 | 0 |
+| `src/credssp.rs` | public | - | 3 |
 | `src/crc32.rs` | public | 3 | 0 |
 | `src/ecb.rs` | secret | 7 | 0 |
 | `src/gcmsiv.rs` | secret | 29 | 1 |
@@ -868,7 +869,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/gost28147.rs` | secret | 40 | 2 |
 | `src/gost341194.rs` | secret | 4 | 0 |
 | `src/gostsym.rs` | secret | 103 | 2 |
-| `src/kerberos_camellia.rs` | secret | 53 | 1 |
+| `src/kerberos_camellia.rs` | secret | 54 | 1 |
 | `src/selftest.rs` | public | - | 47 |
 | `src/hash.rs` | secret | 6 | 1 |
 | `src/hkdf.rs` | secret | 13 | 0 |
@@ -876,7 +877,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/hmac.rs` | secret | 10 | 2 |
 | `src/ikeprf.rs` | secret | 9 | 0 |
 | `src/kbkdf.rs` | secret | 38 | 0 |
-| `src/kerberos.rs` | secret | 114 | 4 |
+| `src/kerberos.rs` | secret | 122 | 4 |
 | `src/keywrap.rs` | secret | 33 | 2 |
 | `src/lib.rs` | plan | - | 0 |
 | `src/kuznyechik.rs` | secret | 18 | 0 |
@@ -904,7 +905,8 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/random.rs` | public | - | 0 |
 | `src/rc2.rs` | secret | 13 | 0 |
 | `src/rc5.rs` | secret | 9 | 0 |
-| `src/rdpsec.rs` | secret | 16 | 0 |
+| `src/rdplic.rs` | secret | 6 | 1 |
+| `src/rdpsec.rs` | secret | 47 | 1 |
 | `src/rsa.rs` | secret | 167 | 4 |
 | `src/sbox.rs` | secret | 0 | 0 |
 | `src/scrypt.rs` | secret | 32 | 0 |
@@ -977,6 +979,26 @@ branch site was read. What each does with a secret:
   message octet (a cache-timing channel on the plaintext) with the bit-by-bit form with a mask, so `crc32` has no table
   and no branch on the data; it stays classed public only because the file has no key (`docs/notes/review-round9.md`).
 - `streamcipher` is a trait and holds no state.
+
+### Review of the RDP licensing, RDP RSA, PKINIT and CredSSP additions (round 12)
+
+New: `rdplic` (MS-RDPELE 5.1), the little-endian RSA helpers of `rdpsec` (MS-RDPBCGR 5.3.3.1.2, 5.3.3.1.3, 5.3.4.1), `kerberos::octetstring2key_seed`, `octetstring2key` and `pkinit_dh_reply_key` (RFC 4556 3.2.3.1), `kerberos_camellia::octetstring2key`, and `credssp` (MS-CSSP 3.1.5). Every
+new branch site was read.
+
+- `rdplic`: the premaster secret, the master secret and the session key blob are in `Secret` buffers (the premaster is the
+  caller's array); the branches are the FIPS gate, the `?` of the gate and the key-length check of `apply_rc4`, all on
+  public values. The MAC check is one `ct::eq`. The two keys are `rdpsec::Key`s (wiped, `Debug` prints nothing).
+- `rdpsec` RSA helpers: the private exponent is reversed into a `Secret`, the decrypted block and its reversal are
+  `Secret`s. The branches are the policy and gate checks, the length check of the modulus, and the layout checks. The
+  check that the decrypted client random has nothing above 32 octets ORs the octets and tests the result once with
+  `ct::is_zero_u8`; the one branch on it returns an error, so it reveals only whether the ciphertext was a valid client
+  random (the same as the success of the call). The signature layout check compares with `ct::eq` and ORs the octets
+  above the 63rd; the data is public. The modular exponentiation is `RsaPrivateKey::decrypt_raw`, the reviewed
+  fault-checked path.
+- `kerberos`: the input of `octetstring2key_seed` (the Diffie-Hellman shared secret) goes only into SHA-1; the loop is on
+  the public seed length and the counter; the buffer of blocks and the concatenation of `pkinit_dh_reply_key` are
+  `Secret`s. The branch on the enctype selects the seed length (public).
+- `credssp`: public values only (a hash of a nonce and a public key); the three comparisons are `ct::eq`.
 
 ## What `tests/timing.rs` and `tests/constant_time.rs` do and do not show
 

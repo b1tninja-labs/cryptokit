@@ -255,6 +255,8 @@ pub enum Alg {
     Ascon,
     /// BLAKE3 (the C2SP specification): hash, keyed hash, key derivation and extendable output; not approved.
     Blake3,
+    /// The RDP licensing key schedule and MAC (MS-RDPELE section 5.1): legacy.
+    RdpLicensing,
 }
 
 bit_set! {
@@ -616,7 +618,8 @@ impl Policy {
             .without(Alg::Gost28147)
             .without(Alg::CompositeSig)
             .without(Alg::Umac)
-            .without(Alg::Blake3),
+            .without(Alg::Blake3)
+            .without(Alg::RdpLicensing),
         sign_hashes: FIPS_SIGN_HASHES,
         verify_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
         mac_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),

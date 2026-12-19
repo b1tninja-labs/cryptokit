@@ -487,3 +487,23 @@ tested were read from the documents already listed above (FIPS 203, 204, 205, SP
 RFC 3526, RFC 7919, RFC 10024, RFC 8446 section 7.1 for the key schedule the hybrid check recomputes, which was checked against a
 plain X25519 handshake). Where OpenSSL's `genpkey -genparam` named groups were compared with `modp`/`ffdhe`, the equality is the
 check, not a source. See `docs/notes/crosscheck-pk.md`.
+
+## RDP licensing, the RDP RSA, PKINIT and CredSSP (round 12, 2026-12-19)
+
+Read through `openspecs_read`, `openspecs_search` and `rfc_read` on 2026-12-19 for `src/rdplic.rs`, `src/credssp.rs`, the RSA
+helpers of `src/rdpsec.rs` and `kerberos::octetstring2key`. "Oracle" means an independent Python script (`hashlib`, integer
+arithmetic) written from the same text. The call map is `docs/notes/rdp-support.md`.
+
+| Document | Read | Used for |
+|---|---|---|
+| MS-RDPELE | 4.1 (server random, premaster secret), 4.2 (client random), 4.4 and 4.5 (the MAC and encrypted examples), 5.1.1 to 5.1.5 | `rdplic`. **The 4.4 and 4.5 dumps do not reproduce** under any variant tried (A/BB/CCC or X/YY/ZZZ per pass, either order of the randoms per pass and in the final hash, premaster forward or reversed, either half as salt); they come from a different session than 4.1 and 4.2. Every licensing vector is therefore computed oracle data, labelled in `tests/rdplic.rs`. 5.1.2 uses the labels A, BB, CCC (not the X, YY, ZZZ of MS-RDPBCGR 5.3.5.1) and swaps the randoms in the second pass |
+| MS-RDPBCGR | 2.2.1.4.3.1.1 and 2.2.1.4.3.1.1.1 (proprietary certificate), 5.3.1, 5.3.3.1.1 (the Terminal Services signing key: modulus, private exponent, public exponent `5b 7b 88 c0` little-endian, which is 0xC0887B5B and **not** 65537), 5.3.3.1.2 and 5.3.3.1.3 (hash and signature block), 5.3.4.1 (client random, `bits/8 + 8` octet buffer), 4.1.4 (a complete 184-octet proprietary certificate with its 72-octet signature), 4.1.9 (Security Exchange PDU: encrypted random only, no plaintext, so no decryption vector), 4.8 and 4.9 (Java programs with a key, a sample client random and a sample hash; **no printed output**) | `rdpsec` RSA helpers. The 4.1.4 signature verifies and is reproduced byte for byte; the 4.8 and 4.9 outputs are oracle data |
+| MS-CSSP | 3.1.5 (the two binding hashes, the magic strings with their terminating NUL, the version 2 to 4 echo), 4 (examples: an `authInfo` dump only, no hash). The prose names the public key first, the defined process hashes magic, nonce, then key; the process is followed | `credssp` |
+| RFC 4556 | 3.2.3.1 (octetstring2key, `DHSharedSecret` padded to the modulus size), appendix B (four vectors) | `kerberos::octetstring2key` |
+| RFC 5349 | 4 (the x coordinate of the ECDH point is the shared secret) | the doc of `pkinit_dh_reply_key` |
+| RFC 3962 6, RFC 8009 5, RFC 6803 6, RFC 3961 6.3.1 | seed lengths: AES and Camellia use the key size with the identity random-to-key, des3 uses 168 bits and the des3 random-to-key | `octetstring2key` |
+| RFC 8636 | 6 (KDF agility: SP 800-56A one-step hash KDF with an ASN.1 `OtherInfo`), 8 (vectors), errata 8638, 8639, 8642, 8643, 8651. **Read, not built** (`ROADMAP.md` `kerberos.pkinit_kdf_agility`): the section 8 vectors were made with an `OtherInfo` that still carries a `ticket` field (erratum 8638), eight reconstructions of the DER failed to reproduce 8.2, and the SHA-512 vector of 8.4.2 is corrected by erratum 8642. `sp80056c` already gives the one-step KDF; the caller builds `OtherInfo` |
+| Unverified | RFC 4757 states no seed length, so `rc4-hmac` is not covered by `octetstring2key`; MS-PKCA (Microsoft's PKINIT profile) was not read; CMS (`SignedData`, `KeyTransport`) is the caller's |
+
+**Answer to "does `cbc` need its own feature?"** No. The `cbc` module is compiled when any block-cipher feature (`aes`, `des`, ...)
+is on, so a downstream crate that enables `des` for the FIPS Standard Security chain gets `cbc`. Nothing was changed.

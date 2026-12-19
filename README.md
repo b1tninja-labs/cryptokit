@@ -15,7 +15,7 @@ points.
 One feature per primitive: 78 features besides `default` and `full` (measured on `main`, 2026-12-19; `tests/feature_matrix.rs`
 keeps the table in the crate documentation complete). Everything except the legacy features and the self-tests is on by
 default; take only what you need with `default-features = false`. The legacy features are `sha1`, `md5`, `md4`, `md2`, `des`,
-`rc2`, `cast128`, `rc5`, `dsa`, `ecc-p192`, `kerberos`, `kerberos-camellia`, `ntlm` and `rdpsec`: they are in `full`, never in
+`rc2`, `cast128`, `rc5`, `dsa`, `ecc-p192`, `kerberos`, `kerberos-camellia`, `ntlm`, `rdpsec` and `rdplic`: they are in `full`, never in
 `default`. `fips-mode` is in neither.
 
 Hashes and derivations: SHA-1, SHA-2 (with SHA-512/t), SHA-3 and SHAKE, MD5, MD4, MD2, BLAKE2, cSHAKE, KMAC and TupleHash,
@@ -27,8 +27,11 @@ faults in the signing computation; it costs about 3.5 times the signing time of 
 Password and key derivation (features `scrypt`, `argon2`, `sp80056c`, `pbes`, `pkcs12` and `crc32`, all on by default):
 scrypt (RFC 7914), Argon2d/i/id (RFC 9106), the SP 800-56C one-step, two-step and Concat KDFs, the PBES1, PBES2 and PBMAC1 key
 derivations without ASN.1 (RFC 8018, RFC 9879) and the PKCS #12 derivation (RFC 7292). The Windows and Kerberos functions
-(features `kerberos`, `ntlm`, `rdpsec`) are legacy, in `full` only, and take their RC4 from the caller through
-`streamcipher::StreamCipher`; the crate has no RC4. See `docs/notes/kdf-round8.md`.
+(features `kerberos`, `ntlm`, `rdpsec`, `rdplic`) are legacy, in `full` only, and take their RC4 from the caller through
+`streamcipher::StreamCipher`; the crate has no RC4. See `docs/notes/kdf-round8.md`. For RDP, `rdpsec` also holds the
+little-endian RSA of the proprietary certificate and the Security Exchange, `rdplic` the MS-RDPELE licensing keys and MAC, `credssp`
+(on by default, SHA-256 only) the CredSSP public-key binding hashes, and `kerberos` the PKINIT `octetstring2key`
+(`docs/notes/rdp-support.md`).
 
 Block ciphers and modes: AES; with their own features DES and Triple DES, Camellia, ARIA, SEED, Kuznyechik, Magma and the legacy
 RC2, CAST-128 and RC5. Modes are generic over `cryptokit::blockcipher::BlockCipher`: `cbc`, `ctr`, `cmac`, `ccm`, `keywrap`
@@ -119,7 +122,7 @@ nothing else. The per-file account is `docs/vectors.md`; what is not built is `d
 | Post-quantum | `mlkem` `mldsa` `lms` `xmss` `slhdsa` | RFC 8554, 9802, 9909 | ML-KEM, ML-DSA, LMS | SLH-DSA oracle (all twelve sets) | no NIST SLH-DSA vector; XMSS parameter sets other than the two RFC 9802 certificates are checked against this crate's own signer |
 | Hybrid, composite | `hybrid` `composite` | RFC 9980 appendices (OpenPGP) | | | TLS and SSH hybrids: self only |
 | GOST | `streebog` `gost3410` `gost28147` `gost341194` `gostsym` | RFC 6986, 7091, 7836, 5831, 5933, 8645, 9189, 9227, 9367, 9385, 9558 | | 48 signatures and 15 agreements from a Python implementation | `CPDiversify` and the parts of RFC 9189 and 9367 the RFC prints only in part |
-| Legacy protocols | `kerberos` `kerberos-camellia` `ntlm` `rdpsec` | RFC 3961, 3962, 4757, 6803, 8009; MS-NLMP 4.2; MS-RDPBCGR 5.3.5.2 | | encryption and checksum composition of des3 and AES-SHA1; most RDP values | RC4 is test scaffolding |
+| Legacy protocols | `kerberos` `kerberos-camellia` `ntlm` `rdpsec` `rdplic` `credssp` | RFC 3961, 3962, 4556, 4757, 6803, 8009; MS-NLMP 4.2; MS-RDPBCGR 5.3.3 to 5.3.5; MS-RDPELE 5.1; MS-CSSP 3.1.5 | | encryption and checksum composition of des3 and AES-SHA1; most RDP values | RC4 is test scaffolding |
 
 Size, measured at the commit that wrote this section: 104 public modules, 110 integration test files, 1,513 tests that
 `cargo test --all-features -- --list` names (349 of them unit tests), 146 `[ok]` and 11 `[open]` rows in `ROADMAP.md`, 43

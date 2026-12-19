@@ -51,7 +51,7 @@ pub struct Key {
 }
 
 impl Key {
-    fn new(bytes: &[u8]) -> Self {
+    pub(crate) fn new(bytes: &[u8]) -> Self {
         Self {
             bytes: ct::Secret::new(bytes.to_vec()),
         }
@@ -417,6 +417,378 @@ pub fn fips_mac_signature(hmac_key: &Key, data: &[u8], encryption_count: u32) ->
     let mut out = [0u8; 8];
     out.copy_from_slice(&d.as_bytes()[..8]);
     out
+}
+
+/// The octets of `bytes` in reverse order: the conversion between the little-endian integers of the RDP wire (the
+/// modulus, the exponents, the client random and the signature of MS-RDPBCGR 5.3.3.1.2 and 5.3.4.1) and the big-endian
+/// octets that `crate::rsa` takes.
+#[must_use]
+pub fn reverse_octets(bytes: &[u8]) -> Vec<u8> {
+    bytes.iter().rev().copied().collect()
+}
+
+/// The size of the buffer that carries an RSA result on the RDP wire: `(bitlen / 8) + 8` octets, the result in
+/// little-endian order followed by zeros (MS-RDPBCGR 5.3.4.1; the `keylen` of the public key structure,
+/// 2.2.1.4.3.1.1.1). 72 for a 512-bit key.
+#[must_use]
+pub const fn exchange_buffer_len(modulus_bits: usize) -> usize {
+    modulus_bits / 8 + 8
+}
+
+/// The 63-octet block that the Terminal Services key signs (MS-RDPBCGR 5.3.3.1.2): the 16 octets of the MD5 hash,
+/// `0x00`, forty-five `0xFF`, and `0x01`, to be read as an unsigned little-endian integer.
+pub const SIGNATURE_BLOCK_LEN: usize = 63;
+
+/// The signed block of 5.3.3.1.2 around an MD5 hash of the first six fields of a Proprietary Certificate.
+#[must_use]
+pub fn signature_block(md5_hash: &[u8; 16]) -> [u8; SIGNATURE_BLOCK_LEN] {
+    let mut block = [0xffu8; SIGNATURE_BLOCK_LEN];
+    block[..16].copy_from_slice(md5_hash);
+    block[16] = 0x00;
+    block[SIGNATURE_BLOCK_LEN - 1] = 0x01;
+    block
+}
+
+/// `MD5 (dwVersion + dwSigAlgID + dwKeyAlgID + PublicKeyBlob)` of 5.3.3.1.2 and 5.3.3.1.3: the hash of the first six
+/// fields of a Proprietary Certificate, as the caller lays them out (`PublicKeyBlob` is `wBlobType + wBlobLen +
+/// PublicKeyBytes`, all little-endian).
+///
+/// # Panics
+///
+/// In the FIPS mode.
+#[must_use]
+pub fn proprietary_certificate_hash(first_six_fields: &[u8]) -> [u8; 16] {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::forbid("FIPS mode: RDP Standard Security uses MD5");
+    md5_of(&[first_six_fields])
+}
+
+#[cfg(feature = "rsa")]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "without the `fips-mode` feature there is nothing to refuse"
+)]
+fn exchange_gate() -> Result<(), Error> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::restrict(
+        false,
+        "FIPS mode: RDP Standard Security uses unpadded RSA with MD5",
+    )?;
+    Ok(())
+}
+
+/// The rules of `policy` for the RSA of the RDP exchange: [`Alg::RdpStandardSecurity`], [`Alg::RsaNoPadding`], and
+/// the key rules of `check`.
+#[cfg(feature = "rsa")]
+fn exchange_policy(
+    policy: Option<&Policy>,
+    check: impl FnOnce(&Policy) -> Result<(), Error>,
+) -> Result<(), Error> {
+    if let Some(p) = policy {
+        p.check_alg(Alg::RdpStandardSecurity)?;
+        p.check_alg(Alg::RsaNoPadding)?;
+        check(p)?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "rsa")]
+fn public_from_le(
+    modulus_le: &[u8],
+    exponent_le: &[u8],
+) -> Result<crate::rsa::RsaPublicKey, Error> {
+    crate::rsa::RsaPublicKey::from_be_bytes(
+        &reverse_octets(modulus_le),
+        &reverse_octets(exponent_le),
+    )
+}
+
+#[cfg(feature = "rsa")]
+fn private_from_le(
+    modulus_le: &[u8],
+    public_exponent_le: &[u8],
+    private_exponent_le: &[u8],
+) -> Result<crate::rsa::RsaPrivateKey, Error> {
+    let d = ct::Secret::new(reverse_octets(private_exponent_le));
+    crate::rsa::RsaPrivateKey::from_be_bytes(
+        &reverse_octets(modulus_le),
+        &reverse_octets(public_exponent_le),
+        &d,
+    )
+}
+
+/// The raw private operation on a little-endian integer, as a little-endian result of the modulus length.
+#[cfg(feature = "rsa")]
+fn private_le(
+    key: &crate::rsa::RsaPrivateKey,
+    input_le: &[u8],
+) -> Result<ct::Secret<Vec<u8>>, Error> {
+    let c = ct::Secret::new(reverse_octets(input_le));
+    let be = ct::Secret::new(key.decrypt_raw(&c)?);
+    Ok(ct::Secret::new(reverse_octets(&be)))
+}
+
+#[cfg(feature = "rsa")]
+fn encrypt_client_random_with(
+    modulus_le: &[u8],
+    exponent_le: &[u8],
+    client_random: &[u8; 32],
+    policy: Option<&Policy>,
+) -> Result<Vec<u8>, Error> {
+    exchange_gate()?;
+    let key = public_from_le(modulus_le, exponent_le)?;
+    exchange_policy(policy, |p| key.check_under_policy(p))?;
+    // c = r^e mod n, with r read as a little-endian integer (5.3.4.1)
+    let r = ct::Secret::new(reverse_octets(client_random));
+    let c = key.encrypt_raw(&r)?;
+    let mut out = reverse_octets(&c);
+    out.resize(exchange_buffer_len(key.modulus_bits()).max(out.len()), 0);
+    Ok(out)
+}
+
+/// The client random for the Security Exchange PDU (MS-RDPBCGR 5.3.4.1): `c = r^e mod n` with `r` and the result as
+/// little-endian integers, the result copied into a zeroed buffer of [`exchange_buffer_len`] octets. `modulus_le` and
+/// `exponent_le` are the little-endian fields of the server's public key (the modulus may carry the 8 octets of zero
+/// padding of 2.2.1.4.3.1.1.1). No strength floor applies: the TS key and the server keys are 512 bits.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] for a key [`crate::rsa::RsaPublicKey`] refuses or a random not below the modulus;
+/// [`Error::Fips`] in the FIPS mode.
+#[cfg(feature = "rsa")]
+pub fn encrypt_client_random(
+    modulus_le: &[u8],
+    exponent_le: &[u8],
+    client_random: &[u8; 32],
+) -> Result<Vec<u8>, Error> {
+    encrypt_client_random_with(modulus_le, exponent_le, client_random, None)
+}
+
+/// [`encrypt_client_random`] after the rules of `policy`: [`Alg::RdpStandardSecurity`], [`Alg::RsaNoPadding`] and the
+/// public-key rules (so [`Policy::FIPS`] refuses it).
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`encrypt_client_random`].
+#[cfg(feature = "rsa")]
+pub fn encrypt_client_random_under_policy(
+    modulus_le: &[u8],
+    exponent_le: &[u8],
+    client_random: &[u8; 32],
+    policy: &Policy,
+) -> Result<Vec<u8>, Error> {
+    encrypt_client_random_with(modulus_le, exponent_le, client_random, Some(policy))
+}
+
+#[cfg(feature = "rsa")]
+fn decrypt_client_random_with(
+    modulus_le: &[u8],
+    public_exponent_le: &[u8],
+    private_exponent_le: &[u8],
+    encrypted_le: &[u8],
+    policy: Option<&Policy>,
+) -> Result<Key, Error> {
+    exchange_gate()?;
+    let key = private_from_le(modulus_le, public_exponent_le, private_exponent_le)?;
+    exchange_policy(policy, |p| key.check_under_policy(p))?;
+    let plain = private_le(&key, encrypted_le)?;
+    if plain.len() < 32 {
+        return Err(Error::Invalid(
+            "RSA modulus too short for a 32-octet client random",
+        ));
+    }
+    // the random is 32 octets: everything above them must be zero
+    let mut high = 0u8;
+    for &b in &plain[32..] {
+        high |= b;
+    }
+    if !ct::is_zero_u8(high) {
+        return Err(Error::Invalid(
+            "decrypted client random longer than 32 octets",
+        ));
+    }
+    Ok(Key::new(&plain[..32]))
+}
+
+/// The server's decryption of the client random from the Security Exchange PDU (5.3.4.1): `r = c^d mod n` over
+/// little-endian integers; the 32 octets of `r` (what [`encrypt_client_random`] encrypted) as a [`Key`].
+///
+/// # Errors
+///
+/// [`Error::Invalid`] for a key that [`crate::rsa::RsaPrivateKey`] refuses, a ciphertext not below the modulus, a
+/// modulus under 32 octets, or a result that does not fit in 32 octets; [`Error::Fips`] in the FIPS mode.
+#[cfg(feature = "rsa")]
+pub fn decrypt_client_random(
+    modulus_le: &[u8],
+    public_exponent_le: &[u8],
+    private_exponent_le: &[u8],
+    encrypted_le: &[u8],
+) -> Result<Key, Error> {
+    decrypt_client_random_with(
+        modulus_le,
+        public_exponent_le,
+        private_exponent_le,
+        encrypted_le,
+        None,
+    )
+}
+
+/// [`decrypt_client_random`] after the rules of `policy`.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`decrypt_client_random`].
+#[cfg(feature = "rsa")]
+pub fn decrypt_client_random_under_policy(
+    modulus_le: &[u8],
+    public_exponent_le: &[u8],
+    private_exponent_le: &[u8],
+    encrypted_le: &[u8],
+    policy: &Policy,
+) -> Result<Key, Error> {
+    decrypt_client_random_with(
+        modulus_le,
+        public_exponent_le,
+        private_exponent_le,
+        encrypted_le,
+        Some(policy),
+    )
+}
+
+#[cfg(feature = "rsa")]
+fn sign_proprietary_certificate_with(
+    md5_hash: &[u8; 16],
+    modulus_le: &[u8],
+    public_exponent_le: &[u8],
+    private_exponent_le: &[u8],
+    policy: Option<&Policy>,
+) -> Result<Vec<u8>, Error> {
+    exchange_gate()?;
+    let key = private_from_le(modulus_le, public_exponent_le, private_exponent_le)?;
+    exchange_policy(policy, |p| key.check_under_policy(p))?;
+    // s = m^d mod n over the 63-octet block read as a little-endian integer (5.3.3.1.2)
+    let sig = private_le(&key, &signature_block(md5_hash))?;
+    let mut out = sig.to_vec();
+    out.resize(
+        exchange_buffer_len(key.public_key().modulus_bits()).max(out.len()),
+        0,
+    );
+    Ok(out)
+}
+
+/// The signature of a Proprietary Certificate (MS-RDPBCGR 5.3.3.1.2): `s = m^d mod n` over [`signature_block`] read as
+/// a little-endian integer, returned little-endian in [`exchange_buffer_len`] octets (the modulus length and 8 zero
+/// octets, the length of the signature blob of the published certificate of 4.1.4). The key is the Terminal Services
+/// signing key (5.3.3.1.1) or any key of the caller's.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] for a key [`crate::rsa::RsaPrivateKey`] refuses; [`Error::Fips`] in the FIPS mode.
+#[cfg(feature = "rsa")]
+pub fn sign_proprietary_certificate(
+    md5_hash: &[u8; 16],
+    modulus_le: &[u8],
+    public_exponent_le: &[u8],
+    private_exponent_le: &[u8],
+) -> Result<Vec<u8>, Error> {
+    sign_proprietary_certificate_with(
+        md5_hash,
+        modulus_le,
+        public_exponent_le,
+        private_exponent_le,
+        None,
+    )
+}
+
+/// [`sign_proprietary_certificate`] after the rules of `policy`.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`sign_proprietary_certificate`].
+#[cfg(feature = "rsa")]
+pub fn sign_proprietary_certificate_under_policy(
+    md5_hash: &[u8; 16],
+    modulus_le: &[u8],
+    public_exponent_le: &[u8],
+    private_exponent_le: &[u8],
+    policy: &Policy,
+) -> Result<Vec<u8>, Error> {
+    sign_proprietary_certificate_with(
+        md5_hash,
+        modulus_le,
+        public_exponent_le,
+        private_exponent_le,
+        Some(policy),
+    )
+}
+
+#[cfg(feature = "rsa")]
+fn verify_proprietary_certificate_with(
+    md5_hash: &[u8; 16],
+    signature_le: &[u8],
+    modulus_le: &[u8],
+    exponent_le: &[u8],
+    policy: Option<&Policy>,
+) -> Result<(), Error> {
+    exchange_gate()?;
+    let key = public_from_le(modulus_le, exponent_le)?;
+    exchange_policy(policy, |p| key.check_under_policy(p))?;
+    // m = s^e mod n; read little-endian it is the 63-octet block (5.3.3.1.3)
+    let m = key.encrypt_raw(&reverse_octets(signature_le))?;
+    let m_le = reverse_octets(&m);
+    if m_le.len() < SIGNATURE_BLOCK_LEN {
+        return Err(Error::Invalid(
+            "RSA modulus too short for a certificate hash",
+        ));
+    }
+    let (block, rest) = m_le.split_at(SIGNATURE_BLOCK_LEN);
+    let beyond = rest.iter().fold(0u8, |acc, &b| acc | b);
+    let layout = ct::eq(block, &signature_block(md5_hash)) & ct::is_zero_u8(beyond);
+    if layout {
+        Ok(())
+    } else {
+        Err(Error::Invalid("proprietary certificate signature"))
+    }
+}
+
+/// Verifies the signature of a Proprietary Certificate (MS-RDPBCGR 5.3.3.1.3): `m = s^e mod n`, read little-endian, must
+/// be [`signature_block`] of `md5_hash` (the first 16 octets the hash, the 17th `0x00`, the 18th to 62nd `0xFF`, the
+/// 63rd `0x01`) with nothing above it. `signature_le` may carry the 8 octets of zero padding.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] for a signature that does not verify or a key that the RSA module refuses; [`Error::Fips`] in the
+/// FIPS mode.
+#[cfg(feature = "rsa")]
+pub fn verify_proprietary_certificate(
+    md5_hash: &[u8; 16],
+    signature_le: &[u8],
+    modulus_le: &[u8],
+    exponent_le: &[u8],
+) -> Result<(), Error> {
+    verify_proprietary_certificate_with(md5_hash, signature_le, modulus_le, exponent_le, None)
+}
+
+/// [`verify_proprietary_certificate`] after the rules of `policy`.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`verify_proprietary_certificate`].
+#[cfg(feature = "rsa")]
+pub fn verify_proprietary_certificate_under_policy(
+    md5_hash: &[u8; 16],
+    signature_le: &[u8],
+    modulus_le: &[u8],
+    exponent_le: &[u8],
+    policy: &Policy,
+) -> Result<(), Error> {
+    verify_proprietary_certificate_with(
+        md5_hash,
+        signature_le,
+        modulus_le,
+        exponent_le,
+        Some(policy),
+    )
 }
 
 #[cfg(test)]

@@ -5,6 +5,18 @@
 Draft of 0.2.0: grouped by area, nothing has been tagged or published and the version in `Cargo.toml` is still 0.1.0. Within an
 area the newest entry is first.
 
+### Round 12: RDP, PKINIT and CredSSP support (added after the draft was grouped)
+
+- **RDP licensing, RDP RSA, PKINIT `octetstring2key` and CredSSP binding hashes** (new features `rdplic` (legacy, `full` only) and `credssp`
+  (`default` and `full`); additions to `rdpsec`, `kerberos` and `kerberos-camellia`; `Alg::RdpLicensing`). `rdplic`: the MS-RDPELE 5.1.2
+  key schedule (labels A, BB, CCC, randoms swapped), the 5.1.5 MAC and a caller-RC4 wrapper. `rdpsec`: `reverse_octets`, the MD5
+  certificate hash, the 63-octet signature block, `sign_`/`verify_proprietary_certificate`, `encrypt_`/`decrypt_client_random`
+  (little-endian integers, `bits/8 + 8` octet buffer), each with an `_under_policy` form. `kerberos`: `octetstring2key`,
+  `octetstring2key_seed`, `pkinit_dh_reply_key`. `credssp`: the two SHA-256 binding hashes, their verification and the version 2 to 4
+  echo. Refused in the FIPS mode: everything except `credssp`. Evidence: the RFC 4556 appendix B vectors, the MS-RDPBCGR 4.1.4
+  certificate (verified and re-signed byte for byte); the rest is labelled oracle data (the MS-RDPELE 4.4 and 4.5 dumps do not reproduce
+  and MS-CSSP prints no hash example). The mutation table is in `docs/notes/rdp-support.md`. RFC 8636 was read and not built.
+
 ### Rounds 9 to 11 (added after this draft was grouped)
 
 - **Cross-implementation tables against OpenSSL for the symmetric, hash, MAC and KDF code** (round 11, tests and data only). `tests/crosscheck_sym.rs` reads six tables under `tests/data/ossl_sym_*.tsv` (9 851 rows, 1.9 MB) made by `tests/data/ossl_sym_oracle.py` from OpenSSL 3.5.6 and, where the standard library has the algorithm, asserted equal to `hashlib`, `hmac`, `zlib`: Camellia, ARIA, SEED, DES, 3DES, RC2, RC5, CAST5, AES, ChaCha20 in ECB, CBC, CFB, CFB8, CFB1, OFB, CTR, CMAC, CBC-CS1/2/3, GCM, CCM, OCB3, SIV, key wrap; the hashes, SHAKE, BLAKE2, HMAC, KMAC, Poly1305, GMAC; PBKDF2, HKDF, the TLS PRFs, SP 800-56C, SP 800-108, SSH, Kerberos DR, scrypt, Argon2, PKCS #12; the NTLM pieces; CRC-32. No output disagreed; the one difference of behaviour is `hkdf::expand` refusing a PRK shorter than the hash (kept, RFC 5869 2.3). `docs/notes/crosscheck-sym.md` has the table, the commands and what OpenSSL cannot check (MD2, SEED/Camellia AEADs; cryptokit lacks the X9.63 KDF).

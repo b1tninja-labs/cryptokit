@@ -75,7 +75,9 @@ pkcs12	refused	ct	PKCS #12 key derivation (RFC 7292 appendix B)
 kerberos	refused	ct	Kerberos encryption and checksum types (RFC 3961 and following, RFC 4757); legacy
 kerberos-camellia	refused	ct	Kerberos Camellia types (RFC 6803); legacy
 ntlm	inherits from md4 and md5 (refused)	ct	NTLM (MS-NLMP) keys and signing; legacy
-rdpsec	refused	ct	RDP Standard Security (MS-RDPBCGR 5.3); legacy
+rdpsec	refused	ct	RDP Standard Security (MS-RDPBCGR 5.3) and the RSA of the RDP exchange (5.3.3.1.2, 5.3.4.1); legacy
+rdplic	refused	ct	RDP licensing key schedule, MAC and RC4 wrapper (MS-RDPELE 5.1); legacy
+credssp	not gated (SHA-256 over public values, an approved hash)	ct	CredSSP public-key binding hashes and the version 2 to 4 echo (MS-CSSP 3.1.5)
 selftest	not applicable	not applicable	Known-answer self-tests and a latched error state
 fips-mode	not applicable	not applicable	An opt-in mode that gates on the self-tests; not FIPS validated
 sign-verify	not	ct	verify every ECDSA, DSA and EdDSA signature before returning it (fault check)

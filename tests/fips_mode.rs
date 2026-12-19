@@ -81,6 +81,7 @@ struct Setup {
     rc2: cryptokit::rc2::Rc2,
     cast128: cryptokit::cast128::Cast128,
     rc5: cryptokit::rc5::Rc5,
+    rdp_key: cryptokit::rdpsec::Key,
 }
 
 /// SHA-256 reached through a `Hash` of a caller: the same digests, but not a hash of the module.
@@ -166,6 +167,14 @@ fn build() -> Setup {
         rc2: cryptokit::rc2::Rc2::new(&KEY[..16], 128).unwrap(),
         cast128: cryptokit::cast128::Cast128::new(&KEY[..16]).unwrap(),
         rc5: cryptokit::rc5::Rc5::new(&KEY[..16], 12).unwrap(),
+        rdp_key: cryptokit::rdpsec::session_keys(
+            cryptokit::rdpsec::Side::Client,
+            &[1; 32],
+            &[2; 32],
+            cryptokit::rdpsec::KeyStrength::Bits128,
+        )
+        .unwrap()
+        .mac_key,
     }
 }
 
@@ -1534,6 +1543,72 @@ fn scrypt_argon2_sp80056c_pkcs12_pbes_and_the_legacy_protocols_in_the_mode() {
     assert!(kerberos::check_policy(&cryptokit::policy::Policy::FIPS).is_err());
     assert!(ntlm::check_policy(&cryptokit::policy::Policy::FIPS).is_err());
     assert!(rdpsec::check_policy(&cryptokit::policy::Policy::FIPS).is_err());
+}
+
+/// Round 12 (RDP, PKINIT, CredSSP): the licensing schedule, MAC and RC4 wrapper, the RSA of the RDP exchange, the
+/// certificate hash and the PKINIT `octetstring2key` are refused (MD5, SHA-1, RC4 and unpadded RSA have no approved use
+/// here); the `CredSSP` binding hashes are SHA-256 over public values and work.
+#[test]
+fn rdp_licensing_rdp_rsa_and_pkinit_are_refused_and_credssp_binding_works_in_the_mode() {
+    use cryptokit::policy::Policy;
+    use cryptokit::{credssp, kerberos, rdplic, rdpsec};
+
+    struct Nop;
+    impl rdplic::StreamCipher for Nop {
+        fn apply_keystream(&mut self, _data: &mut [u8]) {}
+    }
+
+    let setup = enter();
+    refused(rdplic::licensing_keys(&[1; 32], &[2; 32], &[3; 48]));
+    panics("licensing MAC", || rdplic::mac(&setup.rdp_key, b"data"));
+    panics("licensing MAC verify", || {
+        rdplic::verify_mac(&setup.rdp_key, b"data", &[0; 16])
+    });
+    refused(rdplic::apply_rc4(&setup.rdp_key, |_| Nop, &mut [0u8; 4]));
+    panics("proprietary certificate hash", || {
+        rdpsec::proprietary_certificate_hash(b"fields")
+    });
+    let n = [0x25u8; 64];
+    refused(rdpsec::encrypt_client_random(&n, &[1, 0, 1, 0], &[7; 32]));
+    refused(rdpsec::decrypt_client_random(
+        &n,
+        &[1, 0, 1, 0],
+        &n,
+        &[1; 64],
+    ));
+    refused(rdpsec::sign_proprietary_certificate(
+        &[0; 16],
+        &n,
+        &[1, 0, 1, 0],
+        &n,
+    ));
+    refused(rdpsec::verify_proprietary_certificate(
+        &[0; 16],
+        &[1; 64],
+        &n,
+        &[1, 0, 1, 0],
+    ));
+    refused(kerberos::octetstring2key_seed(b"x", 16));
+    refused(kerberos::octetstring2key(
+        b"x",
+        kerberos::Enctype::Aes128CtsSha1,
+    ));
+    refused(kerberos::pkinit_dh_reply_key(
+        b"z",
+        &[],
+        &[],
+        kerberos::Enctype::Aes256CtsSha1,
+    ));
+    // the policy says the same before the call
+    assert!(rdplic::check_policy(&Policy::FIPS).is_err());
+    // CredSSP: SHA-256 of the three parts, approved, no refusal
+    let mut data = credssp::CLIENT_SERVER_HASH_MAGIC.to_vec();
+    data.extend_from_slice(&[5; 32]);
+    data.extend_from_slice(b"public key");
+    assert_eq!(
+        credssp::client_server_hash(&[5; 32], b"public key"),
+        sha256(&data)
+    );
 }
 
 #[test]
