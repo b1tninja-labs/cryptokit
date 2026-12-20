@@ -402,3 +402,12 @@ blocks every service listed there, the new ones included.
 None of the algorithms added in round 13 has a known-answer self-test, because none is approved. `Policy::FIPS` and `fips-mode` refuse XChaCha20-Poly1305, SM2, SM3, SM4, RIPEMD (all widths) and
 Whirlpool (constructors return `Error::Fips`, the infallible functions panic through `fips::forbid`). AES-XTS is approved (SP 800-38E) and inherits the AES self-test; in the mode
 `Xts::aes` also refuses equal key halves, as FIPS 140-3 IG C.I requires. `selftest::TESTS` is unchanged.
+## SSH ciphers (2026-12-19)
+
+| Function | Decision | Reading |
+|---|---|---|
+| Blowfish, Twofish, Serpent, IDEA (`blowfish`, `twofish`, `serpent`, `idea`) | refused (constructors return `Error::Fips`; `encrypt_blocks` and `decrypt_blocks` panic; modes refuse through `mode_gate`) | not approved algorithms (SP 800-131A Rev. 2 lists the approved block ciphers; the same reading as Camellia, ARIA, SEED, CAST-128 above). No self-test: a refused algorithm needs none. |
+| `bcrypt_pbkdf` (`bcrypt-pbkdf`) | refused (`Error::Fips`) | not an SP 800-132 construction (PBKDF2 is); it also runs on Blowfish. |
+| `chacha20-poly1305@openssh.com` (`ssh-chacha`) | refused (`Error::Fips` from every method) | ChaCha20 and Poly1305 are refused already (`chacha`); this type adds a gate before the first call so `open` does not reach the primitive's panicking `forbid`. |
+
+`selftest::TESTS` is unchanged. `tests/fips_mode.rs::ssh_legacy_ciphers_are_refused` checks every row.

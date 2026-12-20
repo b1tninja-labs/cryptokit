@@ -35,6 +35,20 @@ area the newest entry is first.
 - `Alg` gained `XChaCha20Poly1305`, `AesXts`, `Sm4` and `Sm2`; `HashId` gained `Sm3`, `Ripemd160`, `Ripemd128`, `Ripemd256`,
   `Ripemd320`, `Whirlpool`. Both are `non_exhaustive`; the bit sets are `u128` and have 77 and 27 members.
 - Tooling: `tests/data/new_algos_oracle.py`. Every primitive was mutation-checked (`docs/notes/round13-algorithms.md`).
+### Round 13: the SSH ciphers
+
+- **Blowfish** (`blowfish`), **IDEA** (`idea`) and **`bcrypt_pbkdf`** (`bcrypt-pbkdf`, over Blowfish and SHA-512): legacy, `full` only.
+  **Twofish** (`twofish`), **Serpent** (`serpent`) and the OpenSSH **`chacha20-poly1305@openssh.com`** construction
+  (`ssh-chacha`, `sshchacha::SshChaCha20Poly1305`): `default` and `full`. All six are refused by `fips-mode` and `Policy::FIPS` and
+  absent from `Policy::CNSA2` (new `Alg` variants `Blowfish`, `Twofish`, `Serpent`, `Idea`, `BcryptPbkdf`, `SshChaCha20Poly1305`);
+  each has a `new_under_policy` form, a redacted `Debug` and a key schedule wiped on drop. The four ciphers are `BlockCipher`s, so
+  `cbc`, `ecb`, `ctr`, `cfb` and `ofb` work over them. Blowfish takes keys of 4 to 56 octets, Twofish 16, 24 and 32, Serpent 16 to
+  32 (short keys padded), IDEA 16; `bcrypt_pbkdf` has OpenBSD's domain. **Blowfish and `bcrypt_pbkdf` are not constant time**
+  (`docs/notes/constant-time.md`); Twofish, Serpent and IDEA are.
+  Evidence: **no served source defines any of it**; 543 oracle rows (`docs/vectors.md`), four real `ssh-keygen` private-key
+  files decrypted end to end, the Blowfish constants computed from pi. The packet form of the OpenSSH ChaCha20-Poly1305 (the
+  header key, the encrypted length) is checked only against a composition of RFC 8439 primitives and is **unverified against
+  OpenSSH**. `docs/notes/ssh-ciphers.md`. Not built: 3IDEA, Twofish keys other than 16, 24 and 32 octets.
 ### Round 12: RDP, PKINIT and CredSSP support (added after the draft was grouped)
 
 - **RDP licensing, RDP RSA, PKINIT `octetstring2key` and CredSSP binding hashes** (new features `rdplic` (legacy, `full` only) and `credssp`

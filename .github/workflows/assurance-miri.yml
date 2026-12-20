@@ -379,6 +379,16 @@ jobs:
               cargo +nightly miri test --all-features --test gostsym -- --exact ctr_acpkm_argument_checks ktree_checks_its_arguments rfc_8645_a2_2_omac_acpkm_master_aes_256
               cargo +nightly miri test --all-features --test hybrid -- --exact nothing_secret_reaches_debug openpgp_combiner_is_sha3_256_over_the_rfc_9980_layout ssh_mlkem768x25519_is_laid_out_and_hashed_as_rfc_10042_says ssh_policy tls_policy
               cargo +nightly miri test --all-features --test kerberos_camellia -- --exact argument_checks_and_prf
+          # Round 13 (the SSH ciphers), timed one test per process on 2026-12-19 on a loaded machine with a 240 second limit. In
+          # `tests/ssh_ciphers.rs` these 15 of 28 finish (the longest, `blowfish::key_lengths_and_round_trip`, in about 90 seconds). Left
+          # out because they exceeded the limit: every `bcrypt::` test (the key schedule runs 521 encryptions for each of the
+          # 64 expansions of each round, and the four key files use 3 to 16 rounds), `blowfish::oracle_rows_...`, `serpent::serpent_oracle_rows`,
+          # `serpent::key_lengths_and_round_trip`, `twofish::twofish_oracle_rows`, `twofish::key_lengths_and_round_trip` and
+          # `sshchacha::oracle_rows_of_the_composition`. `tests/fuzz_ssh_ciphers.rs` ignores itself under Miri.
+          - shard: tests-r13-1
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test ssh_ciphers -- --exact blowfish::cbc_chains_across_packets_as_ssh_does blowfish::debug_is_redacted_and_the_policy_refuses blowfish::key_lengths_and_round_trip blowfish::the_zero_key_and_block_known_answer_agrees_with_the_oracle idea::debug_is_redacted_and_the_policy_refuses idea::edge_words_round_trip idea::idea_oracle_rows idea::key_length_and_round_trip serpent::debug_is_redacted_and_the_policy_refuses serpent::short_keys_are_padded_with_a_one_bit sshchacha::a_bad_tag_leaves_the_packet_untouched_and_nothing_is_decrypted sshchacha::key_length_aad_bound_and_policy sshchacha::sequence_numbers_and_the_two_keys_are_independent twofish::debug_is_redacted_and_the_policy_refuses twofish::the_zero_key_known_answer_agrees_with_the_oracle
           # Tests written for mutation-run survivors; five of them are too slow here.
           - shard: mutants
             miriflags: -Zmiri-strict-provenance

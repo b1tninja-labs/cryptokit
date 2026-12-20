@@ -135,8 +135,23 @@ fn the_legacy_features_are_never_in_default() {
     // AGENTS.md invariant 9, and the rule that fips-mode is in neither set.
     let features = manifest_features();
     for legacy in [
-        "sha1", "md5", "md4", "md2", "des", "rc2", "cast128", "rc5", "dsa", "ecc-p192", "kerberos",
-        "ntlm", "rdpsec", "rdplic",
+        "sha1",
+        "md5",
+        "md4",
+        "md2",
+        "des",
+        "rc2",
+        "cast128",
+        "rc5",
+        "dsa",
+        "ecc-p192",
+        "kerberos",
+        "ntlm",
+        "rdpsec",
+        "rdplic",
+        "blowfish",
+        "idea",
+        "bcrypt-pbkdf",
     ] {
         assert!(
             !features["default"].iter().any(|f| f == legacy),

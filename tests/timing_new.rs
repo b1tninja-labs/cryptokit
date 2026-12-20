@@ -549,6 +549,21 @@ fn timing_new_block_ciphers() {
     cipher(&mut t, "CAST-128 (10-octet key, 12 rounds)", 10, |k| {
         cast128::Cast128::new(k).expect("key")
     });
+    cipher(&mut t, "Twofish-128", 16, |k| {
+        cryptokit::twofish::Twofish::new(k).expect("key")
+    });
+    cipher(&mut t, "Twofish-256", 32, |k| {
+        cryptokit::twofish::Twofish::new(k).expect("key")
+    });
+    cipher(&mut t, "Serpent-128", 16, |k| {
+        cryptokit::serpent::Serpent::new(k).expect("key")
+    });
+    cipher(&mut t, "Serpent-256", 32, |k| {
+        cryptokit::serpent::Serpent::new(k).expect("key")
+    });
+    cipher(&mut t, "IDEA", 16, |k| {
+        cryptokit::idea::Idea::new(k).expect("key")
+    });
     t.finish();
 }
 

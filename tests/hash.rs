@@ -184,8 +184,21 @@ fn ssh_kdf() {
     kdf_cases::ssh_kdf();
 }
 
+/// `bcrypt_pbkdf` of OpenBSD and OpenSSH. **Oracle data, not a published vector**: the value is the output of Python `bcrypt` 5.0.0
+/// `bcrypt.kdf(b"password", b"salt", 32, 4)`; the full set (23 parameter sets, and real `ssh-keygen` key files) is in
+/// `tests/ssh_ciphers.rs`.
 #[test]
-#[ignore = "not implemented: kdf.bcrypt_pbkdf"]
+#[cfg(feature = "bcrypt-pbkdf")]
 fn bcrypt_pbkdf() {
-    panic!("not implemented: kdf.bcrypt_pbkdf");
+    let mut out = [0u8; 32];
+    cryptokit::bcrypt_pbkdf::bcrypt_pbkdf(b"password", b"salt", 4, &mut out).unwrap();
+    let hex = out.iter().fold(String::new(), |mut s, b| {
+        use core::fmt::Write;
+        write!(s, "{b:02x}").unwrap();
+        s
+    });
+    assert_eq!(
+        hex,
+        "5bbf0cc293587f1c3635555c27796598d47e579071bf427e9d8fbe842aba34d9"
+    );
 }

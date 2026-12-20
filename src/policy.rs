@@ -271,6 +271,18 @@ pub enum Alg {
     Sm2,
     /// AES-XTS (IEEE 1619, SP 800-38E): the XEX tweakable mode with ciphertext stealing, for storage; no authentication.
     AesXts,
+    /// Blowfish, in any mode: legacy (64-bit blocks), not approved.
+    Blowfish,
+    /// Twofish, in any mode: not approved.
+    Twofish,
+    /// Serpent, in any mode: not approved.
+    Serpent,
+    /// IDEA, in any mode: legacy (64-bit blocks), not approved.
+    Idea,
+    /// `bcrypt_pbkdf`, the key derivation of OpenSSH private keys (over Blowfish): not approved.
+    BcryptPbkdf,
+    /// The `chacha20-poly1305@openssh.com` construction of SSH (two `ChaCha20` keys, an encrypted length): not approved.
+    SshChaCha20Poly1305,
 }
 
 bit_set! {
@@ -670,7 +682,13 @@ impl Policy {
             .without(Alg::XChaCha20Poly1305)
             .without(Alg::Sm4)
             .without(Alg::Sm2)
-            .without(Alg::RdpLicensing),
+            .without(Alg::RdpLicensing)
+            .without(Alg::Blowfish)
+            .without(Alg::Twofish)
+            .without(Alg::Serpent)
+            .without(Alg::Idea)
+            .without(Alg::BcryptPbkdf)
+            .without(Alg::SshChaCha20Poly1305),
         sign_hashes: FIPS_SIGN_HASHES,
         verify_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
         mac_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
@@ -1227,7 +1245,7 @@ mod tests {
     #[test]
     fn every_set_member_has_a_bit_in_the_mask() {
         assert!(
-            (Alg::CompositeSig as u32) < 128,
+            (Alg::SshChaCha20Poly1305 as u32) < 128,
             "Alg fills the 128-bit mask: widen AlgSet first"
         );
         assert!((HashId::Gost341194 as u32) < 128);

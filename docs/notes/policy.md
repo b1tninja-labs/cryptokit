@@ -205,3 +205,18 @@ anywhere. **Treat it as a documented stub to be completed from the advisory.**
 * `new_under_policy` exists for SM4 and XChaCha20-Poly1305, `sign_with_nonce_under_policy`, `verify_under_policy` and the encryption pair for SM2 (all `Alg::Sm2`); the hashes
   are checked where a hash is chosen (`check_hash`), as for the existing ones.
 * SM2 has no `Curve` member: `curveSM2` is the only curve of the module, so `Alg::Sm2` is the whole switch.
+## SSH ciphers (2026-12-19)
+
+* `Alg::Blowfish`, `Alg::Twofish`, `Alg::Serpent`, `Alg::Idea` (features `blowfish`, `twofish`, `serpent`, `idea`): any mode.
+  `PERMISSIVE` allows them; `Policy::FIPS` removes them (none is approved) and `Policy::CNSA2` does not list them.
+  `Blowfish::new_under_policy` and the three others check `Alg` before the key. Under `fips-mode` every constructor returns
+  `Error::Fips`, a cipher keyed before the mode panics in `encrypt_blocks` and `decrypt_blocks`, and the modes refuse it through
+  `mode_gate`.
+* `Alg::BcryptPbkdf` (feature `bcrypt-pbkdf`): the `Policy::check_kdf` bounds apply (salt, iteration count = `rounds`, output
+  length); `bcrypt_pbkdf_under_policy` is the checked form. The plain `bcrypt_pbkdf` has only the domain of the OpenBSD function
+  (non-empty password and salt, `rounds >= 1`, 1 to 1024 output octets).
+* `Alg::SshChaCha20Poly1305` (feature `ssh-chacha`): separate from `Alg::ChaCha20Poly1305` (the RFC 8439 AEAD) because it is a
+  different construction with a different caller; both are removed by `FIPS` and absent from `CNSA2`.
+  `SshChaCha20Poly1305::new_under_policy` is the checked constructor.
+* The primitives still accept every size a protocol uses and refuse nothing a deployment might want; a deployment that wants the
+  RFC 4253 advice "128 bits or more" (`aes_min_key_len` is for AES only) says so in its own check.

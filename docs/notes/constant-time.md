@@ -561,3 +561,27 @@ No timing harness result is claimed for any of these; the table below is the des
 | SM3, RIPEMD, XChaCha20 (HChaCha20) | none: 32-bit add, rotate, XOR and boolean functions | no secret-dependent branch or index |
 | AES-XTS | the tweak doubling by alpha | a mask (`0x87 & -(msb)`), not a branch; the cipher is AES (see the AES entry); the data-unit length is public; the stealing branch depends on the length only |
 | SM2 | scalar multiplication by `d` or the nonce; `(1 + d)^-1` | the `weier` engine's fixed-window constant-time `mul`; Montgomery products on guarded limbs; `1 + d` has no zero (checked when the key is made, in constant time on the limbs). Verification and `s G + t P` are variable time on public values. The check value `C3` is compared by `ct::eq` |
+## Blowfish, bcrypt_pbkdf, Twofish, Serpent and IDEA (2026-12-19)
+
+* **Blowfish (`blowfish`) and `bcrypt_pbkdf` are not constant time and do not pretend to be.** Every round indexes four 256-word
+  tables by octets of the data (`F(x) = ((S0[a] + S1[b]) ^ S2[c]) + S3[d]`), and the key schedule does so by octets derived from
+  the key, writing the tables it reads: a secret-dependent memory access in both directions, observable through the data cache
+  by a process on the same core. The 4 KiB of tables is 64 cache lines of 64 octets, which narrows the leak and does not remove
+  it. The scan-the-whole-table treatment that `camellia`, `cast128` and `rc2` get (`src/sbox.rs`) was **not applied** on
+  purpose: it costs 256 reads for each of 64 lookups per block and 521 blocks per key schedule, and `bcrypt_pbkdf` (OpenSSH's
+  private-key KDF, 16 rounds by default, each 129 key expansions) would go from about 0.1 s to minutes. bcrypt is *defined* by
+  those data-dependent accesses (its cost to an attacker rests on them). No timing result is claimed. The tables are a
+  `ct::Secret` and are wiped on drop. Use AES or ChaCha20 where the observer can share the machine.
+* **Twofish (`twofish`)** is constant time in the sense of the other table ciphers: the only tables are the eight 4-bit
+  permutations of `q0` and `q1`, read through `sbox::lookup_small` (a scan of 16 entries), and the GF(2^8) products by the MDS and
+  RS matrices double the secret operand by a mask and test bits of the public matrix element. `h` is computed on every call, so
+  there is **no key-dependent S-box table** to scan (the reference's fast form precomputes four 256-entry tables from the key,
+  which this code does not). The price is speed: a few hundred masked operations per byte (no rate is claimed; `tests/timing_new.rs`
+  has an ignored row for it). No timing harness result is claimed beyond that reading.
+* **Serpent (`serpent`)** is bitsliced: the S-boxes are evaluated as the sum of minterms of their truth table over four 32-bit
+  words, the linear transformation is rotations, shifts and XORs. No table is indexed by a secret and no branch is on data (the
+  branches in `apply_box` are on the public table entries). Constant time on a CPU whose shifts and rotates are.
+* **IDEA (`idea`)** has no table. The multiplication modulo 2^16 + 1 with the 0 = 2^16 rule is branch-free (a mask for the zero
+  case, a mask for the final correction) and the inverse of a subkey is `x^65535` by a fixed square-and-multiply, so a key
+  octet never reaches a branch or an address. Constant time on a CPU whose 32 and 64-bit multiplies are.
+* The compiler caveat of `src/sbox.rs` applies: from safe Rust the shape cannot be guaranteed after optimisation.

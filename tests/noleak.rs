@@ -766,6 +766,31 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         "the permutation S and the two indices",
     ),
     (
+        "blowfish.rs",
+        "Blowfish",
+        Class::Secret,
+        "the P-array and the four key-dependent S-boxes",
+    ),
+    (
+        "twofish.rs",
+        "Twofish",
+        Class::Secret,
+        "the 40 subkeys and the S-vector words",
+    ),
+    ("serpent.rs", "Serpent", Class::Secret, "the 33 round keys"),
+    (
+        "idea.rs",
+        "Idea",
+        Class::Secret,
+        "the encryption and decryption subkeys",
+    ),
+    (
+        "sshchacha.rs",
+        "SshChaCha20Poly1305",
+        Class::Secret,
+        "the main and the header ChaCha20 keys",
+    ),
+    (
         "des.rs",
         "TripleDes",
         Class::Secret,
@@ -1381,6 +1406,39 @@ fn primitives(cov: &mut Coverage) {
             cov.hit("rc5.rs", "Rc5");
             assert_debug_clean("Rc4", &cryptokit::rc4::Rc4::new(&k).unwrap(), &marks);
             cov.hit("rc4.rs", "Rc4");
+            assert_debug_clean(
+                "Blowfish",
+                &cryptokit::blowfish::Blowfish::new(&k[..16]).unwrap(),
+                &marks,
+            );
+            cov.hit("blowfish.rs", "Blowfish");
+            assert_debug_clean(
+                "Twofish",
+                &cryptokit::twofish::Twofish::new(&k[..16]).unwrap(),
+                &marks,
+            );
+            cov.hit("twofish.rs", "Twofish");
+            assert_debug_clean(
+                "Serpent",
+                &cryptokit::serpent::Serpent::new(&k[..16]).unwrap(),
+                &marks,
+            );
+            cov.hit("serpent.rs", "Serpent");
+            assert_debug_clean(
+                "Idea",
+                &cryptokit::idea::Idea::new(&k[..16]).unwrap(),
+                &marks,
+            );
+            cov.hit("idea.rs", "Idea");
+            assert_debug_clean(
+                "SshChaCha20Poly1305",
+                &cryptokit::sshchacha::SshChaCha20Poly1305::new(
+                    &[k.to_vec(), k.to_vec()].concat()[..64],
+                )
+                .unwrap(),
+                &marks,
+            );
+            cov.hit("sshchacha.rs", "SshChaCha20Poly1305");
             let mgm = cryptokit::mgm::Mgm::new(cryptokit::kuznyechik::Kuznyechik::new(&k).unwrap())
                 .unwrap();
             assert_debug_clean("Mgm", &mgm, &marks);
@@ -2331,6 +2389,15 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("rc2.rs", "Rc2", Via("ct.rs", "Secret")),
     ("rc5.rs", "Rc5", Via("ct.rs", "Secret")),
     ("rc4.rs", "Rc4", Via("ct.rs", "Secret")),
+    ("blowfish.rs", "Blowfish", Via("ct.rs", "Secret")),
+    ("twofish.rs", "Twofish", Via("ct.rs", "Secret")),
+    ("serpent.rs", "Serpent", Via("ct.rs", "Secret")),
+    ("idea.rs", "Idea", Via("ct.rs", "Secret")),
+    (
+        "sshchacha.rs",
+        "SshChaCha20Poly1305",
+        Via("ct.rs", "Secret"),
+    ),
     ("des.rs", "TripleDes", Via("ct.rs", "Secret")),
     ("bignum.rs", "Uint", Own),
     ("chacha.rs", "ChaCha20Poly1305", Own),

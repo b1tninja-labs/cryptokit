@@ -83,6 +83,11 @@ struct Setup {
     rc5: cryptokit::rc5::Rc5,
     rdp_key: cryptokit::rdpsec::Key,
     rc4: cryptokit::rc4::Rc4,
+    blowfish: cryptokit::blowfish::Blowfish,
+    twofish: cryptokit::twofish::Twofish,
+    serpent: cryptokit::serpent::Serpent,
+    idea: cryptokit::idea::Idea,
+    ssh_chacha: cryptokit::sshchacha::SshChaCha20Poly1305,
 }
 
 /// SHA-256 reached through a `Hash` of a caller: the same digests, but not a hash of the module.
@@ -177,6 +182,11 @@ fn build() -> Setup {
         .unwrap()
         .mac_key,
         rc4: cryptokit::rc4::Rc4::new(&KEY[..16]).unwrap(),
+        blowfish: cryptokit::blowfish::Blowfish::new(&KEY[..16]).unwrap(),
+        twofish: cryptokit::twofish::Twofish::new(&KEY[..16]).unwrap(),
+        serpent: cryptokit::serpent::Serpent::new(&KEY[..16]).unwrap(),
+        idea: cryptokit::idea::Idea::new(&KEY[..16]).unwrap(),
+        ssh_chacha: cryptokit::sshchacha::SshChaCha20Poly1305::new(&[7u8; 64]).unwrap(),
     }
 }
 
@@ -1886,4 +1896,53 @@ fn x9_kdfs_in_the_mode() {
     refused(x942kdf::derive_asn1::<Sha256>(&z[..13], &info, &mut okm));
     refused(x942kdf::derive_asn1::<md5::Md5>(&z, &info, &mut okm));
     refused(x942kdf::derive_asn1::<OutsideHash>(&z, &info, &mut okm));
+}
+
+/// Blowfish, Twofish, Serpent, IDEA, `bcrypt_pbkdf` and the SSH ChaCha20-Poly1305 are not approved and have no self-test: a key
+/// is not made, a cipher keyed before the mode panics in every method that moves it (and so does a mode over it), and
+/// `bcrypt_pbkdf` is refused.
+#[test]
+fn ssh_legacy_ciphers_are_refused() {
+    use cryptokit::blockcipher::BlockCipher;
+    let setup = enter();
+    refused(cryptokit::blowfish::Blowfish::new(&KEY[..16]));
+    refused(cryptokit::twofish::Twofish::new(&KEY[..16]));
+    refused(cryptokit::serpent::Serpent::new(&KEY[..16]));
+    refused(cryptokit::idea::Idea::new(&KEY[..16]));
+    refused(cryptokit::sshchacha::SshChaCha20Poly1305::new(&[7u8; 64]));
+    let mut okm = [0u8; 32];
+    refused(cryptokit::bcrypt_pbkdf::bcrypt_pbkdf(
+        b"pw", b"salt", 1, &mut okm,
+    ));
+    assert_eq!(okm, [0; 32], "a refused derivation produces no output");
+    let mut b8 = [[1u8; 8]];
+    let mut b16 = [[1u8; 16]];
+    panics("Blowfish", || setup.blowfish.encrypt_blocks(&mut b8));
+    panics("Blowfish decrypt", || {
+        setup.blowfish.decrypt_blocks(&mut b8);
+    });
+    panics("IDEA", || setup.idea.encrypt_blocks(&mut b8));
+    panics("IDEA decrypt", || setup.idea.decrypt_blocks(&mut b8));
+    panics("Twofish", || setup.twofish.encrypt_blocks(&mut b16));
+    panics("Twofish decrypt", || setup.twofish.decrypt_blocks(&mut b16));
+    panics("Serpent", || setup.serpent.encrypt_blocks(&mut b16));
+    panics("Serpent decrypt", || setup.serpent.decrypt_blocks(&mut b16));
+    // the modes ask the cipher first
+    let mut data = [0u8; 16];
+    refused(cryptokit::cbc::encrypt_in_place(
+        &setup.twofish,
+        &[0; 16],
+        &mut data,
+    ));
+    refused(cryptokit::cbc::decrypt_in_place(
+        &setup.blowfish,
+        &[0; 8],
+        &mut data,
+    ));
+    // the ChaCha20 behind the SSH construction: refused with an error in every method, and nothing is moved
+    let mut pkt = [3u8; 20];
+    refused(setup.ssh_chacha.seal(0, 4, &mut pkt));
+    refused(setup.ssh_chacha.open(0, 4, &mut pkt, &[0; 16]));
+    refused(setup.ssh_chacha.decrypt_length(0, &[3; 4]));
+    assert_eq!(pkt, [3; 20], "a refused call produces no output");
 }

@@ -37,8 +37,9 @@ little-endian RSA of the proprietary certificate and the Security Exchange, `rdp
 The ANSI X9.63 KDF (`x963kdf`, with the RFC 5753 `ECC-CMS-SharedInfo`) and the X9.42 ASN.1 KDF (`x942kdf`, RFC 2631 2.1.2) are in
 `default`; their evidence is oracle data and hand-written DER, no document prints a vector (`docs/notes/round12-kdf-rc4.md`).
 
-Block ciphers and modes: AES; with their own features DES and Triple DES, Camellia, ARIA, SEED, Kuznyechik, Magma and the legacy
-RC2, CAST-128 and RC5. Modes are generic over `cryptokit::blockcipher::BlockCipher`: `cbc`, `ctr`, `cmac`, `ccm`, `keywrap`
+Block ciphers and modes: AES; with their own features DES and Triple DES, Camellia, ARIA, SEED, Kuznyechik, Magma, Twofish and
+Serpent and the legacy RC2, CAST-128, RC5, Blowfish and IDEA (the last two, with `bcrypt_pbkdf` and the OpenSSH ChaCha20-Poly1305
+construction, are the SSH ciphers of `docs/notes/ssh-ciphers.md`; none has a served specification, all are held to oracle data). Modes are generic over `cryptokit::blockcipher::BlockCipher`: `cbc`, `ctr`, `cmac`, `ccm`, `keywrap`
 (feature `kw`), `cts`, `ecb`, `cfb`, `ofb`, `xcbc`, `ocb`, `siv`, `gcm-siv`, `gcm::Gmac`, and `mgm` (RFC 9058) over a 64- or
 128-bit cipher. OCB, SIV, GCM-SIV and XCBC are not approved; the FIPS mode refuses them. DES is legacy and constant time by
 bitslicing (one pass costs 6 us for one block and 10 us for 64, see `docs/notes/cipher.md`). RC4 (feature `rc4`, legacy, `full` only, refused in the FIPS mode) was moved from `rdpkit`; its algorithm is in no source this project can
@@ -116,7 +117,7 @@ nothing else. The per-file account is `docs/vectors.md`; what is not built is `d
 | Hashes | `sha1` `sha2` `sha3` `md5` `md4` `md2` `blake2` `cshake` | FIPS 180-4, FIPS 202, RFC 1319, 1320, 1321, 7693, SP 800-185 | HMAC-SHA3, KMAC | SHA-3 table | |
 | MAC, KDF | `hmac` `hkdf` `pbkdf2` `prf` `kbkdf` `ikeprf` `tlsprf` `sshkdf` `sp80056c` `scrypt` `argon2` | RFC 4231, 5869, 7914, 8009, 9106 | HMAC, HKDF, PBKDF2 | Argon2id table | |
 | Password formats | `pbes` `pkcs12` `crc32` | RFC 9879 appendix A.1 | | PKCS #12 derivation and PBES1 files (OpenSSL) | PKCS #12 derivation has no published vector |
-| Block ciphers | `aes` `des` `camellia` `aria` `seed` `kuznyechik` `magma` `rc2` `cast128` `rc5` | FIPS 197, RFC appendices | | DES and mode tables | RC5-64 and RC5-16 not built (no vectors); RC4 not built |
+| Block ciphers | `aes` `des` `camellia` `aria` `seed` `kuznyechik` `magma` `rc2` `cast128` `rc5` `blowfish` `twofish` `serpent` `idea` | FIPS 197, RFC appendices | | DES and mode tables | RC5-64 and RC5-16 not built (no vectors); RC4 not built; Blowfish, Twofish, Serpent, IDEA: oracle data only |
 | Modes and AEAD | `ctr` `cmac` `ccm` `kw` `cts` `gcm` `ecb` `cfb` `ofb` `xcbc` `ocb` `siv` `gcm-siv` `mgm` `chacha` | SP 800-38A to F, RFC 3394, 3610, 4493, 5297, 7253, 8439, 8452, 9058 | GCM, CCM, CMAC, key wrap, SIV, GCM-SIV, ChaCha20-Poly1305 | mode tables | AES-XTS, XChaCha20 not built |
 | RSA | `rsa` | RFC 8448 signatures | 83 `rsa_*` files | OAEP, PSS and PKCS #1 tables (OpenSSL) | key generation: structural tests only |
 | Finite-field DH, DSA | `ffdh` `dsa` | RFC 5114 appendix A, RFC 6979 A.2.1, A.2.2, RFC 6955 | DSA files | DSA nonce table | DSA parameter generation not built |

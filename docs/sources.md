@@ -468,6 +468,18 @@ No test vector is new: the fuzz targets reuse the fixtures already cited (`tests
 | NIST SP 800-38B section 6.1 | named by the C2SP text for the subkey derivation; **not re-read in this round** (the derivation was taken from the C2SP text) | `Xaes256Gcm::new` |
 | IEEE 1619 (AES-XTS), GB/T 32905, 32907, 32918 (SM3, SM4, SM2), GM/T 0003, XChaCha20 (the IETF draft), Blowfish, Twofish, Serpent, IDEA, RIPEMD-160, Whirlpool, Tiger, Kalyna, RC4, the OpenSSH `PROTOCOL.chacha20poly1305`, the sntrup761 specification (NTRU Prime) | **not served; searched again with different queries** (`docs/notes/protocol-coverage.md`, last section). **Round 13 built AES-XTS, XChaCha20-Poly1305, SM3, SM4, RIPEMD and Whirlpool anyway, against OpenSSL as a labelled oracle** (section below); Blowfish, Twofish, Serpent, IDEA, Tiger, Kalyna, SM2 and the OpenSSH ChaCha are still not built | see the round 13 section |
 
+## Round 13: the SSH ciphers (2026-12-19)
+
+| Document | Read | Used by |
+|---|---|---|
+| RFC 4253 | section 6.3 (the SSH cipher names `3des-cbc`, `blowfish-cbc`, `twofish*-cbc`, `serpent*-cbc`, `idea-cbc` and their key sizes as the RFC lists them) | the key-length rules and the test names; nothing about the algorithms |
+| RFC 4344 | section 4 (the `-ctr` names: the counter is the big-endian block, incremented as an integer) | `ctr` over the new ciphers in `tests/ssh_ciphers.rs` |
+| Blowfish, Twofish, Serpent, IDEA | **not served; searched** with `rfc_search`, `draft_search`, `man_search`, `iso_search`, `nist_search` (names, "Feistel", "S-box", "64-bit block") on 2026-12-19: nothing defines any of them. The code is the author's knowledge of each algorithm, **checked against oracle data, not against a specification** | `blowfish`, `twofish`, `serpent`, `idea` |
+| Blowfish's pi constants | computed, not copied: `tests/data/blowfish_pi.py` evaluates the fractional hexadecimal digits of pi (Machin's formula over integers) and writes `src/blowfish_tables.rs`; the 1042 words are the first 1042 of them. The generator output and the file agree byte for byte after `cargo fmt` | `blowfish_tables.rs` |
+| OpenSSH `bcrypt_pbkdf.c`, `PROTOCOL.chacha20poly1305`, `PROTOCOL.key`, the bcrypt paper | **not served** (`draft_search`, `man_search`, `rfc_search`); recollection only, held to Python `bcrypt.kdf` and to four key files made by OpenSSH 10.3p1 `ssh-keygen` | `bcrypt_pbkdf`, `sshchacha` |
+
+The oracles are named in `docs/vectors.md`. None is a specification and none is a second independent reading of one.
+
 ## Timing harness extension (2026-12-19)
 
 | Source | Read | Used for |

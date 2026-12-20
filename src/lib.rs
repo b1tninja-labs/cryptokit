@@ -39,7 +39,7 @@
 //! `tests/feature_matrix.rs` fails when a feature is missing from it or its sets disagree with the manifest.
 //!
 //! * **Sets**: whether the feature is in `default` and in `full`. A feature in `full` only is legacy or deprecated
-//!   (SHA-1, MD5, MD4, MD2, DES, RC2, CAST-128, RC5, RC4, P-192, DSA, Kerberos, NTLM, RDP Standard Security) or a
+//!   (SHA-1, MD5, MD4, MD2, DES, RC2, CAST-128, RC5, RC4, Blowfish, IDEA, `bcrypt_pbkdf`, P-192, DSA, Kerberos, NTLM, RDP Standard Security) or a
 //!   test aid (`selftest`). `fips-mode` is in neither: asking for everything adds no gate.
 //! * **FIPS mode**: what happens to the feature once `fips::enable` has been called (feature `fips-mode`).
 //!   `self-tested` means a known-answer test in `selftest` gates it; `inherits` that it has no test of its own and
@@ -85,6 +85,12 @@
 //! | `cast128` | full only | - | `cast128` | refused | ct (scans its tables) | CAST-128 (RFC 2144, legacy) |
 //! | `rc5` | full only | - | `rc5` | refused | ct on a CPU with a constant-time rotate | RC5 (RFC 2040, legacy) |
 //! | `rc4` | full only | - | `rc4` | refused | vt (state indexed by secret octets; cache-timing) | RC4 (RFC 6229 vectors, RFC 4345 discard; legacy) |
+//! | `blowfish` | full only | - | `blowfish` | refused | vt (S-boxes indexed by data and key; see module docs) | Blowfish (legacy; SSH `blowfish-cbc`/`-ctr`) |
+//! | `twofish` | default, full | - | `twofish` | refused | ct (scans its 4-bit tables) | Twofish, 128/192/256-bit keys (SSH `twofish*`) |
+//! | `serpent` | default, full | - | `serpent` | refused | ct (bitsliced) | Serpent, 128 to 256-bit keys (SSH `serpent*`) |
+//! | `idea` | full only | - | `idea` | refused | ct (no table; branch-free multiplication) | IDEA (legacy; SSH `idea-cbc`/`-ctr`) |
+//! | `bcrypt-pbkdf` | full only | `blowfish`, `sha2` | `bcrypt_pbkdf` | refused | vt (Blowfish state indexed by the password) | bcrypt_pbkdf (OpenSSH private-key KDF) |
+//! | `ssh-chacha` | default, full | `chacha` | `sshchacha` | refused | ct | `chacha20-poly1305@openssh.com` (two keys, encrypted length, sequence-number nonce) |
 //! | `kuznyechik` | default, full | - | `kuznyechik` | refused | ct (scans its tables) | Kuznyechik (GOST R 34.12-2015, RFC 7801) |
 //! | `magma` | default, full | - | `magma` | refused | ct (scans its tables) | Magma (GOST R 34.12-2015, RFC 8891) |
 //! | `mgm` | default, full | - | `mgm` | refused | ct | MGM AEAD (RFC 9058) over a 64- or 128-bit block cipher |
@@ -167,11 +173,17 @@ pub mod aes;
 pub mod argon2;
 #[cfg(feature = "aria")]
 pub mod aria;
+#[cfg(feature = "bcrypt-pbkdf")]
+pub mod bcrypt_pbkdf;
 #[cfg(feature = "bignum")]
 pub mod bignum;
 #[cfg(feature = "blake2")]
 pub mod blake2;
 pub mod blockcipher;
+#[cfg(feature = "blowfish")]
+pub mod blowfish;
+#[cfg(feature = "blowfish")]
+mod blowfish_tables;
 #[cfg(feature = "brainpool")]
 pub mod bp224r1;
 #[cfg(feature = "brainpool")]
@@ -195,6 +207,10 @@ pub mod cast128;
     feature = "rc2",
     feature = "cast128",
     feature = "rc5",
+    feature = "blowfish",
+    feature = "twofish",
+    feature = "serpent",
+    feature = "idea",
     feature = "kuznyechik",
     feature = "magma",
     feature = "gost28147"
@@ -282,6 +298,8 @@ pub mod hkdf;
 pub mod hmac;
 #[cfg(feature = "hybrid")]
 pub mod hybrid;
+#[cfg(feature = "idea")]
+pub mod idea;
 #[cfg(feature = "ikeprf")]
 pub mod ikeprf;
 #[cfg(feature = "kbkdf")]
@@ -369,7 +387,8 @@ pub mod rsa;
     feature = "rc2",
     feature = "gost28147",
     feature = "sm4",
-    feature = "whirlpool"
+    feature = "whirlpool",
+    feature = "twofish"
 ))]
 mod sbox;
 #[cfg(feature = "scrypt")]
@@ -396,6 +415,8 @@ pub mod sectk571;
 pub mod seed;
 #[cfg(feature = "selftest")]
 pub mod selftest;
+#[cfg(feature = "serpent")]
+pub mod serpent;
 #[cfg(feature = "sha1")]
 pub mod sha1;
 #[cfg(feature = "sha2")]
@@ -406,6 +427,8 @@ pub mod sha3;
 pub mod siv;
 #[cfg(feature = "slhdsa")]
 pub mod slhdsa;
+#[cfg(feature = "ssh-chacha")]
+pub mod sshchacha;
 #[cfg(feature = "sshkdf")]
 pub mod sshkdf;
 #[cfg(feature = "streebog")]
@@ -429,6 +452,8 @@ pub mod sp80056c;
 pub mod streamcipher;
 #[cfg(feature = "tlsprf")]
 pub mod tlsprf;
+#[cfg(feature = "twofish")]
+pub mod twofish;
 #[cfg(feature = "umac")]
 pub mod umac;
 #[cfg(feature = "ecc")]
