@@ -371,7 +371,12 @@ fn lms_and_hss_reject_every_mutation_and_hostile_header() {
         let mut r = R(Rng::new(0x1A5 + levels as u64));
         for _ in 0..iters(2) {
             let msg = rng.vec_below(100);
-            let sig = guard("lms", || key.sign(&msg, &mut r)).unwrap();
+            // (round 12: a key of 32 one-time keys is used up after a few hundred cases of a long soak)
+            let sig = match guard("lms", || key.sign(&msg, &mut r)) {
+                Ok(sig) => sig,
+                Err(lms::SignError::Exhausted) => break,
+                Err(e) => panic!("sign: {e:?}"),
+            };
             guard("lms", || lms::verify(&public, &msg, &sig)).unwrap();
             for _ in 0..16 {
                 let bad = mutate(&mut rng, &sig);

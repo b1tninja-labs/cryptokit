@@ -403,7 +403,13 @@ fn gmac_verify_rejects_every_mutation() {
         guard("gmac", || g.verify(&iv, &aad, &tag)).unwrap();
         let t2 = mutate(&mut rng, &tag);
         // a prefix of the tag is a shorter tag of the same GMAC, accepted when its length is one of TAG_LENS
-        let prefix = TAG_LENS.contains(&t2.len()) && tag[..t2.len().min(tag.len())] == t2[..];
+        // (round 12: the oracle is the real tag of the mutated length; an extension by one octet is the true longer
+        // tag one time in 256)
+        let prefix = TAG_LENS.contains(&t2.len()) && {
+            let mut want = vec![0u8; t2.len()];
+            g.compute(&iv, &aad, &mut want).unwrap();
+            want == t2
+        };
         assert_eq!(guard("gmac", || g.verify(&iv, &aad, &t2)).is_ok(), prefix);
         let a2 = mutate(&mut rng, &aad);
         assert!(guard("gmac", || g.verify(&iv, &a2, &tag)).is_err());

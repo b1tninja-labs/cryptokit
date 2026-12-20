@@ -135,6 +135,7 @@ impl RsaPrivateKey {
                 continue;
             }
             let mut found = false;
+            let mut root_of_minus_one = false;
             for _ in 0..t {
                 let x = y.mod_mul(&y, n)?;
                 if x.is_one() {
@@ -142,11 +143,18 @@ impl RsaPrivateKey {
                     break;
                 }
                 if x == n_minus_1 {
+                    root_of_minus_one = true;
                     break;
                 }
                 y = x;
             }
             if !found {
+                // `g^m` is not 1 and `g` is a unit: no `d` with `d e = 1` modulo the order of the group gives that (every
+                // key that this function can return does), so the next 99 values of `g` cannot succeed either. Stopping
+                // here is what bounds the cost of a hostile `(n, e, d)` to one exponentiation instead of a hundred.
+                if !root_of_minus_one && gcd(&Uint::from_u64(g), n)?.is_one() {
+                    break;
+                }
                 continue;
             }
             let p = gcd(&y.sub(&one)?, n)?;

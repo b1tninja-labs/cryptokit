@@ -547,8 +547,12 @@ fn gost_symmetric_protocols_reject_every_mutation() {
                 let key: [u8; 32] = rng.array();
                 let iv = rng.bytes($n);
                 let seq = rng.u64();
-                let aad = rng.vec_below(30);
+                let mut aad = rng.vec_below(30);
                 let pt = rng.vec_below(80);
+                // (round 12: MGM refuses empty AAD with an empty message)
+                if aad.is_empty() && pt.is_empty() {
+                    aad.push(rng.byte());
+                }
                 for consts in [TlsTreeConstants([
                     0xffff_ffff_f800_0000,
                     0xffff_ffff_ffff_f000,
@@ -610,8 +614,12 @@ fn gost_symmetric_protocols_reject_every_mutation() {
                 i3: rng.below(1 << 16) as u16,
                 pnum: rng.below(1 << 24) as u32,
             };
-            let aad = rng.vec_below(30);
+            let mut aad = rng.vec_below(30);
             let pt = rng.vec_below(80);
+            // (round 12: MGM refuses empty AAD with an empty message, one case in 2400, so a long soak reaches it)
+            if aad.is_empty() && pt.is_empty() {
+                aad.push(rng.byte());
+            }
             let mut data = pt.clone();
             let icv = sa.seal(&idx, &aad, &mut data).unwrap();
             let mut back = data.clone();

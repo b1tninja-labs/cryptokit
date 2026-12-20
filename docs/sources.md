@@ -524,3 +524,11 @@ is on, so a downstream crate that enables `des` for the FIPS Standard Security c
 | OpenSSL 3.5.6 (`X963KDF`, `X942KDF-CONCAT`, `X942KDF-ASN1`) | **oracle only**: `tests/data/ossl_x9kdf.tsv` (262 rows, each also equal to Python `hashlib` over DER written in the generator). X942KDF-CONCAT gives the X9.63 bytes. The `[1]` partyBInfo and `[3]` suppPrivInfo tags of `OtherInfo` are OpenSSL's layout; no served text has X9.42. OpenSSL accepts only the AES and 3DES wrap object identifiers in `cekalg`, so other OIDs are tested by hand-written DER only | `x942kdf`, `x963kdf` |
 
 **Not read, or unverified.** SEC 1 section 3.6.1, ANSI X9.63 and ANSI X9.42 (not served: the KDFs follow RFC 8418, RFC 5753 and RFC 2631, which restate them); SP 800-56A Rev. 3 section 5.8.1 (not served: SP 800-135 Rev. 1 is cited for the approval); the CAST vectors for both KDFs are computed with `hashlib` (no published vector exists); whether a CMVP lab would accept that CAST is unknown. The `Policy::FIPS` HKDF floor mirrors the `fips-mode` refusal; no SP 800-56C or SP 800-108 text that was read states a floor for HKDF-Expand.
+## Round 12 fuzz layer (2026-12-19)
+
+No constant, layout or algorithm in `src/` comes from this round. The one specification text read for a test is MS-RDPBCGR
+section 5.3.5.2 (`openspecs_read`, read on 2026-12-19): its three-step expansion of a 168-bit key to 192 bits, and its worked
+example (`0x51 0x3D 0x10 0x76 0x26`), are the reference of `rdpsec_keys_signatures_and_the_parity_of_the_expansion` in
+`tests/fuzz_round12_proto.rs`. The relation `y1 + y2 = x` of the two ordinates of an abscissa on a binary curve and `y1 + y2 = p`
+on a prime curve are properties of the group law checked as invariants (a constant across abscissas), not constants taken from a
+document. See `docs/notes/fuzz-round12.md`.
