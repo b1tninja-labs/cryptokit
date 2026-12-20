@@ -82,6 +82,7 @@ struct Setup {
     cast128: cryptokit::cast128::Cast128,
     rc5: cryptokit::rc5::Rc5,
     rdp_key: cryptokit::rdpsec::Key,
+    rc4: cryptokit::rc4::Rc4,
 }
 
 /// SHA-256 reached through a `Hash` of a caller: the same digests, but not a hash of the module.
@@ -175,6 +176,7 @@ fn build() -> Setup {
         )
         .unwrap()
         .mac_key,
+        rc4: cryptokit::rc4::Rc4::new(&KEY[..16]).unwrap(),
     }
 }
 
@@ -535,6 +537,11 @@ fn uses_that_are_not_approved_are_refused() {
     let mut okm = [0u8; 16];
     refused(hkdf::expand::<md5::Md5>(&KEY, b"", &mut okm));
     assert_eq!(okm, [0; 16]);
+    // the RFC 5869 section 2.3 floor is the mode's, not the primitive's: HKDF-Expand takes a key of at least HashLen octets
+    // in the mode (and any length outside it, `tests/audit_hash.rs`)
+    refused(hkdf::expand::<Sha256>(&KEY[..31], b"", &mut okm));
+    assert_eq!(okm, [0; 16]);
+    hkdf::expand::<Sha256>(&KEY, b"", &mut okm).unwrap();
 }
 
 #[test]
@@ -1789,4 +1796,63 @@ fn umac_ascon_blake3_and_xaes_are_refused_in_the_mode() {
     panics("blake3", Blake3::new);
     panics("blake3 keyed", || Blake3::new_keyed(&KEY));
     panics("blake3 derive_key", || Blake3::new_derive_key(b"context"));
+}
+
+/// RC4 is not approved (SP 800-131A Rev. 2 does not list it) and has no self-test: a key is not made, and a stream keyed
+/// before the mode was entered panics when it is used, in every method that moves it.
+#[test]
+fn rc4_is_refused() {
+    use cryptokit::streamcipher::StreamCipher;
+    let setup = enter();
+    refused(cryptokit::rc4::Rc4::new(&KEY[..16]));
+    refused(cryptokit::rc4::Rc4::with_discard(
+        &KEY[..16],
+        cryptokit::rc4::SSH_DISCARD,
+    ));
+    let mut data = [1u8; 8];
+    let mut rc4 = setup.rc4.clone();
+    panics("RC4", || rc4.apply_keystream(&mut data));
+    panics("RC4 keystream", || rc4.keystream(&mut data));
+    panics("RC4 discard", || rc4.discard(1));
+    assert_eq!(data, [1; 8], "a refused call produces no output");
+}
+
+/// ANSI X9.63 and X9.42 (ASN.1) KDFs: approved with a FIPS 180 hash (SP 800-135 Rev. 1 section 5.1), after their CASTs, with a
+/// secret of 14 octets or more; MD5 and a hash from outside the module are refused. The expected bytes are the self-test
+/// vectors (`src/selftest/vectors.rs`: computed with Python `hashlib` and agreed by OpenSSL; no published vector exists).
+#[test]
+fn x9_kdfs_in_the_mode() {
+    use cryptokit::x942kdf::{self, OtherInfo};
+    use cryptokit::x963kdf;
+
+    let _ = enter();
+    let z: Vec<u8> = (0x80..=0x9f).collect();
+    let mut okm = [0u8; 42];
+    x963kdf::derive::<Sha256>(&z, b"cryptokit X9.63 self-test", &mut okm).unwrap();
+    assert_eq!(
+        okm.to_vec(),
+        unhex(
+            "8419fb7bb09601243f1b92a2c06b2cb7712469e80ffeb00e4400190eddaf54a5c65943942b32b3b588f8"
+        )
+    );
+    refused(x963kdf::derive::<Sha256>(&z[..13], b"", &mut okm));
+    x963kdf::derive::<Sha256>(&z[..14], b"", &mut okm).unwrap();
+    refused(x963kdf::derive::<md5::Md5>(&z, b"", &mut okm));
+    refused(x963kdf::derive::<OutsideHash>(&z, b"", &mut okm));
+
+    let party_a: Vec<u8> = (0..64).collect();
+    let (oid, pub_info) = (unhex("608648016503040105"), [0u8, 0, 1, 0x40]);
+    let info = OtherInfo::new(&oid)
+        .unwrap()
+        .party_a_info(&party_a)
+        .supp_pub_info(&pub_info);
+    let mut okm = [0u8; 40];
+    x942kdf::derive_asn1::<Sha256>(&z, &info, &mut okm).unwrap();
+    assert_eq!(
+        okm.to_vec(),
+        unhex("d09ac561dea4963f2aad810ab9b3205ce2b2e1cadfc50b6d28a00201bf3d91295b009e71632584d5")
+    );
+    refused(x942kdf::derive_asn1::<Sha256>(&z[..13], &info, &mut okm));
+    refused(x942kdf::derive_asn1::<md5::Md5>(&z, &info, &mut okm));
+    refused(x942kdf::derive_asn1::<OutsideHash>(&z, &info, &mut okm));
 }

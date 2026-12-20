@@ -227,10 +227,56 @@ fn chacha20poly1305() {
     }
 }
 
+/// RFC 6229 section 2: all 14 keys (40, 56, 64, 80, 128, 192 and 256 bits, for the key `01 02 03 ..` and for the SHA-256 key)
+/// at the 18 offsets from 0 to 4096, 252 blocks of 16 octets (`tests/data/rfc6229_rc4.tsv`, copied from the RFC text). Each
+/// block is reached twice: by streaming from the start and by discarding to the offset (`RC4-drop[n]`). The rest of the RC4
+/// tests (OpenSSL, key lengths, the trait, the policy) are in `tests/rc4.rs`.
+#[cfg(feature = "rc4")]
 #[test]
-#[ignore = "not implemented: cipher.rc4"]
 fn rc4() {
-    panic!("not implemented: cipher.rc4");
+    use cryptokit::rc4::Rc4;
+    use cryptokit::streamcipher::StreamCipher;
+
+    let rows: Vec<Vec<&str>> = include_str!("data/rfc6229_rc4.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .map(|l| l.split('|').collect())
+        .collect();
+    assert_eq!(rows.len(), 14 * 18);
+    let hex = |s: &str| {
+        (0..s.len() / 2)
+            .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+            .collect::<Vec<u8>>()
+    };
+    let mut keys = std::collections::BTreeSet::new();
+    for r in &rows {
+        let (bits, key, offset, want): (usize, Vec<u8>, usize, Vec<u8>) = (
+            r[0].parse().unwrap(),
+            hex(r[1]),
+            r[2].parse().unwrap(),
+            hex(r[3]),
+        );
+        assert_eq!(key.len() * 8, bits);
+        keys.insert(key.clone());
+        // by discarding
+        let mut block = [0u8; 16];
+        let mut rc4 = Rc4::with_discard(&key, offset).unwrap();
+        rc4.apply_keystream(&mut block);
+        assert_eq!(
+            block.to_vec(),
+            want,
+            "{bits} bits, offset {offset}, discarded"
+        );
+        // by streaming the whole prefix
+        let mut stream = vec![0u8; offset + 16];
+        Rc4::new(&key).unwrap().apply_keystream(&mut stream);
+        assert_eq!(
+            stream[offset..],
+            want[..],
+            "{bits} bits, offset {offset}, streamed"
+        );
+    }
+    assert_eq!(keys.len(), 14);
 }
 
 // ------------------------------------------------------------------------------------ the BlockCipher trait

@@ -180,6 +180,20 @@ vector!(
     OneStep { z, info, okm }
 );
 vector!(
+    #[cfg(all(feature = "x963kdf", feature = "sha2"))]
+    X963 { z, info, okm }
+);
+vector!(
+    #[cfg(all(feature = "x942kdf", feature = "sha2"))]
+    X942 {
+        zz,
+        oid,
+        party_a,
+        supp_pub,
+        okm
+    }
+);
+vector!(
     #[cfg(all(feature = "sp80056c", feature = "sha2"))]
     TwoStep {
         z,
@@ -573,6 +587,24 @@ mod check {
         )
         .is_ok()
             && ct::eq(&okm, v.okm)
+    }
+
+    #[cfg(all(feature = "x963kdf", feature = "sha2"))]
+    pub(super) fn kdf_x963(v: &X963<'_>) -> bool {
+        let mut okm = alloc::vec![0u8; v.okm.len()];
+        crate::x963kdf::derive_unchecked::<crate::sha2::Sha256>(v.z, v.info, &mut okm).is_ok()
+            && ct::eq(&okm, v.okm)
+    }
+
+    #[cfg(all(feature = "x942kdf", feature = "sha2"))]
+    pub(super) fn kdf_x942(v: &X942<'_>) -> bool {
+        let mut okm = alloc::vec![0u8; v.okm.len()];
+        crate::x942kdf::OtherInfo::new(v.oid).is_ok_and(|info| {
+            let info = info.party_a_info(v.party_a).supp_pub_info(v.supp_pub);
+            crate::x942kdf::derive_asn1_unchecked::<crate::sha2::Sha256>(v.zz, &info, &mut okm)
+                .is_ok()
+                && ct::eq(&okm, v.okm)
+        })
     }
 
     #[cfg(all(feature = "tlsprf", feature = "sha2"))]
@@ -1179,6 +1211,12 @@ tests! {
     /// SP 800-56C two-step key derivation with HMAC-SHA-256 for extraction and counter-mode expansion, known-answer test.
     #[cfg(all(feature = "sp80056c", feature = "sha2"))]
     KdfTwoStep, kdf_two_step, "SP 800-56C two-step KDF", vectors::KDF_TWO_STEP;
+    /// The ANSI X9.63 key derivation (SEC 1 section 3.6.1, RFC 8418 section 2.1) over SHA-256, known-answer test.
+    #[cfg(all(feature = "x963kdf", feature = "sha2"))]
+    KdfX963, kdf_x963, "ANSI X9.63 KDF", vectors::KDF_X963;
+    /// The ASN.1 key derivation of ANSI X9.42 (RFC 2631 section 2.1.2) over SHA-256, known-answer test.
+    #[cfg(all(feature = "x942kdf", feature = "sha2"))]
+    KdfX942, kdf_x942, "ANSI X9.42 ASN.1 KDF", vectors::KDF_X942;
     /// The TLS 1.2 key derivation (the PRF with `P_SHA256`), known-answer test.
     #[cfg(all(feature = "tlsprf", feature = "sha2"))]
     TlsPrf12, tls12_prf, "TLS 1.2 PRF", vectors::TLS12_PRF;
@@ -1492,6 +1530,10 @@ mod tests {
             Test::KdfOneStep => corrupt!(test, vectors::KDF_ONE_STEP, check::kdf_one_step),
             #[cfg(all(feature = "sp80056c", feature = "sha2"))]
             Test::KdfTwoStep => corrupt!(test, vectors::KDF_TWO_STEP, check::kdf_two_step),
+            #[cfg(all(feature = "x963kdf", feature = "sha2"))]
+            Test::KdfX963 => corrupt!(test, vectors::KDF_X963, check::kdf_x963),
+            #[cfg(all(feature = "x942kdf", feature = "sha2"))]
+            Test::KdfX942 => corrupt!(test, vectors::KDF_X942, check::kdf_x942),
             #[cfg(all(feature = "tlsprf", feature = "sha2"))]
             Test::TlsPrf12 => corrupt!(test, vectors::TLS12_PRF, check::tls12_prf),
             #[cfg(all(feature = "ikeprf", feature = "sha2"))]

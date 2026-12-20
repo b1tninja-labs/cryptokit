@@ -703,6 +703,167 @@ def gen_kdfs():
     ], rows)
 
 
+def rc4_reference(key, n, drop=0):
+    """A plain Python RC4 (the textbook key schedule and generator), asserted equal to OpenSSL's below. Not a source of
+    constants: RFC 6229, the published vectors of the Rust tests, tests RC4 and does not define it."""
+    s = list(range(256))
+    j = 0
+    for i in range(256):
+        j = (j + s[i] + key[i % len(key)]) & 255
+        s[i], s[j] = s[j], s[i]
+    i = j = 0
+    out = bytearray()
+    for _ in range(drop + n):
+        i = (i + 1) & 255
+        j = (j + s[i]) & 255
+        s[i], s[j] = s[j], s[i]
+        out.append(s[(s[i] + s[j]) & 255])
+    return bytes(out[drop:])
+
+
+def gen_rc4():
+    """RC4 (OpenSSL legacy provider `RC4`), keys of 1 to 256 octets and the discard of RC4-drop[n]."""
+    r = random.Random(1201)
+    rows = []
+    q = [3000]
+    lens = [1, 2, 15, 16, 17, 100, 255, 256, 257, 513, 0, 31]
+
+    def one(klen, drop, ln):
+        key = rb(r, klen)
+        q[0] += 1
+        data = pat(q[0], ln)
+        out, _ = cipher("RC4", key, None, bytes(drop) + data, True, prm=[("keylen", "u", klen)])
+        assert out is not None
+        out = out[drop:]
+        assert out == bytes(a ^ b for a, b in zip(data, rc4_reference(key, ln, drop))), (klen, drop, ln)
+        rows.append((klen, hx(key), drop, ln, q[0], hx(out)))
+
+    for klen in range(1, 257):
+        one(klen, 0, lens[klen % len(lens)])
+    for drop in (1, 255, 256, 768, 1536, 3072, 4096):
+        for klen in (1, 5, 7, 8, 16, 32, 100, 256):
+            one(klen, drop, lens[(klen + drop) % len(lens)])
+    write("ossl_sym_rc4.tsv", COMMON + [
+        "klen|key (hex)|drop|len|pseed|output (hex): data = pat(pseed, len) is XORed with the RC4 keystream from octet `drop` (RC4-drop[drop]) to `drop + len`.",
+        "Keys are random (Random(1201)); every row was asserted equal to a plain Python RC4 (`rc4_reference`) while generating. RFC 6229 vectors are not here: they are tests/data/rfc6229_rc4.tsv.",
+    ], rows)
+
+
+def oid_content(dotted):
+    """The value octets of a DER OBJECT IDENTIFIER (base-128 subidentifiers, the first two arcs merged)."""
+    a = [int(x) for x in dotted.split(".")]
+    out = bytearray([a[0] * 40 + a[1]]) if a[0] * 40 + a[1] < 128 else bytearray()
+    first = a[0] * 40 + a[1]
+    vals = ([] if out else [first]) + a[2:]
+    for v in vals:
+        t = [v & 0x7F]
+        v >>= 7
+        while v:
+            t.append(0x80 | (v & 0x7F))
+            v >>= 7
+        out += bytes(reversed(t))
+    return bytes(out)
+
+
+def der_tlv(tag, content):
+    n = len(content)
+    if n < 128:
+        ln = bytes([n])
+    else:
+        lb = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        ln = bytes([0x80 | len(lb)]) + lb
+    return bytes([tag]) + ln + content
+
+
+def x942_other_info(oid, counter, a=None, b=None, pub=None, priv=None):
+    """DER of the X9.42 OtherInfo, RFC 2631 section 2.1.2 (explicit tags [0] partyA, [2] suppPub; [1] and [3] as OpenSSL)."""
+    body = der_tlv(0x30, der_tlv(6, oid) + der_tlv(4, counter.to_bytes(4, "big")))
+    for tag, v in ((0xA0, a), (0xA1, b), (0xA2, pub), (0xA3, priv)):
+        if v is not None:
+            body += der_tlv(tag, der_tlv(4, v))
+    return der_tlv(0x30, body)
+
+
+def gen_x9kdf():
+    """ANSI X9.63 (OpenSSL X963KDF), X942KDF-CONCAT (an alias of it) and X942KDF-ASN1; each row also asserted equal to hashlib."""
+    rows = []
+    q = [60000]
+
+    def sd():
+        q[0] += 1
+        return q[0]
+
+    hashlib_name = {h: HASHES[h][2] for h in KDF_HASHES}
+    for hn in KDF_HASHES:
+        hl = len(digest(HASHES[hn][0], b""))
+        for zl, il, ol in [(1, 0, 1), (16, 4, hl), (32, 20, hl + 1), (48, 100, 3 * hl), (200, 1, 200), (14, 64, 7), (32, 129, 2 * hl + 5)]:
+            n = sd()
+            z, info = pat(n, zl), pat(n + 1, il)
+            o = kdf("X963KDF", ol, [("digest", "s", HASHES[hn][0]), ("key", "o", z), ("info", "o", info)])
+            assert o is not None, ("X963KDF", hn, zl, il, ol)
+            want = b""
+            c = 1
+            while len(want) < ol:
+                want += hashlib.new(hashlib_name[hn], z + c.to_bytes(4, "big") + info).digest()
+                c += 1
+            assert want[:ol] == o
+            rows.append(("x963", hn, zl, il, ol, n, hx(o)))
+            if zl >= 16:
+                o2 = kdf("X942KDF-CONCAT", ol, [("digest", "s", HASHES[hn][0]), ("key", "o", z), ("info", "o", info)])
+                assert o2 == o, "X942KDF-CONCAT is not X963KDF here"
+                rows.append(("x942concat", hn, zl, il, ol, n, hx(o2)))
+    # OpenSSL's X942KDF-ASN1 knows only the four key-wrap algorithms of RFC 3565 section 2.3.2 (id-aes128-wrap, id-aes192-wrap, id-aes256-wrap)
+    # and RFC 3370 section 4.3.1 (id-alg-CMS3DESwrap); it refuses any other object identifier, so those are tested without it
+    oids = ["2.16.840.1.101.3.4.1.5", "2.16.840.1.101.3.4.1.25", "2.16.840.1.101.3.4.1.45", "1.2.840.113549.1.9.16.3.6"]
+    # (zz length, oid index, partyA len or -1, partyB len or -1, suppPub: bits of out or -1 or explicit length, suppPriv len or -1, out)
+    shapes = [
+        (1, 0, -1, -1, 0, -1, 16), (16, 0, 64, -1, 0, -1, 16), (32, 2, 64, -1, 0, -1, 32), (128, 3, 64, -1, 0, -1, 24), (32, 1, 0, -1, 0, -1, 24),
+        (32, 3, 1, -1, 0, -1, 40), (32, 1, 127, -1, 0, -1, 10), (32, 0, 128, -1, 0, -1, 7), (48, 2, 300, -1, 0, -1, 33), (20, 0, 65536, -1, 0, -1, 20),
+        (32, 0, 64, -1, -1, -1, 16), (32, 2, -1, -1, -1, -1, 100), (32, 0, 64, 17, 0, -1, 48), (32, 0, 64, 0, 0, 9, 64), (32, 3, -1, 128, 0, 200, 21),
+        (32, 0, 64, -1, 9, -1, 16), (32, 0, 64, -1, 130, -1, 16),
+    ]
+    for hn in ("sha1", "sha224", "sha256", "sha384", "sha512", "sha512-256", "sha3-256", "md5"):
+        hl = len(digest(HASHES[hn][0], b""))
+        for k, (zzl, oi, al, bl, pl, vl, ol) in enumerate(shapes):
+            if hn not in ("sha1", "sha256") and k >= 10 and k % 2:
+                continue
+            n = sd()
+            zz = pat(n, zzl)
+            # OpenSSL cannot express an empty field: a zero-length partyu-info, partyv-info or supp-privinfo is left out
+            a = pat(n + 1, al) if al > 0 else None
+            b = pat(n + 2, bl) if bl > 0 else None
+            v = pat(n + 3, vl) if vl > 0 else None
+            pub = None
+            if pl == 0:
+                pub = (8 * ol).to_bytes(4, "big")
+            elif pl > 0:
+                pub = pat(n + 4, pl)
+            prm = [("digest", "s", HASHES[hn][0]), ("key", "o", zz), ("cekalg", "s", oids[oi]), ("use-keybits", "u", 0)]
+            if a is not None:
+                prm.append(("partyu-info", "o", a))
+            if b is not None:
+                prm.append(("partyv-info", "o", b))
+            if pub is not None:
+                prm.append(("supp-pubinfo", "o", pub))
+            if v is not None:
+                prm.append(("supp-privinfo", "o", v))
+            o = kdf("X942KDF-ASN1", ol, prm)
+            assert o is not None, ("X942KDF-ASN1", hn, k)
+            want = b""
+            c = 1
+            while len(want) < ol:
+                want += hashlib.new(hashlib_name[hn], zz + x942_other_info(oid_content(oids[oi]), c, a, b, pub, v)).digest()
+                c += 1
+            assert want[:ol] == o, ("hashlib", hn, k)
+            rows.append(("x942asn1", hn, zzl, oi, f"{al},{bl},{pl},{vl}", ol, n, hx(oid_content(oids[oi])), hx(o)))
+    write("ossl_x9kdf.tsv", COMMON + [
+        "x963 and x942concat rows: kind|hash|zlen|infolen|outlen|pseed|output. z = pat(pseed, zlen), info = pat(pseed + 1, infolen). x942concat is OpenSSL's X942KDF-CONCAT, the same bytes as x963 (asserted).",
+        "x942asn1 rows: kind|hash|zzlen|oidindex|alen,blen,publen,privlen|outlen|pseed|oid value octets (hex)|output. zz = pat(pseed, zzlen); partyAInfo = pat(pseed + 1, alen), partyBInfo = pat(pseed + 2, blen), suppPrivInfo = pat(pseed + 3, privlen),",
+        "suppPubInfo = the 32-bit big-endian bit count of outlen when publen = 0, pat(pseed + 4, publen) when publen > 0, absent when publen = -1; a length of 0 or -1 means the field is absent (OpenSSL leaves out an empty one; use-keybits is off, so OpenSSL's table of key-wrap lengths is not used).",
+        "Every row is also asserted equal to Python hashlib over a DER encoding written in this script (x942_other_info), from RFC 2631 section 2.1.2 for [0] and [2] and from OpenSSL's own output for [1] and [3].",
+    ], rows)
+
+
 def des_key7(k):
     """MS-NLMP section 6 key expansion: 56 key bits spread over eight octets, 7 bits each in the high bits (parity ignored by DES)."""
     v = int.from_bytes(k, "big")

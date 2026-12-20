@@ -385,3 +385,14 @@ blocks every service listed there, the new ones included.
   published; the values were checked only against a second implementation written for the purpose.
 * The IKEv2 reading of Note19; the IG text names IKEv1.
 * No CAVP test of any of it.
+
+## Round 12 (2026-12-19): X9.63 and X9.42 KDFs, RC4, HKDF
+
+| Function | Decision | Reading |
+|---|---|---|
+| ANSI X9.63 KDF (`x963kdf`) | allowed; own CAST `KdfX963` (SHA-256, 42 octets); needs an approved module hash, a secret of 14 octets or more, and `needs::KDF_X963` | SP 800-135 Rev. 1 section 5.1 approves the X9.63 hash-based KDF with a FIPS 180 hash in the scheme of ANSI X9.63. The CAST vector is not published: it was computed with `hashlib` and agreed by OpenSSL, and a validation lab may want another |
+| ANSI X9.42 ASN.1 KDF (`x942kdf`) | allowed; own CAST `KdfX942`; same gates with `needs::KDF_X942` | the same section names RFC 2631 2.1.2. The `[1]` and `[3]` `OtherInfo` fields are not in RFC 2631 and are not served; they are available in the mode, which is not an assertion that a scheme uses them |
+| RC4 (`rc4`) | refused (constructors return `Error::Fips`, keystream functions panic) | not an approved algorithm: the same reading as the other unlisted ciphers above (SP 800-131A Rev. 2 lists the approved ones; RC4 is not among them; its text was not re-read for this row); no CAST |
+| HKDF-Expand with a PRK under HashLen | refused in the mode (`fips::restrict`), as before the move of the primitive's check into the policy | RFC 5869 2.3; no SP 800-56C or SP 800-108 text that was read states a floor, so this is a conservative reading |
+
+`selftest::TESTS` is 52 in a `full` build (was 50). Mutation checks of the two CASTs are in `docs/notes/round12-kdf-rc4.md`.

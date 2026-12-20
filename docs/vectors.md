@@ -295,8 +295,8 @@ Wycheproof has no GOST or Camellia-Kerberos file.
 **Oracle data, not published vectors.** `tests/data/ossl_sym_oracle.py` drives OpenSSL 3.5.6 (default and legacy providers, through
 `ctypes`) and writes the six tables below; the Rust tests read only the tables. A row holds a length and a seed (inputs are the
 xorshift32 expansion `pat`), keys and outputs in hex. The result, the parameters swept and the differences are in
-`docs/notes/crosscheck-sym.md`; every table agrees with this crate except one documented difference of behaviour (HKDF-Expand
-with a PRK shorter than the hash output, which this crate refuses, RFC 5869 2.3).
+`docs/notes/crosscheck-sym.md`; every table agrees with this crate (HKDF-Expand with a PRK shorter than the hash output used to
+be a documented difference; since round 12 the floor of RFC 5869 2.3 is the policy's, and the primitive agrees).
 
 | File | Rows | Content | Test |
 |---|---|---|---|
@@ -336,3 +336,14 @@ files and need no OpenSSL. Each table is checked in the direction OpenSSL -> cry
 | RDP licensing keys, MAC, RC4 | `tests/rdplic.rs` | 3 and 2 | inputs from MS-RDPELE 4.1 and 4.2, outputs oracle (the 4.4 and 4.5 dumps do not reproduce; see `docs/sources.md`) |
 | CredSSP binding hashes | `tests/credssp.rs` | 2 | inputs: the 270-octet `RSAPublicKey` of MS-RDPELE 4.1 and a counting nonce; outputs oracle and recomputed with `sha2::sha256` |
 | FIPS chain and Security Exchange | `tests/rdp_support.rs` | 2 | composition of the pieces above |
+## RC4, the X9.63 and X9.42 KDFs (round 12, 2026-12-19)
+
+| File | Rows | Kind | Content | Test |
+|---|---|---|---|---|
+| `tests/data/rfc6229_rc4.tsv` | 252 | **published vectors** (RFC 6229 section 2, copied by `tests/data/rfc6229_extract.py`; the RFC is a Code Component under the Simplified BSD License, section 4) | 14 keys of 40 to 256 bits, 18 offsets from 0 to 4096, 16 octets each | `tests/cipher.rs::rc4` |
+| `tests/data/ossl_sym_rc4.tsv` | 312 | oracle data (OpenSSL 3.5.6 legacy provider `RC4`; each row also asserted equal to a textbook RC4 in the generator) | every key length 1 to 256 octets; discards 1, 255, 256, 768, 1536, 3072, 4096 over 8 key lengths | `tests/rc4.rs::rc4_matches_openssl_for_every_key_length_and_discard` |
+| `tests/data/ossl_x9kdf.tsv` | 262 | oracle data (OpenSSL `X963KDF`, `X942KDF-CONCAT`, `X942KDF-ASN1`; each row also asserted equal to `hashlib` over the DER written in the generator) | 12 hashes for X9.63 (Z of 1 to 200 octets, SharedInfo of 0 to 129, output 1 to 3 blocks and a partial block); the same bytes through `X942KDF-CONCAT`; 8 hashes for the ASN.1 KDF with four key-wrap identifiers, `partyAInfo` of 1 to 65 536 octets (DER lengths of 1, 2 and 3 octets), `[1]`, `[2]` and `[3]` fields | `tests/x9kdf.rs::the_x9_kdfs_match_openssl` |
+| `src/selftest/vectors.rs` `KDF_X963`, `KDF_X942` | 1 each | **no published vector**: computed with Python `hashlib` from the RFC 8418 and RFC 2631 formulas, agreed by OpenSSL (labelled as such in the file) | the two CASTs of `fips-mode` | `src/selftest.rs`, `tests/fips_mode.rs::x9_kdfs_in_the_mode` |
+
+The three new `.tsv` files total about 216 KB (RFC 6229: 18 KB). RFC 5753 section 7.2's "00 00 01 00" for AES-256 and RFC 2631's
+"00 00 00 C0" for 3DES are the only values the RFCs print for these functions; both are asserted by hand in `tests/x9kdf.rs`.

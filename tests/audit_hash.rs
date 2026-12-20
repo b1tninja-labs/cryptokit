@@ -14,7 +14,7 @@ mod util;
 use cryptokit::ct;
 use cryptokit::error::Error;
 use cryptokit::hash::{Digest, Hash};
-use cryptokit::hkdf::{expand, extract};
+use cryptokit::hkdf::{expand, expand_under_policy, extract};
 use cryptokit::hmac::Hmac;
 use cryptokit::sha1::Sha1;
 use cryptokit::sha2::{Sha224, Sha256, Sha384, Sha512, Sha512_224, Sha512_256};
@@ -347,29 +347,61 @@ fn expand_matches_reference_around_block_multiples() {
     go::<Sha512>();
 }
 
-/// The PRK length rule: exactly `HashLen` octets is accepted, one less is not, longer is accepted.
-/// Kills `hkdf.prk.le`, `hkdf.prk.lt_plus`, `hkdf.prk.lt_minus`, `hkdf.prk.none`.
+/// The primitive accepts a PRK of any length (HMAC takes any key); the RFC 5869 section 2.3 floor of `HashLen` octets is
+/// the policy's (`Policy::hkdf_prk_at_least_hash_len`, `Policy::hkdf_min_prk_len`).
+/// Kills the restored primitive check (`hkdf.prk.le`, `hkdf.prk.lt_plus`, `hkdf.prk.lt_minus`, `hkdf.prk.none`) and the
+/// policy's `<` against `hash_len` and `hkdf_min_prk_len`.
 #[test]
 fn expand_prk_length_boundary() {
+    use cryptokit::policy::Policy;
     fn go<H: Hash>() {
         let n = H::OUTPUT_LEN;
         let mut out = [0u8; 10];
-        assert!(expand::<H>(&vec![1u8; n], b"", &mut out).is_ok());
-        assert!(expand::<H>(&vec![1u8; n + 1], b"", &mut out).is_ok());
-        assert!(matches!(
-            expand::<H>(&vec![1u8; n - 1], b"", &mut out),
-            Err(Error::Invalid(_))
-        ));
-        assert!(matches!(
-            expand::<H>(&[], b"", &mut out),
-            Err(Error::Invalid(_))
-        ));
-        // Checked before the output length: a short PRK with an over-long output is `Invalid`.
+        // the primitive: every length, empty included
+        for len in [0, 1, n - 1, n, n + 1] {
+            assert!(
+                expand::<H>(&vec![1u8; len], b"", &mut out).is_ok(),
+                "prk {len}"
+            );
+        }
+        // and the output is the RFC's T(1) = HMAC(PRK, info | 0x01), not a refusal in disguise
+        let mut one = vec![0u8; n];
+        expand::<H>(&[], b"i", &mut one).unwrap();
+        assert_eq!(one, reference_hmac::<H>(&[], b"i\x01"));
+        // the output length is still checked, short key or not
         let mut over = vec![0u8; 255 * n + 1];
         assert!(matches!(
             expand::<H>(&vec![1u8; n - 1], b"", &mut over),
-            Err(Error::Invalid(_))
+            Err(Error::TooLong(_))
         ));
+
+        // the RFC 5869 floor, as a policy
+        let mut rfc = Policy::PERMISSIVE;
+        rfc.hkdf_prk_at_least_hash_len = true;
+        for p in [&rfc, &Policy::FIPS] {
+            if p.algs.contains(cryptokit::policy::Alg::Hkdf) {
+                assert!(expand_under_policy::<H>(&vec![1u8; n], b"", &mut out, p).is_ok());
+                assert!(expand_under_policy::<H>(&vec![1u8; n + 1], b"", &mut out, p).is_ok());
+                assert!(matches!(
+                    expand_under_policy::<H>(&vec![1u8; n - 1], b"", &mut out, p),
+                    Err(Error::Policy(_))
+                ));
+                assert!(matches!(
+                    expand_under_policy::<H>(&[], b"", &mut out, p),
+                    Err(Error::Policy(_))
+                ));
+            }
+        }
+        // an absolute floor
+        let mut floor = Policy::PERMISSIVE;
+        floor.hkdf_min_prk_len = 5;
+        assert!(expand_under_policy::<H>(&[1; 5], b"", &mut out, &floor).is_ok());
+        assert!(matches!(
+            expand_under_policy::<H>(&[1; 4], b"", &mut out, &floor),
+            Err(Error::Policy(_))
+        ));
+        // permissive: no floor
+        assert!(expand_under_policy::<H>(&[], b"", &mut out, &Policy::PERMISSIVE).is_ok());
     }
     go::<Sha1>();
     go::<Sha256>();

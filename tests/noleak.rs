@@ -735,6 +735,12 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
     ("rc2.rs", "Rc2", Class::Secret, "the expanded key words"),
     ("rc5.rs", "Rc5", Class::Secret, "the expanded key table"),
     (
+        "rc4.rs",
+        "Rc4",
+        Class::Secret,
+        "the permutation S and the two indices",
+    ),
+    (
         "des.rs",
         "TripleDes",
         Class::Secret,
@@ -1320,6 +1326,8 @@ fn primitives(cov: &mut Coverage) {
             cov.hit("rc2.rs", "Rc2");
             assert_debug_clean("Rc5", &cryptokit::rc5::Rc5::new(&k, 12).unwrap(), &marks);
             cov.hit("rc5.rs", "Rc5");
+            assert_debug_clean("Rc4", &cryptokit::rc4::Rc4::new(&k).unwrap(), &marks);
+            cov.hit("rc4.rs", "Rc4");
             let mgm = cryptokit::mgm::Mgm::new(cryptokit::kuznyechik::Kuznyechik::new(&k).unwrap())
                 .unwrap();
             assert_debug_clean("Mgm", &mgm, &marks);
@@ -2251,6 +2259,7 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("cast128.rs", "Cast128", Via("ct.rs", "Secret")),
     ("rc2.rs", "Rc2", Via("ct.rs", "Secret")),
     ("rc5.rs", "Rc5", Via("ct.rs", "Secret")),
+    ("rc4.rs", "Rc4", Via("ct.rs", "Secret")),
     ("des.rs", "TripleDes", Via("ct.rs", "Secret")),
     ("bignum.rs", "Uint", Own),
     ("chacha.rs", "ChaCha20Poly1305", Own),

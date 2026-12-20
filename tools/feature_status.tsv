@@ -24,6 +24,7 @@ seed	refused	ct (scans its tables)	SEED (RFC 4269)
 rc2	refused	ct (scans its tables)	RC2 (RFC 2268, legacy)
 cast128	refused	ct (scans its tables)	CAST-128 (RFC 2144, legacy)
 rc5	refused	ct on a CPU with a constant-time rotate	RC5 (RFC 2040, legacy)
+rc4	refused	vt (state indexed by secret octets; cache-timing)	RC4 (RFC 6229 vectors, RFC 4345 discard; legacy)
 kuznyechik	refused	ct (scans its tables)	Kuznyechik (GOST R 34.12-2015, RFC 7801)
 magma	refused	ct (scans its tables)	Magma (GOST R 34.12-2015, RFC 8891)
 mgm	refused	ct	MGM AEAD (RFC 9058) over a 64- or 128-bit block cipher
@@ -70,6 +71,8 @@ scrypt	refused	data-dependent table index by design	scrypt (RFC 7914)
 argon2	refused	Argon2i ct; Argon2d and Argon2id index memory by data, by design	Argon2d, Argon2i, Argon2id (RFC 9106)
 crc32	not gated (not a cryptographic function)	ct (bit by bit, no table)	CRC-32 as MS-NLMP signing uses it
 sp80056c	self-tested (one-step and two-step; module hashes, HMAC, KMAC, CMAC)	ct	SP 800-56C one-step, two-step and Concat KDFs
+x963kdf	self-tested (module hashes; Z of 112 bits or more)	ct	ANSI X9.63 KDF (SEC 1 3.6.1; ECDH in CMS, RFC 8418)
+x942kdf	self-tested (module hashes; ZZ of 112 bits or more)	ct	ANSI X9.42 ASN.1 KDF (RFC 2631 2.1.2; DH in CMS)
 pbes	inherits from pbkdf2 (refused)	ct	PBES1, PBES2, PBMAC1 key derivation without ASN.1
 pkcs12	refused	ct	PKCS #12 key derivation (RFC 7292 appendix B)
 kerberos	refused	ct	Kerberos encryption and checksum types (RFC 3961 and following, RFC 4757); legacy

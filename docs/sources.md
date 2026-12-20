@@ -198,7 +198,7 @@ means a value computed by Python `cryptography` 46.0.7 over OpenSSL 3.5.6, used 
 | SP 800-38A addendum | the whole text: CBC-CS1, CS2 and CS3 encrypt and decrypt | `cts` |
 | RFC 3962 | section 5 (ciphertext stealing, one block, the IV carried to the next message), section 6, appendix B (the six CBC-CS3 vectors with the next IV; the PBKDF2 part is not used here) | `cts` |
 | RFC 8009 | not read (the abstract names CBC-CS3 for the AES-SHA2 types) | the mention in `cts` |
-| RFC 6229, RFC 4757, RFC 7465, RFC 8429, RFC 6649 | searched and grepped for the RC4 key schedule and PRGA (`rfc_search`, `rfc_grep` `swap|KSA|PRGA|S\[|schedul` in RFC 6229): none gives the algorithm, which RFC 7465 attributes to Schneier | `cipher.rc4` is **not built** |
+| RFC 6229, RFC 4757, RFC 7465, RFC 8429, RFC 6649 | searched and grepped for the RC4 key schedule and PRGA (`rfc_search`, `rfc_grep` `swap|KSA|PRGA|S\[|schedul` in RFC 6229): none gives the algorithm, which RFC 7465 attributes to Schneier | `rc4` (round 12): built **without** the algorithm text, see "Round 12" below |
 | MS-NLMP section 3.1.5.1, MS-RDPELE 5.1.3, 5.1.4, MS-RDPBCGR 5.3.5.1 | searched with `openspecs_search`; they define how RC4 is used and cite Schneier and `[MSDN-RC4]`, not the algorithm | same |
 | Wycheproof `c0cfeee` | `aes_ccm_test.json`, `aes_cmac_test.json`, `aes_kwp_test.json`, `aes_wrap_test.json` (their `notes` fields read) | `tests/wycheproof_modes.rs` |
 
@@ -285,7 +285,7 @@ implementation.
 | RFC 2268 | the key expansion (`PITABLE`, `T`, `T1`, `TM`, the mash and mix rounds) and section 5 (eight vectors, including effective lengths of 63, 64, 128 and 129 bits). Appendix A (the trademark) is quoted in `docs/notes/protocol-coverage.md`. Errata: only the OID text. | `rc2` |
 | RFC 2144 | the algorithm (sections 2.1 to 2.4: the round functions `f1`, `f2`, `f3`, the key schedule `z` and `x` steps, the 12-round form for keys up to 80 bits), appendix A (the eight S-boxes) and appendix B (B.1: three vectors; B.2: the maintenance test of a million iterations). Errata: none. | `cast128` |
 | RFC 2040 | sections 2 to 6 (RC5 with `w` = 32: `P32` and `Q32`, key expansion, encryption and decryption) and section 9 (27 single-block vectors, and the RC5-CBC-Pad example). Errata read; those concern RC5-CBC-Pad, CTS and the ASN.1 module, which are not built here. | `rc5` |
-| RFC 6229, RFC 4757, RFC 7465, `draft_search` | searched for the RC4 key schedule and PRGA: nothing gives the algorithm. | RC4 is **not built** (`docs/notes/protocol-coverage.md`) |
+| RFC 6229, RFC 4757, RFC 7465, `draft_search` | searched for the RC4 key schedule and PRGA: nothing gives the algorithm. | RC4 was built in round 12 from `rdpkit`'s copy and is held to RFC 6229 and OpenSSL ("Round 12" below) |
 
 **Observed, not in the RFC.** RFC 2144 gives 12 rounds for keys of up to 80 bits, and the count follows the length of the
 key as given: a 16-octet key made of an 80-bit key and zero padding runs 16 rounds and is not the 80-bit cipher. The test
@@ -507,3 +507,20 @@ arithmetic) written from the same text. The call map is `docs/notes/rdp-support.
 
 **Answer to "does `cbc` need its own feature?"** No. The `cbc` module is compiled when any block-cipher feature (`aes`, `des`, ...)
 is on, so a downstream crate that enables `des` for the FIPS Standard Security chain gets `cbc`. Nothing was changed.
+## Round 12: RC4, the X9.63 and X9.42 KDFs, the HKDF key floor
+
+| Document | Read | Used by |
+|---|---|---|
+| RFC 6229 | section 2 (the 14 keys of 40 to 256 bits, 18 offsets each: 252 sixteen-octet blocks, copied by `tests/data/rfc6229_extract.py` into `tests/data/rfc6229_rc4.tsv`), section 3 (the security note: the first octets are biased) and section 4 (the document is a Code Component under the Simplified BSD License, noted in the table's header). **Not read, because not there: the algorithm.** | `rc4`, `tests/cipher.rs::rc4`, `tests/rc4.rs` |
+| RFC 4345 | section 4 (arcfour128 and arcfour256 discard the first 1536 octets of keystream) | `rc4::SSH_DISCARD` |
+| RC4 key schedule and generator | **not served and not read** (RFC 7465 cites Schneier, MS-NLMP and MS-RDPBCGR cite `[MSDN-RC4]`). The crate's code is the copy in `rdpkit`'s `credssp.rs`, moved under D6 (owner decision, `ROADMAP.md`), checked against 252 RFC 6229 blocks, 312 OpenSSL rows (`tests/data/ossl_sym_rc4.tsv`, oracle data; also asserted equal to a textbook RC4 in `tests/data/ossl_sym_oracle.py`) and MS-NLMP 4.2.2.4. Keys over 256 octets are refused (the key schedule would ignore the excess); this is the crate's choice, not a text's | `rc4` |
+| RFC 8418 | section 2.1 (the X9.63 KDF: `Hash(Z \|\| INT32(counter) \|\| SharedInfo)`, counter from 1) | `x963kdf` |
+| RFC 5753 | section 7.2 (`ECC-CMS-SharedInfo ::= SEQUENCE { keyInfo AlgorithmIdentifier, entityUInfo [0] EXPLICIT OCTET STRING OPTIONAL, suppPubInfo [2] EXPLICIT OCTET STRING }`; `suppPubInfo` is the KEK length in bits, 32 bits big-endian; "00 00 01 00" for AES-256) | `x963kdf::ecc_cms_shared_info` |
+| RFC 2631 | section 2.1.2 (the X9.42 KDF over `ZZ` and `OtherInfo` with the counter inside `keyInfo`), and erratum 5897 (verified) | `x942kdf` |
+| RFC 3565 | section 2.3.2 (`id-aes128-wrap` is `{ aes 5 }`, `id-aes256-wrap` `{ aes 45 }`; DER content `60 86 48 01 65 03 04 01 05` for the first) | the object identifiers in the tests |
+| RFC 3370 | section 4.3.1 (the 3DES wrap identifier and its NULL parameters) | the 3DES example of `ecc_cms_shared_info` |
+| SP 800-135 Rev. 1 | section 5.1 (the X9.42 and X9.63 hash-based KDFs are approved, with a FIPS 180 hash, in the schemes of those standards; RFC 2631 2.1.2 and RFC 3278 are named) | the `fips-mode` gate and `Policy::FIPS` |
+| RFC 5869 | section 2.3 (HKDF-Expand: PRK "of at least HashLen octets") | `Policy::hkdf_prk_at_least_hash_len` |
+| OpenSSL 3.5.6 (`X963KDF`, `X942KDF-CONCAT`, `X942KDF-ASN1`) | **oracle only**: `tests/data/ossl_x9kdf.tsv` (262 rows, each also equal to Python `hashlib` over DER written in the generator). X942KDF-CONCAT gives the X9.63 bytes. The `[1]` partyBInfo and `[3]` suppPrivInfo tags of `OtherInfo` are OpenSSL's layout; no served text has X9.42. OpenSSL accepts only the AES and 3DES wrap object identifiers in `cekalg`, so other OIDs are tested by hand-written DER only | `x942kdf`, `x963kdf` |
+
+**Not read, or unverified.** SEC 1 section 3.6.1, ANSI X9.63 and ANSI X9.42 (not served: the KDFs follow RFC 8418, RFC 5753 and RFC 2631, which restate them); SP 800-56A Rev. 3 section 5.8.1 (not served: SP 800-135 Rev. 1 is cited for the approval); the CAST vectors for both KDFs are computed with `hashlib` (no published vector exists); whether a CMVP lab would accept that CAST is unknown. The `Policy::FIPS` HKDF floor mirrors the `fips-mode` refusal; no SP 800-56C or SP 800-108 text that was read states a floor for HKDF-Expand.

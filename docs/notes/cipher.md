@@ -162,11 +162,10 @@ DES; a mode that cannot batch pays for a whole pass per block. Single-block DES 
 * **TKW (SP 800-38F section 7) and Triple DES key wrap are not built.** CMAC over Triple DES is.
 * **No weak-key, parity or `2^20`-block check in `des`**: protocols use keys with no parity (RDP, NTLM) and a policy can
   restrict. `Policy::FIPS` lacks `Alg::Des` and `Alg::TripleDes`.
-* **RC4 is not built.** The algorithm (the key schedule and the generator) is in no source `primarysource` serves: RFC
-  6229 has test vectors only and its text has none of `swap`, `KSA`, `PRGA`; RFC 7465 and RFC 4757 cite Schneier; MS-NLMP,
-  MS-RDPELE and MS-RDPBCGR use RC4 by name and cite `[MSDN-RC4]` and Schneier. Invariant 3 (no constant, layout or
-  section from memory) forbids writing it. The row `cipher.rc4` stays `[open]` with its `#[ignore]` stub, "blocked on
-  text". An owner who supplies a pinned specification (the PDF, under `D:\reference`, read with `pdftotext`) unblocks it.
+* **RC4 is built (round 12) without its algorithm text.** No source `primarysource` serves states the key schedule and the
+  generator (RFC 6229 has vectors only; RFC 7465 and RFC 4757 cite Schneier; MS-NLMP, MS-RDPELE and MS-RDPBCGR cite `[MSDN-RC4]`).
+  The code is `rdpkit`'s copy (D6), held to all 252 RFC 6229 blocks, 312 OpenSSL rows and MS-NLMP 4.2.2.4. See
+  `docs/notes/round12-kdf-rc4.md`; the cache-timing caveat is in `docs/notes/constant-time.md`.
 
 ### Tests
 

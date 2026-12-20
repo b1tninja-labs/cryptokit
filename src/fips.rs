@@ -191,6 +191,10 @@ pub(crate) mod needs {
     #[cfg(all(feature = "sp80056c", feature = "sha2"))]
     pub(crate) const KDF_TWO_STEP: &[Test] =
         &[Test::Sha256, Test::Hmac, Test::Kbkdf, Test::KdfTwoStep];
+    #[cfg(all(feature = "x963kdf", feature = "sha2"))]
+    pub(crate) const KDF_X963: &[Test] = &[Test::Sha256, Test::KdfX963];
+    #[cfg(all(feature = "x942kdf", feature = "sha2"))]
+    pub(crate) const KDF_X942: &[Test] = &[Test::Sha256, Test::KdfX942];
     #[cfg(all(feature = "tlsprf", feature = "sha2"))]
     pub(crate) const TLS12_PRF: &[Test] = &[Test::Sha256, Test::Hmac, Test::TlsPrf12];
     #[cfg(all(feature = "ikeprf", feature = "sha2"))]

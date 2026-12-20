@@ -16,6 +16,18 @@ area the newest entry is first.
   echo. Refused in the FIPS mode: everything except `credssp`. Evidence: the RFC 4556 appendix B vectors, the MS-RDPBCGR 4.1.4
   certificate (verified and re-signed byte for byte); the rest is labelled oracle data (the MS-RDPELE 4.4 and 4.5 dumps do not reproduce
   and MS-CSSP prints no hash example). The mutation table is in `docs/notes/rdp-support.md`. RFC 8636 was read and not built.
+### Round 12: RC4, the X9.63 and X9.42 KDFs, and the HKDF key floor in the policy
+
+- **RC4** (`rc4`, legacy, in `full`, not in `default`, refused by `fips-mode` and by `Policy::FIPS`): keys of 1 to 256 octets, the
+  keystream, `StreamCipher`, optional discard of RC4-drop[n] (`SSH_DISCARD` = 1536, RFC 4345 section 4). Moved from `rdpkit`'s
+  copy; the algorithm is in no served source, so the evidence is all 252 RFC 6229 vectors, 312 OpenSSL rows (every key length 1 to
+  256, discards to 4096) and the MS-NLMP sealing example. Not constant time (documented). `Alg::Rc4`, `Rc4::new_under_policy`.
+- **ANSI X9.63 KDF** (`x963kdf`) with the RFC 5753 `ECC-CMS-SharedInfo` DER, and the **ANSI X9.42 ASN.1 KDF** (`x942kdf`, RFC 2631
+  2.1.2) with an `OtherInfo` DER builder. Allowed in `fips-mode` (SP 800-135 Rev. 1 5.1) with two new CASTs (`KdfX963`,
+  `KdfX942`; 50 to 52 tests in a `full` build). No published vector: 262 OpenSSL rows (hashlib-checked) and hand-written DER.
+- **HKDF**: `hkdf::expand` accepts any PRK length; the RFC 5869 section 2.3 floor is `Policy::hkdf_prk_at_least_hash_len` and
+  `Policy::hkdf_min_prk_len` in `expand_under_policy`, on in `Policy::FIPS`; `fips-mode` still refuses a short PRK. The 37
+  OpenSSL rows that disagreed now agree. Behaviour change for a caller of `expand` that relied on the refusal.
 
 ### Rounds 9 to 11 (added after this draft was grouped)
 

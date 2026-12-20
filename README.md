@@ -32,13 +32,17 @@ derivations without ASN.1 (RFC 8018, RFC 9879) and the PKCS #12 derivation (RFC 
 little-endian RSA of the proprietary certificate and the Security Exchange, `rdplic` the MS-RDPELE licensing keys and MAC, `credssp`
 (on by default, SHA-256 only) the CredSSP public-key binding hashes, and `kerberos` the PKINIT `octetstring2key`
 (`docs/notes/rdp-support.md`).
+(features `kerberos`, `ntlm`, `rdpsec`) are legacy, in `full` only, and apply their RC4 through
+`streamcipher::StreamCipher`, which the `rc4` feature implements (or a caller's own RC4). See `docs/notes/kdf-round8.md`.
+The ANSI X9.63 KDF (`x963kdf`, with the RFC 5753 `ECC-CMS-SharedInfo`) and the X9.42 ASN.1 KDF (`x942kdf`, RFC 2631 2.1.2) are in
+`default`; their evidence is oracle data and hand-written DER, no document prints a vector (`docs/notes/round12-kdf-rc4.md`).
 
 Block ciphers and modes: AES; with their own features DES and Triple DES, Camellia, ARIA, SEED, Kuznyechik, Magma and the legacy
 RC2, CAST-128 and RC5. Modes are generic over `cryptokit::blockcipher::BlockCipher`: `cbc`, `ctr`, `cmac`, `ccm`, `keywrap`
 (feature `kw`), `cts`, `ecb`, `cfb`, `ofb`, `xcbc`, `ocb`, `siv`, `gcm-siv`, `gcm::Gmac`, and `mgm` (RFC 9058) over a 64- or
 128-bit cipher. OCB, SIV, GCM-SIV and XCBC are not approved; the FIPS mode refuses them. DES is legacy and constant time by
-bitslicing (one pass costs 6 us for one block and 10 us for 64, see `docs/notes/cipher.md`). RC4 is not built: its algorithm is
-in no source this project can read (`docs/notes/cipher.md`). AEADs: AES-GCM, ChaCha20-Poly1305, CCM, OCB, SIV, GCM-SIV, MGM.
+bitslicing (one pass costs 6 us for one block and 10 us for 64, see `docs/notes/cipher.md`). RC4 (feature `rc4`, legacy, `full` only, refused in the FIPS mode) was moved from `rdpkit`; its algorithm is in no source this project can
+read, so it is held to the RFC 6229 vectors and to OpenSSL (`docs/notes/round12-kdf-rc4.md`). It is not constant time. AEADs: AES-GCM, ChaCha20-Poly1305, CCM, OCB, SIV, GCM-SIV, MGM.
 
 Round 10 adds `umac` (UMAC-32/64/96/128, RFC 4418, over AES), `ascon` (Ascon-Hash256, XOF128, CXOF128 and AEAD128, SP 800-232),
 `blake3` (hash, keyed hash, derive-key, XOF) and `xaes` (XAES-256-GCM, C2SP): each its own feature, in `default` and `full`,

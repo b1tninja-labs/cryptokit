@@ -198,7 +198,13 @@ fn errors_from_secret_input_carry_none_of_it() {
     let mut out = [b'Q'; 17];
     let aes = Aes::new(&[b'Q'; 16]).expect("a 16-octet key");
     let errors = [
-        cryptokit::hkdf::expand::<Sha256>(&secret, &secret, &mut out).expect_err("short PRK"),
+        cryptokit::hkdf::expand_under_policy::<Sha256>(
+            &secret,
+            &secret,
+            &mut out,
+            &cryptokit::policy::Policy::FIPS,
+        )
+        .expect_err("short PRK, refused by the policy"),
         cryptokit::hkdf::expand::<Sha256>(&[b'Q'; 32], &secret, &mut vec![0; 255 * 32 + 1])
             .expect_err("too long"),
         Aes::new(&secret).map(drop).expect_err("a 31-octet key"),
@@ -349,7 +355,7 @@ fn selftest() {
     #[cfg(feature = "full")]
     assert_eq!(
         TESTS.len(),
-        50,
+        52,
         "a build with everything runs every self-test"
     );
     assert_eq!(selftest::status(), Ok(()));

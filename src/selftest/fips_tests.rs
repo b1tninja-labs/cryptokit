@@ -118,6 +118,14 @@ fn each_service_runs_its_self_test_before_first_use() {
         first(&[Test::KdfOneStep], &|| {
             sp80056c::one_step_hash::<Sha256>(&[1; 32], b"info", &mut [0; 16]).unwrap();
         });
+        first(&[Test::KdfX963], &|| {
+            crate::x963kdf::derive::<Sha256>(&[1; 32], b"info", &mut [0; 16]).unwrap();
+        });
+        first(&[Test::KdfX942], &|| {
+            let info = crate::x942kdf::OtherInfo::new(&[0x60, 0x86, 0x48, 0x01, 0x65, 3, 4, 1, 5])
+                .unwrap();
+            crate::x942kdf::derive_asn1::<Sha256>(&[1; 32], &info, &mut [0; 16]).unwrap();
+        });
         first(&[Test::KdfTwoStep], &|| {
             let args = (&Expansion::Counter, &Layout::SP800_108);
             sp80056c::two_step_hmac::<Sha256>(

@@ -984,28 +984,20 @@ mod kdfs {
                             "EXTRACT_ONLY" => {
                                 out.copy_from_slice(cryptokit::hkdf::extract::<T>(&salt, &key).as_bytes());
                             }
-                            _ if key.len() < <T as Hash>::OUTPUT_LEN => {
-                                // RFC 5869 2.3 says the PRK is at least HashLen octets and `hkdf::expand` refuses a shorter
-                                // one (docs/notes/policy.md, "Judgement calls", item 4); OpenSSL accepts it. The OpenSSL
-                                // output is still the RFC's T(i) = HMAC(PRK, T(i-1) | info | i): check that with Hmac.
-                                assert!(cryptokit::hkdf::expand::<T>(&key, &info, &mut out).is_err());
-                                let mut t: Vec<u8> = Vec::new();
-                                let mut okm = Vec::new();
-                                let mut i = 1u8;
-                                while okm.len() < ol {
-                                    let mut m = cryptokit::hmac::Hmac::<T>::new(&key);
-                                    m.update(&t);
-                                    m.update(&info);
-                                    m.update(&[i]);
-                                    t = m.finalize().as_bytes().to_vec();
-                                    okm.extend_from_slice(&t);
-                                    i = i.wrapping_add(1);
+                            _ => {
+                                // RFC 5869 2.3 lists a PRK of at least HashLen octets; the primitive takes any length (the
+                                // floor is `Policy::hkdf_prk_at_least_hash_len`) and agrees with OpenSSL's EXPAND_ONLY
+                                // for the short ones too.
+                                cryptokit::hkdf::expand::<T>(&key, &info, &mut out).unwrap();
+                                if key.len() < <T as Hash>::OUTPUT_LEN {
+                                    let mut rfc = cryptokit::policy::Policy::PERMISSIVE;
+                                    rfc.hkdf_prk_at_least_hash_len = true;
+                                    assert!(
+                                        cryptokit::hkdf::expand_under_policy::<T>(&key, &info, &mut out, &rfc).is_err()
+                                    );
+                                    n.add("hkdf EXPAND_ONLY (PRK shorter than HashLen, agrees; the RFC floor is the policy's)");
                                 }
-                                okm.truncate(ol);
-                                out = okm;
-                                n.add("hkdf EXPAND_ONLY (PRK shorter than HashLen, refused by expand)");
                             }
-                            _ => cryptokit::hkdf::expand::<T>(&key, &info, &mut out).unwrap(),
                         }
                         assert_eq!(out, want, "hkdf-{variant} {mode} key {a} salt {b} info {c} out {ol}");
                     });

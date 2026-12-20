@@ -37,7 +37,7 @@ crate should too, and restrictions belong in policy layers, not in the primitive
 4. **Hard-coded restrictions inside primitives** that the new rule says belong in the policy layer: RSA
    `MIN_MODULUS_BITS = 1024` and `MAX_EXPONENT_BITS = 256` (`src/rsa.rs`), RSA-PSS salt length capped at the digest
    length (`salt_len <= alg.digest_len()`), `RsaVerifyPolicy`. Coordinate with the policy agent before touching them.
-5. **Specifications that are not served** (full list in the last section): RC4's algorithm, SM2/SM3/SM4, RIPEMD-160,
+5. **Specifications that are not served** (full list in the last section): RC4's algorithm (RC4 is built since round 12, from `rdpkit`'s copy, on vectors and an oracle), SM2/SM3/SM4, RIPEMD-160,
    Whirlpool, Blowfish, Twofish, Serpent, IDEA, BLAKE3, XChaCha20, SEC 2 (secp256k1's base point was derived from RFC 9591 instead),
    FIPS 186-4 (DSA parameter generation), FIPS 206 and 207, every SSH-specific construction that has no RFC
    (`chacha20-poly1305@openssh.com`, `sntrup761x25519`), X-Wing and the X.509 composite ML-DSA (`mlkem768x25519` is RFC 10042, built 2026-12-19).
@@ -132,7 +132,7 @@ HMAC over MD5 and the SHA family, **built** through `hmac`.
 | missing | ChaCha20-Poly1305 as SSH uses it (`chacha20-poly1305@openssh.com`, two keys, 64-bit sequence nonce) | SSH | OpenSSH `PROTOCOL.chacha20poly1305`, not served | NONE | small | Skipped 2026-12-19: the OpenSSH text is not served. |
 | built | DES (open row `cipher.des`) | NTLM/LM, Kerberos DES (RFC 3961, RFC 6649 deprecates), IKE ID 2, RDP, ESP RFC 2405 | FIPS 46-3 (`nist`, withdrawn) | ok | medium | `des` (2026-12-18, legacy: in `full`, never in `default`): bitsliced, constant time, slow for one block; no parity, weak-key or block-count check; refused in the FIPS mode. |
 | built | 3DES (EDE) | TLS `*_3DES_EDE_CBC_SHA`, SSH `3des-cbc`, IKE ID 3, Kerberos des3, RDP FIPS mode, CMS, PKCS #12 | SP 800-67 rev 2 (`nist`, withdrawn), RFC 2451 | ok | small once DES exists | `des::TripleDes` (2026-12-18): 16 or 24 octet keys; CBC, CTR and CMAC over it. |
-| missing | RC4 (open row `cipher.rc4`) | NTLM sealing, RDP Standard Security (MS-RDPBCGR section 5.3.5.1, 5.3.7.1), Kerberos RC4-HMAC (RFC 4757), MPPE (RFC 3079), old TLS/SSH (RFC 7465, RFC 4345, RFC 8758 prohibit) | RFC 6229 (test vectors only); RFC 7465 cites Schneier for the algorithm | **partial: the algorithm text is not served** | small | Move from `rdpkit` per D6; the vectors are readable, the algorithm itself is not (`rfc_grep` of RFC 6229 for the key schedule found nothing). **Checked again 2026-12-18 and still not buildable:** RFC 6229 has vectors only and none of `swap`, `KSA`, `PRGA`; RFC 7465, RFC 4757 and the Microsoft documents cite Schneier or `[MSDN-RC4]`. Row stays `[open]`. |
+| built (round 12) | RC4 (feature `rc4`) | NTLM sealing, RDP Standard Security (MS-RDPBCGR section 5.3.5.1, 5.3.7.1), Kerberos RC4-HMAC (RFC 4757), MPPE (RFC 3079), old TLS/SSH (RFC 7465, RFC 4345, RFC 8758 prohibit) | RFC 6229 (test vectors only); RFC 4345 section 4 (discard); RFC 7465 cites Schneier for the algorithm | **partial: the algorithm text is not served** | small | Moved from `rdpkit` per D6 in round 12 and held to the 252 RFC 6229 blocks, 312 OpenSSL rows and MS-NLMP 4.2.2.4; the algorithm itself is still unread (checked again 2026-12-18: `rfc_grep` finds none of `swap`, `KSA`, `PRGA`). Not constant time. |
 | built | RC2 (r) | PKCS #12, S/MIME, TLS export suites | RFC 2268 | ok | small | `rc2` (round 8, legacy, `full` only): every key length 1 to 128 octets and effective length 1 to 1024 bits, the eight vectors of RFC 2268 section 5; PITABLE and the mash step scan their tables. RFC 2268 appendix A (read): RC2 is a registered trademark of RSA Data Security and its software is licensed; nothing there restricts an independent implementation, which was not assessed. |
 | built | RC5-32/R/b | IKE ID 4 (deprecated), S/MIME | RFC 2040 | ok | small | `rc5` (round 8, legacy, `full` only): 64-bit block, 0 to 255 rounds, keys of 1 to 255 octets, the 27 single-block vectors of RFC 2040 section 9 and its two-block CBC example. **Not built:** RC5 with a 128-bit block (`W = 64`) and 16-bit words, because the served text has no vector for them, and a zero-length key (the RFC code divides by zero). RC5-CBC-Pad and RC5-CTS padding and stealing are not part of the cipher; `cbc` runs over it. |
 | built | CAST-128 (CAST5) | OpenPGP, IKE ID 6 (deprecated) | RFC 2144 | ok | small | `cast128` (round 8, legacy, `full` only): keys of 5 to 16 octets with the 12- and 16-round forms, the three vectors of appendix B.1 and the full maintenance test of B.2 (a million iterations, `#[ignore]`d, run once: see `docs/notes/blockciphers-round8.md`). |
@@ -254,7 +254,7 @@ crate it reuses, and (d) whether a Windows or SSH consumer is blocked on it (`PL
 0. **Shared plumbing, no new algorithm.** A `BlockCipher` trait over `Aes`, with 64-bit block support; general-`a`
    complete formulas in `weier`; an arbitrary-group FFDH type; move the RSA minimum modulus, exponent cap and PSS salt
    cap to the policy layer being built. Everything below leans on these; none needs a new specification.
-1. **The open rows plus their direct neighbours (all `ok` but RC4's text, all small).** `md4`, `ctr`, `pbkdf2`, `modp`,
+1. **The open rows plus their direct neighbours (all `ok` but RC4's text, all small; RC4 itself landed in round 12).** `md4`, `ctr`, `pbkdf2`, `modp`,
    `des` and 3DES, `rc4`, then AES-CMAC, AES-CCM, GCM tag and IV lengths, AES key wrap, AES-CTS, MD5/MD2/SHA-224/
    SHA-512-t in `rsa::HashAlg`, SP 800-108, the SSH KDF, IKE `prf+`, PKCS #12/PBES1. This unblocks `sshkit` (D3, D4), the `rdpkit`
    and `pemkit-crypt` copies (M5), IKE's mandatory transforms and CMS/PKCS #12 files. `rc4` is blocked on text, not on
@@ -362,3 +362,12 @@ SP 800-38E (XTS) is served and defers the algorithm to IEEE 1619.
 The corpus column lists the corpora searched for that group of algorithms in this round; the searches were run per group of related names, not every query against every corpus (the transcript of the round is not kept in the repository). The rows above stay `NONE`. Built from this round: UMAC, Ascon, BLAKE3, XAES-256-GCM. The Wycheproof files for Ascon,
 XTS, XChaCha20, HMAC-SM3 and SM4 are listed in the pin and **not vendored**; fetching them needs the owner's permission and
 was not attempted.
+
+## Round 12 (2026-12-19): RC4, X9.63, X9.42, HKDF
+
+| Status | Row | Evidence |
+|---|---|---|
+| built | RC4 (`rc4`): the stream behind NTLM sealing, RDP Standard Security and Kerberos RC4-HMAC now has a crate implementation of `StreamCipher`; the modules' own tests may still use their scaffolding RC4 | RFC 6229 (252 blocks), OpenSSL, MS-NLMP 4.2.2.4 |
+| built | ANSI X9.63 KDF with the CMS `ECC-CMS-SharedInfo` (`x963kdf`): ECDH in CMS (RFC 5753, RFC 8418), SEC 1 | RFC 8418 2.1, RFC 5753 7.2 read; SEC 1 and X9.63 not served; OpenSSL oracle |
+| built | ANSI X9.42 ASN.1 KDF (`x942kdf`): DH in CMS (RFC 2631, RFC 3370) | RFC 2631 2.1.2 read; X9.42 not served; OpenSSL oracle |
+| changed | HKDF: the short-PRK refusal is the policy's (`expand_under_policy`) | RFC 5869 2.3 |

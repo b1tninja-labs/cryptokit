@@ -870,7 +870,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/gost341194.rs` | secret | 4 | 0 |
 | `src/gostsym.rs` | secret | 103 | 2 |
 | `src/kerberos_camellia.rs` | secret | 54 | 1 |
-| `src/selftest.rs` | public | - | 47 |
+| `src/selftest.rs` | public | - | 49 |
 | `src/hash.rs` | secret | 6 | 1 |
 | `src/hkdf.rs` | secret | 13 | 0 |
 | `src/hybrid.rs` | secret | 122 | 1 |
@@ -904,6 +904,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/prf.rs` | secret | 0 | 0 |
 | `src/random.rs` | public | - | 0 |
 | `src/rc2.rs` | secret | 13 | 0 |
+| `src/rc4.rs` | secret | 6 | 0 |
 | `src/rc5.rs` | secret | 9 | 0 |
 | `src/rdplic.rs` | secret | 6 | 1 |
 | `src/rdpsec.rs` | secret | 47 | 1 |
@@ -911,13 +912,15 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/sbox.rs` | secret | 0 | 0 |
 | `src/scrypt.rs` | secret | 32 | 0 |
 | `src/seed.rs` | secret | 6 | 0 |
-| `src/selftest.rs` | public | - | 47 |
 | `src/sha1.rs` | secret | 1 | 0 |
 | `src/sha2.rs` | secret | 10 | 0 |
 | `src/sha3.rs` | secret | 17 | 0 |
 | `src/slhdsa.rs` | secret | 78 | 2 |
 | `src/sp80056c.rs` | secret | 46 | 0 |
 | `src/sshkdf.rs` | secret | 6 | 0 |
+| `src/x942kdf.rs` | secret | 13 | 0 |
+| `src/x963kdf.rs` | secret | 20 | 0 |
+| `src/x9der.rs` | public | - | 0 |
 | `src/streamcipher.rs` | public | - | 0 |
 | `src/streebog.rs` | secret | 10 | 0 |
 | `src/streebog_tables.rs` | public | - | 0 |
@@ -1271,3 +1274,18 @@ flag. `ecdsa.rs`, `ecdsa_binary.rs`, `ed25519.rs`, `ed448.rs` (+5, +5, +3, +3): 
 length of the FIPS verification gate (`approved_digest_len`, a public length). `pbes.rs` (+7, one `ct::eq`) and `pkcs12.rs` (+2): the policy
 forms: the comparison of the MAC is `ct::eq`; the branches are on policy fields and public parameter sizes. `fault.rs` is test-only
 (thread-local flags) and holds no secret.
+
+## Round 12 (2026-12-19): `rc4`, `x963kdf`, `x942kdf`, `x9der`, and `hkdf`
+
+* `rc4.rs` (6 branch sites): the `fips::restrict`, the key-length test (public) and the `for` loops over `0..256`, over the discard
+  count `n` and over the data; none branches on a key octet or a state octet. **What it does with secrets is not constant time:**
+  `S[i]`, `S[j]` and `S[S[i] + S[j]]` index the 256-octet table by secret values, in the key schedule and per output octet
+  (cache timing; `docs/notes/constant-time.md`, "RC4"). The state is a `ct::Secret`, wiped on drop, and the swap and the output octet
+  are plain locals.
+* `x963kdf.rs`, `x942kdf.rs` (20 and 13 branch sites): the secret `Z` or `ZZ` is only hashed (`update`); branches are on the
+  lengths of the inputs and of the output, the counter loop, and the `fips-mode` gate. The DER of `OtherInfo` is built in a
+  `ct::Secret<Vec<u8>>` because `suppPrivInfo` may be secret; the builders branch on field presence and length, which are public.
+  `derive_unchecked` holds no intermediate besides each digest (`Digest` wipes on drop).
+* `x9der.rs` (public): DER length and tag writers, and the object-identifier content check, over public values.
+* `hkdf.rs`: the PRK length test was removed from `expand_unchecked`; under `fips-mode` it is one comparison on the PRK length
+  (public) in `expand`, and the policy's check is in `Policy::check_hkdf_prk` on lengths only. Branch sites stay at 13.

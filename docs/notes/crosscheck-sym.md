@@ -49,7 +49,7 @@ depended on). It is a second, independent implementation that answers "do both a
 | GMAC | AES-128/192/256, IV 1, 8, 12, 16, 60 octets, AAD 0 to 69, 100, 255 and 1000, every tag length of `gcm::TAG_LENS` (prefix of the 16-octet tag) | 73 | agree |
 | CRC-32 | `zlib.crc32` (not OpenSSL), lengths 0 to 79, 127 to 129, 255, 256, 1000, 4096, 100 000, 1 000 003, one-shot and streamed | 89 | agree |
 | PBKDF2 | 12 hashes (MD5, SHA-1, SHA-2 family, SHA-3), password 0 to 200 octets, salt 0 to 64, 1 to 4096 iterations, output 1 to 200 octets | 120 | agree |
-| HKDF | the 12 hashes, extract-and-expand, extract-only, expand-only, output 1 up to 255 x the hash length for SHA-1, SHA-256 and SHA-512 and 20 x for the others, empty to 200-octet salt | 241 | agree; one behavioural difference, see Findings |
+| HKDF | the 12 hashes, extract-and-expand, extract-only, expand-only, output 1 up to 255 x the hash length for SHA-1, SHA-256 and SHA-512 and 20 x for the others, empty to 200-octet salt | 241 | agree, short PRKs included (see Findings) |
 | TLS PRF | P_SHA-256/384/512, SHA-224, SHA-1, MD5 (TLS 1.2 form) and MD5+SHA-1 (`prf_tls10`, TLS 1.0/1.1), secret 0 to 100, label and seed, output 1 to 300 | 49 | agree |
 | SP 800-56C one-step | hash and HMAC (12 hashes, salt 0 to 129), KMAC128 and KMAC256 (salt 0 to 164, output 1 to 200, and 168/169 for the KMAC128 rate edge); OpenSSL makes one KMAC call of the whole output length, which is `block_len = out.len()` | 316 | agree |
 | SP 800-108 KBKDF | counter and feedback, HMAC over six hashes and CMAC over AES-128/192/256, counter 8, 16, 24, 32 bits, `[L]` on and off, separator on and off, feedback IV of the PRF length | 96 | agree |
@@ -79,12 +79,11 @@ Per cipher and mode (rows):
 
 ## Findings
 
-1. **`hkdf::expand` refuses a PRK shorter than the hash output; OpenSSL's `EXPAND_ONLY` accepts one.** Not a disagreement of
-   output: RFC 5869 section 2.3 says "at least HashLen octets", and `docs/notes/policy.md` ("Judgement calls", item 4) records the
-   refusal as a deliberate spec rule. For the 37 rows with a short PRK the test asserts that `expand` refuses it and that OpenSSL's
-   output equals the RFC's `T(i) = HMAC(PRK, T(i-1) | info | i)` computed with `Hmac`. Nothing was changed. Open owner decision:
-   the standing rule "refusals belong in policy" would move this check into `expand_under_policy`; left for the owner because
-   the refusal is documented and RFC-conformant.
+1. **`hkdf::expand` refused a PRK shorter than the hash output; OpenSSL's `EXPAND_ONLY` accepts one. Resolved in round 12: they now agree.**
+   RFC 5869 section 2.3 says "at least HashLen octets"; the check moved from the primitive into
+   `hkdf::expand_under_policy` (`Policy::hkdf_prk_at_least_hash_len`, on in `Policy::FIPS`), and under `fips-mode` the plain
+   `expand` still refuses. For the 37 rows with a short PRK the test now asserts that `expand` returns OpenSSL's bytes (and the
+   RFC's `T(i) = HMAC(PRK, T(i-1) | info | i)` computed with `Hmac`) and that `expand_under_policy` with the RFC floor refuses.
 2. No other disagreement. In particular CBC-CS1 and CS2 (which `docs/vectors.md` listed as checked against a construction from
    plain CBC only), the KMAC customization string and KMACXOF, the TLS 1.2 PRF, the TLS 1.0 PRF, ARIA in every mode OpenSSL has,
    RC2 with every effective key length, RC5 with 8, 12 and 16 rounds, CAST5 with 5 to 16-octet keys, OCB3 with short tags,

@@ -40,7 +40,7 @@ parameter-set floors. `0` and `usize::MAX` mean "no limit from the policy".
 | `dsa` | `r` or `s` outside `[1, q - 1]`; non-strict DER; a public key outside `(1, p - 1)` or outside the subgroup; parameters with even `p` or `q`, `q` not dividing `p - 1`, or `g` not of order `q`; a private key or nonce outside `[1, q - 1]` | RFC 6979 2.2, RFC 6955 5.3 |
 | `gcm` | an empty IV; a tag that is not 4, 8 or 12 to 16 octets; a plaintext over `2^36-32` octets | SP 800-38D 5.2.1.1, 5.2.1.2 |
 | `chacha` | key and nonce lengths, the 32-bit counter wrap, the 16-octet tag | RFC 8439 defines them |
-| `hkdf` | `okm` over 255 blocks; a PRK shorter than the hash output | RFC 5869 2.3 (the PRK rule: see section 3) |
+| `hkdf` | `okm` over 255 blocks | RFC 5869 2.3 (the PRK floor moved into the policy in round 12: see section 2) |
 | `hmac` | an empty or over-long truncated tag in `verify_truncated` | an empty tag matches everything |
 | `aes`, `cbc` | key lengths other than 16, 24, 32; input not a multiple of the block length | not AES |
 | `ctr` | a counter width of 0 or over the block size; a call that needs more than `2^m` counter blocks | SP 800-38A section 6.5, appendix B.1: a repeated counter block is a repeated keystream |
@@ -57,6 +57,7 @@ parameter-set floors. `0` and `usize::MAX` mean "no limit from the policy".
 | `RsaPublicKey::new` refused a modulus under 1024 bits (`Error::Unsupported`) | accepted down to the structural minimum; `Policy::rsa_min_verify_bits` / `rsa_min_sign_bits`; `MIN_MODULUS_BITS` kept as a value | RFC 5702 section 2.1: 512 to 4096 bits. `tests/policy.rs` verifies and reproduces the RRSIG of section 6.1 with the 512-bit key |
 | `RsaPublicKey::new` refused an exponent over 256 bits (`Error::TooLong`) | accepted below `n`; `Policy::rsa_max_exponent_bits`; `MAX_EXPONENT_BITS` kept as a value | RFC 3110 section 2: up to 4096 bits. A real 401-bit pair is signed and verified; a 4095-bit exponent in a 4096-bit modulus is a key |
 | `HashAlg` had SHA-1, SHA-256, SHA-384, SHA-512 | adds MD5, SHA-224, SHA-512/224, SHA-512/256 (`DigestInfo` only for the last two in PSS: no SHA-512/t hasher) | RFC 8017 9.2 note 1. `Policy::sign_hashes` and `verify_hashes` refuse by name |
+| `hkdf::expand` refused a PRK shorter than the hash output (`Error::Invalid`) | accepted at any length, empty included; `Policy::hkdf_prk_at_least_hash_len` (`PERMISSIVE` off, `FIPS` on) and `Policy::hkdf_min_prk_len` (an absolute floor in octets, 0 in every profile) are checked by `hkdf::expand_under_policy`; under `fips-mode` the plain `expand` still refuses it | RFC 5869 2.3 "at least HashLen octets". The `FIPS` profile mirrors the `fips-mode` refusal; no SP 800-56C or SP 800-108 text that was read states a floor for HKDF-Expand (round 12, `docs/notes/round12-kdf-rc4.md`) |
 | GCM IV exactly 12 octets | any IV of one octet or more | SP 800-38D 7.1; all 730 Wycheproof GCM and GMAC cases compute |
 | GCM tag exactly 16 octets | 4, 8, 12, 13, 14, 15, 16; `Policy::aead_min_tag_len` | SP 800-38D 5.2.1.2, RFC 4106 section 12 |
 | no `Aes192Gcm` | added | RFC 4106 allows 128, 192 and 256-bit keys; `Policy::aes_min_key_len` |
@@ -82,8 +83,8 @@ modulus to sign, an exponent of at least 2^16 and at most 2^256 to sign, and an 
    the raw `x25519()` as the way out. A policy field would make the caller's choice explicit.
 3. **`RsaVerifyPolicy::Strict` as the default** (D23): RFC 5246 section 4.7 says a TLS 1.2 verifier MUST accept a
    `DigestInfo` with absent parameters. The crate's default deviates on purpose, and the type already is a policy.
-4. **`hkdf::expand` refuses a PRK shorter than the hash output.** RFC 5869 2.3 says "at least HashLen"; some protocols
-   feed shorter keys. Kept as a spec rule; a policy floor would replace it.
+4. **Resolved in round 12:** `hkdf::expand` no longer refuses a short PRK; `hkdf::expand_under_policy` does, by
+   `Policy::hkdf_prk_at_least_hash_len` and `Policy::hkdf_min_prk_len` (section 2).
 5. **`bignum::MAX_BITS` (16384) bounds every RSA modulus** and DH value. A resource limit, not a protocol one; no
    protocol read here needs more, but SSH allows large RSA keys and none was checked.
 6. **ECDSA and ECDH parse the uncompressed SEC1 point; compressed points and DNSSEC's bare `X || Y` are separate
@@ -177,3 +178,15 @@ anywhere. **Treat it as a documented stub to be completed from the advisory.**
   `pkcs12::mac_under_policy` are the forms for an untrusted PKCS #12 file: the check precedes the allocation of the
   attacker-named `keyLength`. The old `pbmac1_pkcs12` and `pkcs12::mac` stay (no policy, as every function without a policy
   argument). `pbes1_key_iv` has no policy form: `Alg` has no PBKDF1 member and PBES1 is legacy.
+
+## Round 12: RC4, the X9 KDFs and the HKDF key floor
+
+* `Alg::Rc4` (legacy, feature `rc4`): `PERMISSIVE` allows it; `Policy::FIPS` removes it and `Policy::CNSA2` does not list it.
+  `rc4::Rc4::new_under_policy` checks it before it looks at the key. Under `fips-mode` every `Rc4` constructor returns
+  `Error::Fips` and the keystream functions panic (`fips::forbid`), as for the other unapproved primitives.
+* `Alg::X963Kdf`, `Alg::X942Kdf` (features `x963kdf`, `x942kdf`): allowed by `PERMISSIVE` and `FIPS` (SP 800-135 Rev. 1
+  section 5.1 approves both with a FIPS 180 hash); `Policy::CNSA2` does not list them (no text read names them).
+  `check_mac_hash_type` and `check_kdf` apply as for the other one-step KDFs, so the derived key is bounded by
+  `kdf_max_output_len` and the hash by the HMAC-hash set.
+* `Policy::hkdf_prk_at_least_hash_len` and `Policy::hkdf_min_prk_len` (section 2); `Policy::check_hkdf_prk(prk_len, hash_len)`
+  is the pure check.

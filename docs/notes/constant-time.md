@@ -439,3 +439,14 @@ intent). The first `ct_asm_scan` run reported "OTHER-idx" operands in a few func
 and is a round-key or schedule store/load at a public offset. A `cmp`/`jcc` pair on a register that holds a secret in a
 function the script lists as having forward jumps would not be separated from a length test by the script: the forward-jump
 lists were read for the functions in the table, not for every function in the crate.
+
+## RC4 (round 12, 2026-12-19)
+
+`rc4::Rc4` is **not constant time and does not pretend to be.** The generator indexes its 256-octet state `S` with secret
+values (`S[i]`, `S[j]`, `S[S[i] + S[j]]`) and swaps by secret index, in the key schedule and in every output octet: the access
+pattern depends on the key and on the stream, so it leaks through cache timing to an attacker who can observe the cache of
+the same core (the class of attack that has been shown for table-driven AES). The 256-octet table is four cache lines on a
+64-octet-line machine, which narrows the leak and does not remove it. No timing harness result is claimed for it; the module is
+legacy, refused by `fips-mode` and `Policy::FIPS`, and meant for protocols that cannot avoid it (NTLM, RDP Standard Security,
+Kerberos RC4-HMAC). The state is held in a `ct::Secret` and wiped on drop. The key length is public. A constant-time RC4 would scan
+all 256 entries per access (about 256 times slower); it is not built.

@@ -119,10 +119,8 @@ fn expand_limits() {
         expand::<Sha256>(&prk, b"", &mut over),
         Err(Error::TooLong(_))
     ));
-    assert!(matches!(
-        expand::<Sha256>(&prk[..31], b"", &mut [0; 8]),
-        Err(Error::Invalid(_))
-    ));
+    // A PRK shorter than HashLen is the policy's refusal, not the primitive's (`expand_under_policy`, `tests/audit_hash.rs`).
+    assert!(expand::<Sha256>(&prk[..31], b"", &mut [0; 8]).is_ok());
     // Zero-length output is allowed and writes nothing.
     assert!(expand::<Sha256>(&prk, b"", &mut []).is_ok());
 }

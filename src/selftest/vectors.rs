@@ -1040,6 +1040,35 @@ pub(super) const KDF_TWO_STEP: TwoStep<'static> = TwoStep {
     okm: hx!("cb4019486c19b3420ed9eefbc193377122dcecad5c189fad8ee98eb556a46594b2f360cce05b324f"),
 };
 
+#[cfg(all(feature = "x963kdf", feature = "sha2"))]
+/// The ANSI X9.63 KDF over SHA-256 (`Hash (Z || INT32 (counter) || SharedInfo)`, RFC 8418 section 2.1), a 32-octet `Z`,
+/// `SharedInfo` "cryptokit X9.63 self-test", 42 octets out (two blocks, the second partial). **No published vector** (no
+/// served RFC prints one): the expected value is Python `hashlib` following that formula, and OpenSSL's `X963KDF` gives the
+/// same (`tests/data/ossl_x9kdf.tsv`).
+pub(super) const KDF_X963: X963<'static> = X963 {
+    z: hx!("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"),
+    info: hx!("63727970746f6b69742058392e36332073656c662d74657374"),
+    okm: hx!(
+        "8419fb7bb09601243f1b92a2c06b2cb7712469e80ffeb00e4400190eddaf54a5c65943942b32b3b588f8"
+    ),
+};
+
+#[cfg(all(feature = "x942kdf", feature = "sha2"))]
+/// The ASN.1 KDF of ANSI X9.42 over SHA-256 (`Hash (ZZ || DER (OtherInfo))`, RFC 2631 section 2.1.2): the same 32-octet `ZZ`,
+/// the key-wrap object identifier `id-aes128-wrap` (RFC 3565 section 2.3.2, value octets `60 86 48 01 65 03 04 01 05`),
+/// `partyAInfo` of 64 octets `00 01 .. 3f` (512 bits), `suppPubInfo` `00 00 01 40` (320 bits), 40 octets out (two blocks).
+/// **No published vector**: the expected value is Python `hashlib` over a DER encoding written out by hand from the ASN.1 of
+/// section 2.1.2, and OpenSSL's `X942KDF-ASN1` gives the same (`tests/data/ossl_x9kdf.tsv`).
+pub(super) const KDF_X942: X942<'static> = X942 {
+    zz: hx!("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"),
+    oid: hx!("608648016503040105"),
+    party_a: hx!(
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+    ),
+    supp_pub: hx!("00000140"),
+    okm: hx!("d09ac561dea4963f2aad810ab9b3205ce2b2e1cadfc50b6d28a00201bf3d91295b009e71632584d5"),
+};
+
 #[cfg(all(feature = "tlsprf", feature = "sha2"))]
 /// The TLS 1.2 PRF with `P_SHA256` (RFC 5246 section 5), a 48-octet secret, the label "key expansion" and a 64-octet seed, 100
 /// octets out. **No published vector** (no RFC prints one): the expected value is Python `hmac` following section 5.

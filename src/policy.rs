@@ -221,6 +221,8 @@ pub enum Alg {
     Cast128,
     /// RC5 (RFC 2040), legacy.
     Rc5,
+    /// RC4 (ARCFOUR), legacy: prohibited for TLS by RFC 7465, and not approved.
+    Rc4,
     /// Kuznyechik (GOST R 34.12-2015, RFC 7801), in any mode.
     Kuznyechik,
     /// Magma (GOST R 34.12-2015, RFC 8891), in any mode.
@@ -233,6 +235,10 @@ pub enum Alg {
     Argon2,
     /// The one-step, two-step and Concat key-derivation functions of SP 800-56C and SP 800-56A.
     Sp80056c,
+    /// The ANSI X9.63 key-derivation function (SEC 1 section 3.6.1): `Hash (Z || counter || SharedInfo)`.
+    X963Kdf,
+    /// The ASN.1 key-derivation function of ANSI X9.42 (RFC 2631 section 2.1.2): `Hash (ZZ || OtherInfo)`.
+    X942Kdf,
     /// The Kerberos encryption and checksum types (RFC 3961, RFC 3962, RFC 4757, RFC 8009): legacy.
     Kerberos,
     /// NTLM (MS-NLMP) hashes, responses and session keys: legacy.
@@ -445,6 +451,10 @@ bit_set! {
 /// of the primitive (an odd modulus, `e < n`, the working size of `crate::bignum`) apply regardless.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one independent switch of a profile"
+)]
 pub struct Policy {
     /// A name for logs and tests. Never parsed.
     pub name: &'static str,
@@ -514,6 +524,13 @@ pub struct Policy {
     pub kdf_min_memory_bytes: usize,
     /// The most working memory of a memory-hard derivation, in bytes: the bound a hostile parameter set meets.
     pub kdf_max_memory_bytes: usize,
+    /// The shortest pseudorandom key `HKDF-Expand` may be keyed with, in bytes. `0` is no floor: HMAC takes a key of any
+    /// length, and the primitive `crate::hkdf::expand` accepts one.
+    pub hkdf_min_prk_len: usize,
+    /// Whether `HKDF-Expand` needs a key of at least the hash output length: RFC 5869 section 2.3 lists the input as "a
+    /// pseudorandom key of at least `HashLen` octets". A rule of the specification that the primitive does not enforce;
+    /// a deployment that wants it says so here.
+    pub hkdf_prk_at_least_hash_len: bool,
 }
 
 const SHA2_LONG: HashSet = HashSet::of(&[HashId::Sha384, HashId::Sha512]);
@@ -569,6 +586,8 @@ impl Policy {
         kdf_min_output_len: 0,
         kdf_min_memory_bytes: 0,
         kdf_max_memory_bytes: usize::MAX,
+        hkdf_min_prk_len: 0,
+        hkdf_prk_at_least_hash_len: false,
     };
 
     /// The input limits that the `fips-mode` feature applies, as data. It mirrors, for the operations that take a
@@ -606,6 +625,7 @@ impl Policy {
             .without(Alg::Rc2)
             .without(Alg::Cast128)
             .without(Alg::Rc5)
+            .without(Alg::Rc4)
             .without(Alg::Kuznyechik)
             .without(Alg::Magma)
             .without(Alg::Mgm)
@@ -653,6 +673,12 @@ impl Policy {
         kdf_min_output_len: 14,
         kdf_min_memory_bytes: 0,
         kdf_max_memory_bytes: usize::MAX,
+        // The `fips-mode` feature keeps the RFC 5869 section 2.3 rule for HKDF-Expand (a key of at least HashLen octets);
+        // this profile mirrors it. No NIST text read here (SP 800-56C Rev. 2, SP 800-108 Rev. 1) states a floor on the
+        // key-derivation key of the HMAC-based functions beyond the security strength, so the source of this entry is the
+        // RFC, and the mirror of the mode.
+        hkdf_min_prk_len: 0,
+        hkdf_prk_at_least_hash_len: true,
     };
 
     /// The CNSA 2.0 algorithm set, **read second-hand and partial**.
@@ -711,6 +737,8 @@ impl Policy {
         kdf_min_output_len: 0,
         kdf_min_memory_bytes: 0,
         kdf_max_memory_bytes: usize::MAX,
+        hkdf_min_prk_len: 0,
+        hkdf_prk_at_least_hash_len: false,
     };
 
     /// Whether the algorithm family is allowed at all.
@@ -802,6 +830,23 @@ impl Policy {
         }
         if out_len > self.kdf_max_output_len {
             return Err(Error::Policy("derived key over the policy maximum"));
+        }
+        Ok(())
+    }
+
+    /// Whether `HKDF-Expand` may be keyed with `prk_len` octets when the hash outputs `hash_len`: at least
+    /// [`Self::hkdf_min_prk_len`], and at least `hash_len` when [`Self::hkdf_prk_at_least_hash_len`] is set (RFC 5869
+    /// section 2.3).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] naming the rule broken.
+    pub const fn check_hkdf_prk(&self, prk_len: usize, hash_len: usize) -> Result<()> {
+        if prk_len < self.hkdf_min_prk_len {
+            return Err(Error::Policy("HKDF key under the policy minimum"));
+        }
+        if self.hkdf_prk_at_least_hash_len && prk_len < hash_len {
+            return Err(Error::Policy("HKDF key shorter than the hash output"));
         }
         Ok(())
     }

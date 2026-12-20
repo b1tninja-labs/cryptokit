@@ -72,10 +72,15 @@ pub(crate) fn extract_unchecked<H: Hash>(salt: &[u8], ikm: &[u8]) -> Digest {
 
 /// HKDF-Expand (RFC 5869, section 2.3): fill `okm` with output keying material.
 ///
+/// Any `prk` length is accepted, an empty one included: HMAC takes a key of any length, and some protocols feed HKDF a
+/// key shorter than the hash output. RFC 5869 section 2.3 lists the input as "a pseudorandom key of at least `HashLen`
+/// octets"; that floor is a policy ([`expand_under_policy`], `Policy::hkdf_prk_at_least_hash_len`), and the `fips-mode`
+/// feature enforces it.
+///
 /// # Errors
 ///
-/// [`Error::Invalid`] when `prk` is shorter than the hash output, and [`Error::TooLong`] when `okm`
-/// is longer than 255 times the hash output.
+/// [`Error::TooLong`] when `okm` is longer than 255 times the hash output; in the FIPS mode [`Error::Fips`] when `prk` is
+/// shorter than the hash output.
 pub fn expand<H: Hash>(prk: &[u8], info: &[u8], okm: &mut [u8]) -> Result<(), Error> {
     #[cfg(feature = "fips-mode")]
     crate::fips::restrict(
@@ -86,10 +91,17 @@ pub fn expand<H: Hash>(prk: &[u8], info: &[u8], okm: &mut [u8]) -> Result<(), Er
     crate::fips::require(H::MODULE_HASH.map_or(&[], |hash| hash.0))?;
     #[cfg(feature = "fips-mode")]
     crate::fips::require(crate::fips::needs::HKDF)?;
+    #[cfg(feature = "fips-mode")]
+    crate::fips::restrict(
+        prk.len() >= H::OUTPUT_LEN,
+        "FIPS mode: the HKDF-Expand key is at least HashLen octets (RFC 5869 section 2.3)",
+    )?;
     expand_unchecked::<H>(prk, info, okm)
 }
 
-/// [`expand`] after the rules of `policy`: [`crate::policy::Alg::Hkdf`] allowed and the hash in `mac_hashes`.
+/// [`expand`] after the rules of `policy`: [`crate::policy::Alg::Hkdf`] allowed, the hash in `mac_hashes` and the key at
+/// least `hkdf_min_prk_len` octets (and at least the hash output when `hkdf_prk_at_least_hash_len` is set: RFC 5869
+/// section 2.3).
 ///
 /// # Errors
 ///
@@ -102,6 +114,7 @@ pub fn expand_under_policy<H: Hash>(
 ) -> Result<(), Error> {
     policy.check_alg(crate::policy::Alg::Hkdf)?;
     policy.check_mac_hash_type::<H>()?;
+    policy.check_hkdf_prk(prk.len(), H::OUTPUT_LEN)?;
     expand::<H>(prk, info, okm)
 }
 
@@ -126,9 +139,6 @@ pub(crate) fn expand_unchecked<H: Hash>(
     info: &[u8],
     okm: &mut [u8],
 ) -> Result<(), Error> {
-    if prk.len() < H::OUTPUT_LEN {
-        return Err(Error::Invalid("HKDF PRK shorter than the hash output"));
-    }
     if okm.len() > 255 * H::OUTPUT_LEN {
         return Err(Error::TooLong("HKDF output exceeds 255 hash blocks"));
     }
