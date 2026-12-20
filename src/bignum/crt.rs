@@ -38,7 +38,7 @@ impl Mont {
     /// `x mod n` in the Montgomery domain for a value of any number of limbs: Horner over `k`-limb chunks, from the
     /// top, `acc <- acc * R + chunk`. A chunk is below `R` and `rr` is below `n`, so one Montgomery product with `rr`
     /// reduces it (`chunk * R^2 / R`); the whole thing is public in shape and secret only in the modulus.
-    fn reduce_wide(&self, x: &[u64], scratch: &mut [u64]) -> Secret<Vec<u64>> {
+    pub(super) fn reduce_wide(&self, x: &[u64], scratch: &mut [u64]) -> Secret<Vec<u64>> {
         let k = self.k;
         let chunks = x.len().div_ceil(k).max(1);
         let mut padded = Secret::new(vec![0u64; chunks * k]);

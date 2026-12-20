@@ -880,6 +880,48 @@ impl Uint {
         Some(true)
     }
 
+    /// `self mod m` for an **odd** `m`, in time that depends only on the *widths*: `self` is read as `limbs` limbs
+    /// (zero-extended, so its own length, which is trimmed, is not what sets the work) and reduced by Horner steps over
+    /// the `k`-limb chunks of the modulus width in Montgomery arithmetic, whose products and final subtractions are
+    /// branch free. Nothing branches on, divides by or compares a value. Use it where the dividend is a function of a
+    /// secret (the `w = g^k mod p` of DSA) and the modulus is public; [`Uint::rem`] is variable time.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`] for an even `m`, [`Error::Invalid`] for `m <= 1` or when `self` is wider than `limbs`.
+    pub fn rem_odd_fixed_width(&self, m: &Self, limbs: usize) -> Result<Self> {
+        if self.limbs.len() > limbs {
+            return Err(Error::Invalid("dividend wider than the stated width"));
+        }
+        let mont = Mont::new(m)?;
+        let mut wide = Secret::new(vec![0u64; limbs]);
+        wide[..self.limbs.len()].copy_from_slice(&self.limbs);
+        let out = mont.rem_fixed(&wide);
+        Self::from_limbs(out.to_vec())
+    }
+
+    /// `(g^k mod p) mod q` for a **secret** exponent `k` (`ceil(k_bits / 8)` octets, as [`Uint::mod_exp_secret_octets`]),
+    /// a public odd `q` and a public odd `p`: the DSA `r`. The intermediate `g^k mod p` stays a fixed-width limb guard
+    /// (never a trimmed [`Uint`]) and is reduced by [`Uint::rem_odd_fixed_width`]'s method at the width of `p`, so the
+    /// whole computation has a trip count set by the widths of `k`, `p` and `q`. Only the result `r` becomes a [`Uint`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Uint::mod_exp_secret_octets`] and [`Uint::rem_odd_fixed_width`].
+    pub(crate) fn mod_exp_secret_octets_rem(
+        &self,
+        exp: &[u8],
+        exp_bits: usize,
+        p: &Self,
+        q: &Self,
+    ) -> Result<Self> {
+        let mont = Mont::new(p)?;
+        let w = self.secret_pow_octets(&mont, exp, p, exp_bits)?;
+        let qmont = Mont::new(q)?;
+        let r = qmont.rem_fixed(&w);
+        Self::from_limbs(r.to_vec())
+    }
+
     /// The DSA signature scalar `s = k^-1 (h + x r) mod q` (FIPS 186 / RFC 6979 2.4) for a **secret** nonce `k` and
     /// **secret** private key `x`, given as big-endian octets that the caller has already checked to be below `q` with a
     /// fixed-width compare ([`ct_lt_be`]), and public `r` and `h` (both below `q`), as exactly `ceil(bits(q) / 8)` octets
@@ -1331,6 +1373,15 @@ impl Mont {
         out
     }
 
+    /// The plain residue modulo `n` of the little-endian number `x` (any number of limbs), as exactly `k` limbs, with
+    /// a trip count set by the lengths only: the Horner pass of `reduce_wide` (`bignum/crt.rs`, written for the
+    /// secret prime of the RSA CRT) and one product out of the Montgomery domain.
+    fn rem_fixed(&self, x: &[u64]) -> Secret<Vec<u64>> {
+        let mut scratch = Secret::new(vec![0u64; 3 * self.k + 2]);
+        let acc = self.reduce_wide(x, &mut scratch);
+        Secret::new(self.finish_fixed(&acc, &mut scratch))
+    }
+
     /// Out of the Montgomery domain, as exactly `k` limbs (leading zero limbs kept).
     fn finish_fixed(&self, x: &[u64], scratch: &mut [u64]) -> Vec<u64> {
         let mut one = vec![0u64; self.k];
@@ -1637,6 +1688,117 @@ mod tests {
         let before = ct::observe::nonzero_drops();
         drop(s);
         assert_eq!(ct::observe::nonzero_drops() - before, 1, "the result");
+    }
+
+    /// Moduli of one, two and three limbs (odd, with a top limb that is full, half and a single bit), and dividends of
+    /// every shape, for the fixed-width reduction.
+    fn rem_cases() -> (Vec<Uint>, Vec<Uint>) {
+        let moduli = vec![
+            Uint::from_u64(3),
+            Uint::from_u64(0xffff_ffff_ffff_ffc5),
+            q89(),
+            Uint::one().shl(127).unwrap().sub(&Uint::one()).unwrap(),
+            Uint::one().shl(128).unwrap().add(&Uint::one()).unwrap(),
+            Uint::one()
+                .shl(150)
+                .unwrap()
+                .sub(&Uint::from_u64(3))
+                .unwrap(),
+        ];
+        let mut dividends = vec![Uint::zero(), Uint::one(), Uint::from_u64(u64::MAX)];
+        // a pseudo-random sequence of widths 1 to 6 limbs, plus all-ones and a single high bit
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for len in 1..=6usize {
+            for _ in 0..3 {
+                let mut limbs = Vec::new();
+                for _ in 0..len {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    limbs.push(state);
+                }
+                dividends.push(Uint::from_limbs(limbs).unwrap());
+            }
+            dividends.push(Uint::one().shl(64 * len - 1).unwrap());
+            dividends.push(
+                Uint::one()
+                    .shl(64 * len)
+                    .unwrap()
+                    .sub(&Uint::one())
+                    .unwrap(),
+            );
+        }
+        (moduli, dividends)
+    }
+
+    /// The fixed-width Montgomery reduction against the long division, for every modulus and dividend of the shapes
+    /// above, at the natural width of the dividend and at wider ones (zero extension), including a dividend that is
+    /// a multiple of the modulus, one below it, and one equal to it.
+    #[test]
+    fn the_fixed_width_reduction_matches_long_division() {
+        let (moduli, mut dividends) = rem_cases();
+        for m in &moduli {
+            dividends.push(m.clone());
+            dividends.push(m.sub(&Uint::one()).unwrap());
+            dividends.push(m.mul(m).unwrap());
+            dividends.push(m.mul(&Uint::from_u64(0xabcd_ef12_3456_789a)).unwrap());
+        }
+        for m in &moduli {
+            for w in &dividends {
+                let want = w.rem(m).unwrap();
+                let natural = w.limbs.len().max(1);
+                for width in [natural, natural + 1, natural + 5] {
+                    assert_eq!(
+                        w.rem_odd_fixed_width(m, width).unwrap(),
+                        want,
+                        "{w:?} mod {m:?} at {width} limbs"
+                    );
+                }
+            }
+        }
+        // refusals: an even modulus, a modulus of one, a dividend wider than the stated width
+        let w = Uint::one().shl(130).unwrap();
+        assert!(w.rem_odd_fixed_width(&Uint::from_u64(10), 3).is_err());
+        assert!(w.rem_odd_fixed_width(&Uint::one(), 3).is_err());
+        assert!(w.rem_odd_fixed_width(&Uint::from_u64(7), 2).is_err());
+    }
+
+    /// `(g^k mod p) mod q` of the DSA `r` against the variable-time definition.
+    #[test]
+    fn the_dsa_r_matches_the_definition() {
+        let p = Uint::one().shl(127).unwrap().sub(&Uint::one()).unwrap();
+        let q = q89();
+        let g = Uint::from_u64(0x1234_5678_9abc_def1);
+        for k in [1u64, 2, 3, 0xdead_beef, 0x7fff_ffff_ffff_ffff] {
+            let exp = Uint::from_u64(k).to_be_bytes_padded(11).unwrap();
+            let want = g.mod_exp(&Uint::from_u64(k), &p).unwrap().rem(&q).unwrap();
+            assert_eq!(g.mod_exp_secret_octets_rem(&exp, 88, &p, &q).unwrap(), want);
+        }
+    }
+
+    /// The Montgomery operations of the reduction depend on the widths only: every dividend of one width, zero and
+    /// all-ones and a multiple of the modulus included, gives the same trace. Control: a wider dividend gives a
+    /// different trace (the recorder does see the work).
+    #[test]
+    fn the_fixed_width_reduction_performs_the_same_operations_for_every_value() {
+        use crate::mont::trace;
+        let (moduli, dividends) = rem_cases();
+        for m in &moduli {
+            let (reference, _) = trace::of(|| Uint::zero().rem_odd_fixed_width(m, 6).unwrap());
+            assert!(
+                reference.0 >= 3,
+                "the recorder saw the products: {reference:?}"
+            );
+            let mut values = dividends.clone();
+            values.push(m.mul(m).unwrap());
+            values.push(m.clone());
+            for w in values.iter().filter(|w| w.limbs.len() <= 6) {
+                let (t, _) = trace::of(|| w.rem_odd_fixed_width(m, 6).unwrap());
+                assert_eq!(t, reference, "{w:?} mod {m:?}");
+            }
+            let (wider, _) = trace::of(|| Uint::zero().rem_odd_fixed_width(m, 12).unwrap());
+            assert_ne!(wider, reference, "control: more limbs, more work");
+        }
     }
 
     /// Miller-Rabin: primes of every shape pass, composites fail, and a strong pseudoprime to base 2 is caught by the

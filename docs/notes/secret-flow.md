@@ -663,8 +663,10 @@ above still builds a `Uint` of its exponent, safe there because its top bit is f
 
 The secrets are the private key `x`, the nonce `k` (also RFC 6979's `K`, `V` and `T`) and everything derived from them
 before `r` and `s` are published. `x` and `k` never become a `Uint`: they travel as `Secret<Vec<u8>>` of `scalar_len`
-octets into limb guards. `g^k mod p` is published in effect (it is the public value of the nonce and its reduction `r` is
-the signature), so its trimmed `Uint` and the variable-time `rem q` that makes `r` are accepted.
+octets into limb guards. `g^k mod p` is not published (its reduction `r` is), and since 2026-12-19 it never becomes a
+trimmed `Uint` and is not reduced by the long division of `Uint::rem`: `Uint::mod_exp_secret_octets_rem` keeps it as a
+fixed-width limb guard and reduces it modulo `q` by the Montgomery Horner pass of `Mont::reduce_wide`
+(`docs/notes/constant-time.md`, "Secret-dependent modular operations").
 
 | Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
 |---|---|---|---|---|
@@ -674,15 +676,16 @@ the signature), so its trimmed `Uint` and the variable-time `rem q` that makes `
 | `SecretKey::public_key` | `x` | `mod_exp_secret_octets(g, x, N, p)` | no | trace test `dsa::tests::signing_performs_the_same_operations_for_every_secret` covers `x` of five shapes |
 | `check_pair` | none (compares two public keys) | derived `==` | yes | `public_key()` returns a public value |
 | `check_nonce` | `k` | `ct_is_zero_be \| !ct_lt_be` | one `if` on the verdict | reject only |
-| `sign_scalar` | `k`, `x` | `mod_exp_secret_octets(g, k, N, p)`; `w.rem(q)`; `Uint::dsa_sign_s(k, x, r, h, q)`; `r.is_zero()`, `ct_is_zero_be(&s)` | the two zero tests return `None` | each has probability about `2^-N` and only rejects the nonce; `k` is a guard, no `Uint` is built from it |
-| `sign_with_nonce`, `sign_integer_with_nonce` | `k` | copy into a guard, `sign_scalar` | `?` | the guard is wiped on every exit (`dsa::tests::signing_wipes_the_nonce_the_key_and_every_intermediate`: 31 guards) |
+| `sign_scalar` | `k`, `x` | `Uint::mod_exp_secret_octets_rem(g, k, N, p, q)` (the ladder, then the fixed-width Montgomery reduction mod `q`, no division); `Uint::dsa_sign_s(k, x, r, h, q)`; `r.is_zero()`, `ct_is_zero_be(&s)` | the two zero tests return `None` | each has probability about `2^-N` and only rejects the nonce; `k` is a guard, no `Uint` is built from it |
+| `sign_with_nonce`, `sign_integer_with_nonce` | `k` | copy into a guard, `sign_scalar` | `?` | the guard is wiped on every exit (`dsa::tests::signing_wipes_the_nonce_the_key_and_every_intermediate`: 51 guards) |
 | `sign_deterministic` | `x` (copy), `K`, `V`, `T`, `k` | HMAC calls of the caller's `Hmac`; `while 8 * t.len() < qlen`; a shift by the public `8 * q_len - qlen`; `if !ct_is_zero_be(&k) && ct_lt_be(&k, q)`; the retry | the loop trip count (public), the candidate test and the retry | RFC 6979 3.2 h.3: a candidate outside `[1, q - 1]` or giving `r = 0` or `s = 0` (erratum 3812) is discarded; the discard is visible and the candidate is never used. `K`, `V`, `T`, `k` and the key copy are guards, `K` and `V` wiped each time they are replaced |
 | `verify`, `verify_integer`, `verify_der`, `parse_der`, `take_length`, `take_integer`, `encode_der`, `Signature::*`, `dns::*` | none | VT `mod_inverse`, `mod_exp`, DER parsing | yes | public key, signature, digest |
 | `Uint::dsa_sign_s` | `k`, `x` | Montgomery on fixed-width limbs: `to_mont` of each octet string through a limb guard, `x r`, `Mont::add`, `k^(q-2)` with the public exponent `q - 2` (the branch is on the bits of `q - 2`), the product, `ct::eq` of `s k` against `h + x r` | one `if` on the self-check; the loop's `e.bit(i)` is on public `q` | trace test `bignum::tests::the_dsa_scalar_performs_the_same_operations_for_every_secret` (six shapes of `k`, `x`, three `(r, h)`); guard count `the_dsa_scalar_wipes_every_intermediate` (19); the control is the public `mod_exp` |
 | `Uint::private_candidate`, `ct_lt_be`, `ct_is_zero_be` | the candidate | fixed-width compare by the borrow of `a - b` from the low octet up; an OR of all octets | no (the `if` after is on the verdict) | `bignum::tests::the_fixed_width_compare_agrees_with_the_order` against the order on every pair of 1 and 2 octets |
 
-Residuals, read and accepted: (1) `mod_exp_secret_octets` returns a trimmed `Uint` of `g^k mod p` and `rem` is variable
-time: the value is public in effect (above). (2) The DSA nonce check uses `&&`, which skips `ct_lt_be` when the candidate
+Residuals, read and accepted: (1) none left of the earlier "`g^k mod p` is a trimmed `Uint` reduced by the variable-time
+`rem`": that was found by the timing harness (|t| 17 to 45, fixed against random nonces) and replaced on 2026-12-19. The
+result `r` is a trimmed `Uint` (it is published). (2) The DSA nonce check uses `&&`, which skips `ct_lt_be` when the candidate
 is zero: a zero candidate is discarded anyway and has probability `2^-N`. (3) The Miller-Rabin bases of
 `is_probable_prime` come from the tested number, so a number built against that stream passes: the function is for public
 parameters a caller received, and says so. No disassembly was read; the compiler can undo any of the above, as for the
@@ -814,7 +817,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/aes.rs` | secret | 13 | 0 |
 | `src/argon2.rs` | secret | 43 | 0 |
 | `src/aria.rs` | secret | 7 | 0 |
-| `src/bignum.rs` | secret | 161 | 2 |
+| `src/bignum.rs` | secret | 167 | 2 |
 | `src/blake2.rs` | secret | 12 | 0 |
 | `src/blockcipher.rs` | secret | 3 | 0 |
 | `src/bp224r1.rs` | secret | 0 | 0 |
@@ -844,7 +847,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/cts.rs` | secret | 15 | 0 |
 | `src/des.rs` | secret | 14 | 0 |
 | `src/dh.rs` | secret | 106 | 3 |
-| `src/dsa.rs` | secret | 209 | 0 |
+| `src/dsa.rs` | secret | 208 | 0 |
 | `src/ecdsa.rs` | secret | 57 | 0 |
 | `src/ecdsa_binary.rs` | secret | 95 | 0 |
 | `src/gf2m.rs` | secret | 67 | 0 |
@@ -1289,3 +1292,6 @@ forms: the comparison of the MAC is `ct::eq`; the branches are on policy fields 
 * `x9der.rs` (public): DER length and tag writers, and the object-identifier content check, over public values.
 * `hkdf.rs`: the PRK length test was removed from `expand_unchecked`; under `fips-mode` it is one comparison on the PRK length
   (public) in `expand`, and the policy's check is in `Policy::check_hkdf_prk` on lengths only. Branch sites stay at 13.
+## Round 12 additions to the inventory (2026-12-19)
+
+`bignum.rs` (+6): `Uint::rem_odd_fixed_width` (a width check, and the `?` of the modulus set-up, the copy and the final `from_limbs`), `Uint::mod_exp_secret_octets_rem` (the `?` of two `Mont::new`, the ladder and the final `from_limbs`) and `Mont::rem_fixed`/`reduce_wide` (no branch): each is an error return on a public width or an even or tiny public modulus; no branch reads a value of the dividend. `dsa.rs` (-1): the `?` that followed `w.rem(&q)` is gone with the long division.

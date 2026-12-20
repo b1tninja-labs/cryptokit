@@ -333,7 +333,7 @@ statistic in the group; every row is `ok` unless listed under "Findings".
 | Ed25519 and Ed448 (seed and message classes), X25519 and X448 (scalar zero/uniform, fixed peer; X448 low/high weight), ffdhe2048 and MODP-2048 `dh::agree` and `public_key` (exponent zero/uniform) (`timing_new_eddsa_and_montgomery`, `timing_new_dsa_and_dh`) | 13 | 3.6 (X448 scalar low/high weight, first run only; diff 1.3 %) | 1500 | |
 | TLS X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 decapsulation (key from a zero-ish/random generator; fixed key, valid/corrupted ML-KEM ciphertext) and the three SSH ML-KEM methods' `finish` (`timing_new_hybrids`) | 10 | 3.1 | 2634 | |
 | SLH-DSA-SHAKE-128f and -SHA2-128f: `from_seeds` + `sign_deterministic` (seeds zero/uniform), `from_private_key_bytes`, sign with fixed key (message zero/uniform) (`timing_new_slhdsa`) | 6 | 2.0 | 1500 | one signature is ~44 ms; 128f only (the 's' sets and 192/256 were not run) |
-| DSA-1024/160 (group from `tests/data/rfc6979_dsa.tsv`): public key, `sign_deterministic`, `sign_with_nonce` nonce 1/uniform, digest zero/uniform, and four diagnosis rows | 11 | 21.0 | | **Findings** |
+| DSA-1024/160 (group from `tests/data/rfc6979_dsa.tsv`): public key, `sign_deterministic`, `sign_with_nonce` nonce 1/uniform, digest zero/uniform, four diagnosis rows, and (since 2026-12-19) the bare `Uint::rem_odd_fixed_width` row | 12 | 21.0 before the fix; 2.6 with `sign-verify` off | | **Findings**, item 1 |
 
 Not measured: AES-OCB/GCM-SIV/CCM with a long message or associated data (the AEAD rows use one length), hash-to-curve,
 the 's' and 192/256-bit SLH-DSA sets, ML-DSA and ML-KEM alone (see their sections), X25519/X448 beyond the rows above,
@@ -345,19 +345,53 @@ The harness reproduced three differences. None is a branch or index on a key oct
 tested by a second row that removes the cause.
 
 1. **DSA-1024/160 `sign_with_nonce`, nonce 1 against uniform: |t| 17 to 36 in every run (21.0/17.3/19.4/19.5 in the last), the
-   nonce-1 class about 1 to 2 % faster.** Diagnosis rows: nonce 1 against nonce 2: `ok` (|t| 1.9); one *fixed* uniform nonce
-   against fresh uniform nonces: `LEAK` (|t| 17.7 to 23.5), so the difference follows the repetition of the input, not the
-   value; nonce below 2^32 against uniform: `ok` (|t| 1.0); a bare `Uint::rem` of a 1024-bit dividend by the 160-bit `q`, fixed
-   against fresh: `LEAK` (|t| ~1400, -25 %). The cause is `w = g^k mod p` followed by `w.rem(&q)` (`src/dsa.rs`, `sign_scalar`):
-   `Uint::rem` is documented as variable time (long division), and a constant `k` gives a constant `w`, so the same division
-   runs on the same operands again and the branch predictor and caches predict it. This is the fixed-against-random artefact.
-   What it does show is real: a variable-time reduction runs on a value that is a one-way function of the nonce (`r` is
-   published afterwards). It is not a branch on `k` or on `x`, and the data-independent rows (nonce below 2^32, nonce 1 against 2)
-   show nothing, but this reduction is not constant time, and a reduction of `w` modulo `q` with the Montgomery code the rest
-   of `sign_scalar` uses would remove it. **Not changed**: it is not a mechanical edit (the reduction needs a second Montgomery
-   context for `q` and a fresh trace test), so it is listed as open. The tests that carry it, `DSA-1024/160 sign_with_nonce,
-   fixed key` and the `Uint::rem` row, are in a `KNOWN` list in the harness: they print `LEAK (known)` and do not fail the run,
-   while any other `LEAK` does.
+   nonce-1 class about 1 to 2 % faster. FIXED 2026-12-19 in the signing core; the row still flags with the `sign-verify`
+   feature on, for a public-data reason given below.** Diagnosis rows: nonce 1 against nonce 2: `ok` (|t| 1.9) in the first
+   run; one *fixed* uniform nonce against fresh uniform nonces: `LEAK` (|t| 17.7 to 23.5), so the difference follows the
+   repetition of the input, not the value; nonce below 2^32 against uniform: `ok` (|t| 1.0); a bare `Uint::rem` of a 1024-bit
+   dividend by the 160-bit `q`, fixed against fresh: `LEAK` (|t| ~1400, -25 %). The cause was `w = g^k mod p` followed by
+   `w.rem(&q)` (`src/dsa.rs`, `sign_scalar`): `Uint::rem` is a long division, variable time, and a constant `k` gives a
+   constant `w`, so the same division runs on the same operands again and the branch predictor and caches predict it.
+   `w` is a one-way function of the nonce and `r` is published, so this was not a branch on `k` or `x`, but it was a
+   variable-time operation on a value derived from a secret, which the rule of the crate does not allow.
+   **The change**: `Uint::mod_exp_secret_octets_rem` keeps `g^k mod p` as a fixed-width limb guard (no trimmed `Uint`) and
+   reduces it modulo `q` with `Mont::reduce_wide`, the Horner pass over `k`-limb chunks in Montgomery arithmetic that the
+   RSA CRT already used for a reduction modulo a secret prime (`src/bignum/crt.rs`), plus one product out of the domain
+   (`Mont::rem_fixed`). The trip count is the width of `p` over the width of `q`; no division, no compare, no branch on a
+   value. `k^-1` and `s = k^-1 (h + x r) mod q` were already Montgomery arithmetic (`Uint::dsa_sign_s`, Fermat with the
+   public exponent `q - 2`) and are unchanged. The public method `Uint::rem_odd_fixed_width(m, limbs)` exposes the same
+   reduction (for an odd `m`, a dividend zero-extended to `limbs` limbs) so that the harness can time it bare.
+   Evidence (release, one thread, same machine; `tests/timing_new.rs`, `timing_new_dsa_and_dh`):
+
+   | Row | before: first run / repeats, \|t\| | after, `sign-verify` off | after, default features |
+   |---|---|---|---|
+   | bare `Uint::rem`, 1024-bit dividend by 160-bit q, fixed / fresh | 1705.8 / 1636.1, 1593.9, 1618.9 | 1877.2 (kept as the control) | 1681.2 (control) |
+   | bare `Uint::rem_odd_fixed_width`, same operands | not existing | **0.3** (diff -0.005 %) | 1.0 (diff -0.014 %) |
+   | `sign_with_nonce`, nonce 1 / uniform | 31.5 / 44.7, 29.2, 7.9 | **1.1** (51114 samples) | 26.4 / 13.0, 16.4, 11.7 |
+   | `sign_with_nonce`, nonce 1 / nonce 2 | 10.5 / 8.0, 16.0, 52.5 | **2.2** | 26.6 / 19.6, 31.1, 20.8 |
+   | `sign_with_nonce`, one fixed uniform nonce / fresh | (earlier runs 17.7 to 23.5; 1.7 in this baseline) | **1.5** | 9.5 / 6.4, 2.7, 3.4: `noise` |
+   | `sign_with_nonce`, nonce below 2^32 / uniform | 0.9 | 1.4 | 1.5 |
+   | `sign_with_nonce`, digest zero / uniform (nonce 3) | 79.0 / 70.6, 81.6, 95.4 (-18.5 %) | **2.6** (+0.04 %) | 217.0 / 177.0, 178.1, 144.9 (-20.6 %) |
+
+   The "after, `sign-verify` off" column was measured with `--no-default-features --features full` and the
+   `sign-verify` entry removed from `full` in a scratch edit of `Cargo.toml` (not kept): every DSA row is `ok`, |t| 0.3 to
+   2.6 over 5978 to 51114 samples, and a signature costs 117 us instead of 520 us. With the default feature the signature is
+   verified before it is released (`self_check`), and `verify_scalar` is variable time (`Uint::mod_inverse`, `mod_mul`,
+   `mod_exp` with the exponent `u1 = h w mod q`, which is zero for a zero digest: the -20 % of the digest row) on values
+   that are all public (the digest, `r`, `s`, `y`). It differs between a repeated and a fresh input, which is what the
+   fixed-against-random classes of the harness measure, and it does not depend on the nonce or the key beyond what the
+   published signature already shows. So the DSA entry left the `KNOWN` list as a signing finding, and what remains is
+   `dsa_self_check_artefact` in the harness: the `sign_with_nonce, fixed key` rows are accepted as known **only while the
+   `sign-verify` feature is compiled in**; without it they must be clean, so a regression of the reduction fails a run
+   made without the feature. The three-run rule of this note (all repeats below 4.5) is met by the `sign-verify`-off
+   column (a flagged first run gets three repeats; none was flagged). Mutations of the new path (each applied, seen to
+   fail, reverted): the carry of `Mont::add` dropped (`bignum::tests::the_dsa_scalar_matches_the_definition`,
+   `the_fixed_width_reduction_matches_long_division`, `dsa::tests::a_faulty_signature_is_not_released` fail), the shift by `R`
+   of `reduce_wide` skipped (`the_fixed_width_reduction_matches_long_division`, three CRT tests, `a_faulty_signature_is_not_released`
+   fail), the product out of the Montgomery domain skipped in `rem_fixed` (`the_dsa_r_matches_the_definition`,
+   `the_fixed_width_reduction_matches_long_division`, `signing_wipes_the_nonce_the_key_and_every_intermediate`,
+   `a_faulty_signature_is_not_released` fail). Trace test `the_fixed_width_reduction_performs_the_same_operations_for_every_value`
+   (same Montgomery operations for zero, all ones, a multiple of the modulus and random dividends, six moduli).
 2. **brainpoolP256r1, P320r1 and P384r1 `sign_deterministic`, fixed key, digest all zero against uniform: first-run |t| 9.8,
    5.0 and 11.4 (repeats 8.2 to 9.0, 5.3 to 7.4, 8.5 to 11.6); in a second run 10.0, 6.8 (not reproduced: `noise`), 12.7.**
    brainpoolP224r1 (|t| 1.9) and P512r1 (1.7) are `ok`. Cause: RFC 6979 candidate generation draws until the candidate lies
@@ -367,9 +401,74 @@ tested by a second row that removes the cause.
    brainpoolP384r1 and sees `{6: 117, 10: 46, 14: 23, 18: 10, 22: 3, 34: 1}`. The row that fixes the key *and* the nonce and
    varies only the digest (`sign_with_nonce, fixed key and nonce`) is `ok` on all eight prime curves (|t| 0.3 to 2.1), so
    the ECDSA arithmetic does not depend on the digest. The retries leak the number of discarded candidates, which is a property
-   of RFC 6979, whose candidates are discarded values, not the key. Not changed.
+   of RFC 6979, whose candidates are discarded values, not the key. **Not changed, and not changeable without leaving the
+   RFC; analysis in "RFC 6979 step h and the number of rounds" below.**
 3. **X448 scalar multiplication, low against high Hamming weight: |t| 3.6, -1.3 %, below 4.5, not repeated.** Listed because
    it is the largest unflagged value in the groups of the table; the other X448 and X25519 rows are |t| 0.9 to 2.2.
+
+### RFC 6979 step h and the number of rounds (2026-12-19)
+
+Read through `rfc_read` (RFC 6979 section 3.2, 3.4, 3.6 and 4, as served). Step h: "Apply the following algorithm until a
+proper value is found for k": set `T` empty; while `tlen < qlen`, `V = HMAC_K(V)`, `T = T || V`; `k = bits2int(T)`; "If that
+value of k is within the [1,q-1] range, and is suitable for DSA or ECDSA (i.e., it results in an r value that is not 0 ...)
+then the generation of k is finished. Otherwise, compute `K = HMAC_K(V || 0x00)`, `V = HMAC_K(V)` and loop". The text after
+it states why: the result of `bits2int` "is compared to q, not reduced modulo q ... Performing a simple modular reduction
+would induce biases that would be detrimental to signature security." Section 4, last paragraph: "The determinism of the
+algorithms described in this note may be useful to an attacker in some forms of side-channel attacks, so implementations SHOULD
+use defensive measures to avoid leaking the private key through a side channel." Section 3.6 lists variants (additional
+input after `bits2octets(h1)`, a separate secret, a separate hash) and says each "ceases to be verifiable against the test
+vectors"; none removes the loop. Section 3.4 concerns only `r = 0`.
+
+What the count of rounds reveals. The number of candidates `J` tried before the accepted one is a function of `(x, h1)`
+through HMAC_DRBG. Each rejected candidate is a block of the PRF output that was `>= q` (or zero); the accepted `k` is the
+next block. Section 4 (paragraph 5) assumes HMAC_DRBG is indistinguishable from a random oracle; under that assumption the
+blocks are independent, so conditioning on "the first `J` blocks were out of range" does not bias the next one, and `k` is
+uniform on `[1, q-1]` whatever `J` is. So `J` carries no information about `k` (no bias to feed a lattice attack) and none
+about `x` beyond the ability to *test a guess of `x`* (compute the chain for the guess and compare the count), which an
+attacker who holds the public key can already do exactly by computing `g^x`. The size of the observation is the entropy of a
+geometric variable with rejection probability `rho = 1 - n / 2^qlen`: `H_b(rho) / (1 - rho)` bits per signature, 1.8 bits
+for brainpoolP384r1 (`rho` about 0.45), 1.1 for P256r1 (0.34) and 0.7 for P320r1 (0.17), against nothing for the NIST curves
+(`rho` about 2^-128). The harness sees it as a difference for a fixed key and digest repeated against fresh digests, which is
+the fixed-against-random artefact again, plus a real dependence of the running time on the digest.
+
+The mitigation that would keep the outputs identical is to run a fixed number `N` of candidates for every signature (the
+discard of a candidate and the step after an unsuitable `r` are the same two HMAC calls, so continuing the chain past the
+accepted candidate computes exactly the candidates the RFC would use next), pick the first acceptable one with a mask, and
+sign once. It was **not implemented**, for these reasons: (1) it does not remove the dependence, it moves it to "some signature
+needs more than `N`", with `N` about 56 for a 2^-64 residue on brainpoolP384r1 (each candidate is 4 or more HMAC calls, so
+about 200 more HMAC calls per signature), and the fallback loop must still exist; (2) it would have to be written three times
+(`ecdsa.rs`, `ecdsa_binary.rs`, `dsa.rs`, whose loops are separate) and changes the guard counts that
+`tests/noleak.rs` and the wipe tests assert; (3) the quantity it hides carries no information about `k` or `x` under the
+assumption the RFC itself makes, so what it buys is the removal of a harness flag, not a security property. The three
+brainpool rows therefore stay in the harness as `known_artefact`, and this section is their explanation. A caller who
+wants a schedule independent of the digest on these curves can use `sign_with_nonce` with a nonce from a random source (the
+nonce-fixed rows are `ok` on all eight prime curves), at the price of the randomness the RFC removes.
+
+### Secret-dependent modular operations (2026-12-19)
+
+Every place where a secret feeds a reduction, an inverse or a modular product, and whether the arithmetic is constant time
+in the *value*. "Fixed width" means the trip count depends on widths and public exponents only, with masked final
+subtractions; the evidence is the trace test or the harness row named. The harness and the traces say nothing about the
+hardware (`u128` products, the compiler).
+
+| Where | Secret operand | Operation | In the value | Evidence or reason |
+|---|---|---|---|---|
+| DSA `r = (g^k mod p) mod q` (`dsa::sign_scalar`) | `k` (and `g^k mod p`) | ladder, then `Mont::reduce_wide` mod `q` | **constant time** (was `Uint::rem`, variable) | `bignum::tests::the_fixed_width_reduction_*`; harness rows above |
+| DSA `k^-1`, `s = k^-1 (h + x r) mod q` (`Uint::dsa_sign_s`) | `k`, `x` | Montgomery products, Fermat with public `q - 2`, `ct::eq` check | constant time | `the_dsa_scalar_performs_the_same_operations_for_every_secret` |
+| DSA key range check, `private_candidate` | `x`, candidate | `ct_lt_be`, `ct_is_zero_be` | constant time (the refusal is visible) | `the_fixed_width_compare_agrees_with_the_order` |
+| DSA `y = g^x mod p` | `x` | `mod_exp_secret_octets` | constant time | trace test; harness `public_key` row ok |
+| DSA RFC 6979 `h`, digest reduction `z mod q` | none (the digest is public) | `Uint::rem` | variable time, public input | the digest is an input of the signature |
+| DSA verify and the `sign-verify` self-check | none (digest, `r`, `s`, `y`) | `mod_inverse`, `mod_mul`, `mod_exp`, `rem` | variable time, public inputs | the cause of the remaining harness flag above |
+| ECDSA prime curves (`ecdsa.rs`): `r = x mod n`, `k^-1`, `s` | `k`, `d` | `Fp::reduce_once` (one masked subtraction, `x < 2n`), Montgomery `f.inv` by `pow` over the public `n - 2`, `mul`, `add` | constant time | `mont::trace` tests; harness ECDSA rows ok (|t| 0.3 to 2.5; the brainpool `sign_deterministic` rows flag for the RFC 6979 round count, above) |
+| ECDSA binary curves (`ecdsa_binary.rs`): `r = x mod n` | `k`, `d` | `to_mont` then `from_mont` (a field element is below `2^m`, any `x < 2^(64 N)` is accepted), `inv`, `mul`, `add` | constant time | same; harness binary rows ok |
+| GOST 34.10-2012 sign (`gost3410.rs`): `r = x mod q`, `s = r d + k e` | `k`, `d` | `reduce_q` = `to_mont`/`from_mont`, `mul`, `add` | constant time | harness `gost3410` rows ok (|t| 2.6); `digest_scalar` is public input |
+| GOST VKO (`vko_point`): `t = ukm d mod q` | `d` | Montgomery `mul`; the cofactor loop count is public | constant time | harness row `shared_x_le` ok; `ukm` is public |
+| DH and FFDHE `public_key`, `agree`, `agree_confined` | exponent, shared secret | `mod_exp_secret_*` (fixed 4-bit windows, masked table, branch-free final subtraction); `ct::eq` against `1` and `p - 1` | constant time | `secret_exponentiation_performs_the_same_operations_for_every_secret`; harness ffdhe2048 and MODP-2048 rows ok |
+| DH key generation (`private_candidate`) | candidate | `ct_lt_be` | constant time (the refusal is visible) | as DSA |
+| RSA private operation (`rsa_private_block`, `rsa_crt_block`) | `d`, `p`, `q`, `dp`, `dq`, `qinv`, input mod secret prime | Montgomery, `Mont::reduce_wide` for the reduction mod a secret prime, public-exponent re-check | constant time | `bignum::crt::tests`, harness RSA rows ok |
+| RSA key generation, `from_be_bytes_with_factors`, `from_derived`, `from_parts` | `p`, `q`, `d` | `rem`, `mod_inverse`, `gcd`, `divrem`, Miller-Rabin `mod_exp`, trial division | **variable time, secret** | **not changed**: one-time key construction, a limit named in the module documentation and in `docs/notes/secret-flow.md` ("RSA with Chinese-remainder keys"); a constant-time generator needs a different design (blinded or fixed-width primality test, binary-gcd inverse), not an edit |
+| `Uint::{divrem, rem, mod_mul, mod_inverse, mod_exp}` | none by contract | variable time | variable | not reachable from a secret in the signing and agreement paths above; the exceptions are the RSA key-construction row |
+| ML-KEM, ML-DSA, Ed25519/Ed448, X25519/X448 modular arithmetic | seeds, secrets | fixed-width field arithmetic (`mlkem`, `mldsa` with their own traces) | constant time by their own sections | see those sections; not touched here |
 
 ### What the table cannot show
 

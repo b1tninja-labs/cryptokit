@@ -653,11 +653,11 @@ pub fn parse_der(der: &[u8], scalar_len: usize) -> Result<Vec<u8>> {
 #[allow(clippy::many_single_char_names)] // DSA notation
 fn sign_scalar(key: &SecretKey, h: &Uint, k: &[u8]) -> Result<Option<Signature>> {
     let params = &key.params;
-    // g^k mod p is the public value of the nonce; r is its reduction mod q
-    let w = params
+    // g^k mod p is a function of the nonce; r is its reduction mod q. The reduction is the fixed-width Montgomery
+    // one (no long division), and g^k mod p never becomes a trimmed `Uint`.
+    let r = params
         .g
-        .mod_exp_secret_octets(k, params.q.bits(), &params.p)?;
-    let r = w.rem(&params.q)?;
+        .mod_exp_secret_octets_rem(k, params.q.bits(), &params.p, &params.q)?;
     if r.is_zero() {
         return Ok(None);
     }
@@ -1238,8 +1238,11 @@ mod tests {
         let before = observe::nonzero_drops();
         let sig = sign_with_nonce_unchecked_for_test(&key, &[0x42; 20], &k).unwrap();
         let all = observe::nonzero_drops() - before;
-        // the nonce copy (1); the ladder of g^k: ten; the scalar: 13 + 4 + 2 (see `bignum`); the scalar's result (1)
-        assert_eq!(all, 1 + 10 + 19 + 1);
+        // the nonce copy (1); the ladder of g^k: ten; the reduction of g^k mod q (16 limbs of p in 6 chunks of the 3
+        // limbs of q): scratch, padded dividend, accumulator, spare, 5 chunk copies and 2 temporaries in each of the 5
+        // modular additions (1 + 1 + 1 + 1 + 5 + 10), and the guard of the residue (1);
+        // the scalar: 13 + 4 + 2 (see `bignum`); the scalar's result (1)
+        assert_eq!(all, 1 + 10 + 20 + 19 + 1);
         drop(sig);
         // a refused nonce wipes its copy and nothing else was made
         let before = observe::nonzero_drops();
@@ -1271,7 +1274,7 @@ mod tests {
         let _ = crate::fault::without_check(|| sign_deterministic(&key, &[0x42; 20], &h).unwrap());
         let det = observe::nonzero_drops() - before;
         // x copy (1); K, V replaced: 2 initial values of 0x01/0x00 (V is nonzero, K zero) + the HMAC outputs; T and k
-        assert!(det >= 1 + 10 + 19 + 1 + 6, "{det}");
+        assert!(det >= 1 + 10 + 20 + 19 + 1 + 6, "{det}");
     }
 
     /// A fault in the signing computation (the injected flip of one bit of `s`) is not released under `sign-verify`;

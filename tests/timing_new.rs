@@ -294,17 +294,27 @@ static LOCK: Mutex<()> = Mutex::new(());
 const FLAG: f64 = 4.5;
 
 /// Verdicts of one test, asserted at its end.
-/// Rows whose LEAK verdict is understood and documented in `docs/notes/constant-time.md` ("Findings of the extended
-/// harness"): a fixed-vs-random artefact of public or derived values, not a key-dependent difference. They are printed
-/// as "LEAK (known)" and do not fail the test, so that a new, unexplained LEAK still does.
+/// Rows whose LEAK verdict is understood and documented in `docs/notes/constant-time.md` ("Findings"): not a
+/// key-dependent difference. They are printed as "LEAK (known)" and do not fail the test, so that a new, unexplained
+/// LEAK still does.
 const KNOWN: &[&str] = &[
-    "DSA-1024/160 sign_with_nonce, fixed key",
+    // the bare variable-time primitive, kept as the control that shows the artefact is visible to the harness
     "Uint::rem, 1024-bit dividend",
 ];
+
+/// The DSA `sign_with_nonce` rows: the signing core is constant time in the value (`Uint::rem_odd_fixed_width`
+/// replaced the long division of `w mod q`; with the `sign-verify` feature off every row is `ok`, |t| 0.3 to 2.6), but
+/// with the default feature the signature is verified before release, and that verification is variable time on
+/// public values (digest, `r`, `s`, `y`), so it differs between a repeated and a fresh input. Known only while that
+/// check is compiled in.
+fn dsa_self_check_artefact(name: &str) -> bool {
+    cfg!(feature = "sign-verify") && name.starts_with("DSA-1024/160 sign_with_nonce, fixed key")
+}
 
 /// The brainpool curves (order well below 2^bits) retry RFC 6979 candidates: see the deterministic test below.
 fn known_artefact(name: &str) -> bool {
     KNOWN.iter().any(|k| name.starts_with(k))
+        || dsa_self_check_artefact(name)
         || (name.starts_with("brainpoolP") && name.contains("sign_deterministic, fixed key"))
 }
 
@@ -1574,6 +1584,28 @@ fn timing_new_dsa_and_dh() {
             },
             |w| {
                 black_box(w.rem(&qu).expect("rem"));
+            },
+        );
+    }
+    // The constant-time reduction that `sign_scalar` now uses for `r`, on the same operands as the row above.
+    {
+        use cryptokit::bignum::Uint;
+        let qu = Uint::from_be_bytes(&q).expect("q");
+        let fixed_w = Rng(55).vec(p.len());
+        let limbs = p.len() / 8;
+        t.go(
+            "Uint::rem_odd_fixed_width, 1024-bit dividend by the 160-bit q",
+            "one fixed dividend / fresh uniform dividends",
+            |c, r| {
+                Uint::from_be_bytes(&if is_a(c) {
+                    fixed_w.clone()
+                } else {
+                    r.vec(p.len())
+                })
+                .expect("w")
+            },
+            |w| {
+                black_box(w.rem_odd_fixed_width(&qu, limbs).expect("rem"));
             },
         );
     }
