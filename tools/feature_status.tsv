@@ -88,3 +88,10 @@ umac	refused	ct (NH multiplies secret words; see module docs)	UMAC-32/64/96/128 
 ascon	refused	ct	Ascon-Hash256, XOF128, CXOF128 and AEAD128 (SP 800-232)
 blake3	refused	ct	BLAKE3 hash, keyed hash, derive-key and XOF
 xaes	refused	ct	XAES-256-GCM (C2SP)
+ripemd	refused	ct	RIPEMD-160, -128, -256 and -320 (ISO/IEC 10118-3 and the RIPEMD papers); -256 and -320 have no served source and no oracle
+whirlpool	refused	ct (S-box from 16-entry mini-boxes, each scanned)	Whirlpool (ISO/IEC 10118-3)
+xchacha	refused	ct	HChaCha20, XChaCha20, XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha; draft not served, oracle only)
+xts	inherits from aes (equal key halves refused in the mode)	ct	XTS (IEEE 1619, SP 800-38E) over any 128-bit block cipher: AES-XTS 128, 192 and 256; ciphertext stealing
+sm3	refused	ct	SM3 (GB/T 32905, ISO/IEC 10118-3; RFC 8998, RFC 9563)
+sm4	refused	ct (scans its table)	SM4 (GB/T 32907; RFC 8998 SM4-GCM and SM4-CCM through the gcm and ccm modes)
+sm2	refused	ct signing and decryption; verification and the public half of encryption vt on public values	SM2 signature and public-key encryption on curveSM2 (RFC 8998 3.2.1) with SM3; the key exchange is not built

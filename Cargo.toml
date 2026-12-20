@@ -18,8 +18,8 @@ include = ["/src/**/*", "/README.md", "/LICENSE", "/Cargo.toml"]
 # `--all-features`: without the legacy features their tests are not built.
 [features]
 # SHA-1 and MD5 are legacy and never on by default (AGENTS.md invariant 9).
-default = ["sign-verify", "sha2", "sha3", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "ctr", "camellia", "aria", "seed", "kuznyechik", "magma", "mgm", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "umac", "ascon", "blake3", "xaes", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "credssp", "sp80056c", "x963kdf", "x942kdf", "pbes", "pkcs12", "slhdsa", "streebog", "gost3410", "secp256k1", "ecc-binary", "hybrid", "composite", "gost28147", "gost341194", "gostsym"]
-full = ["sign-verify", "sha1", "sha2", "sha3", "md5", "md4", "md2", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "des", "camellia", "aria", "seed", "rc2", "cast128", "rc5", "rc4", "kuznyechik", "magma", "mgm", "ctr", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "umac", "ascon", "blake3", "xaes", "bignum", "rsa", "ffdh", "dsa", "x25519", "ed25519", "ed448", "ecc", "ecc-p192", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "sp80056c", "x963kdf", "x942kdf", "pbes", "pkcs12", "kerberos", "kerberos-camellia", "ntlm", "rdpsec", "rdplic", "credssp", "slhdsa", "streebog", "gost3410", "secp256k1", "ecc-binary", "hybrid", "composite", "gost28147", "gost341194", "gostsym", "selftest"]
+default = ["sign-verify", "sha2", "sha3", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "ctr", "camellia", "aria", "seed", "kuznyechik", "magma", "mgm", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "xchacha", "xts", "sm3", "sm4", "sm2", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "umac", "ascon", "blake3", "xaes", "bignum", "rsa", "ffdh", "x25519", "ed25519", "ed448", "ecc", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "credssp", "sp80056c", "x963kdf", "x942kdf", "pbes", "pkcs12", "slhdsa", "streebog", "gost3410", "secp256k1", "ecc-binary", "hybrid", "composite", "gost28147", "gost341194", "gostsym"]
+full = ["sign-verify", "sha1", "sha2", "sha3", "md5", "md4", "md2", "ripemd", "whirlpool", "hmac", "hkdf", "pbkdf2", "prf", "kbkdf", "tlsprf", "sshkdf", "ikeprf", "cshake", "blake2", "aes", "des", "camellia", "aria", "seed", "rc2", "cast128", "rc5", "rc4", "kuznyechik", "magma", "mgm", "ctr", "cmac", "ccm", "kw", "cts", "gcm", "chacha", "xchacha", "xts", "sm3", "sm4", "sm2", "ecb", "cfb", "ofb", "xcbc", "ocb", "siv", "gcm-siv", "umac", "ascon", "blake3", "xaes", "bignum", "rsa", "ffdh", "dsa", "x25519", "ed25519", "ed448", "ecc", "ecc-p192", "brainpool", "x448", "mlkem", "mldsa", "lms", "xmss", "scrypt", "argon2", "crc32", "sp80056c", "x963kdf", "x942kdf", "pbes", "pkcs12", "kerberos", "kerberos-camellia", "ntlm", "rdpsec", "rdplic", "credssp", "slhdsa", "streebog", "gost3410", "secp256k1", "ecc-binary", "hybrid", "composite", "gost28147", "gost341194", "gostsym", "selftest"]
 # Verify every signature the crate makes before returning it (ECDSA, DSA, EdDSA): a fault in the signing computation then
 # yields an error (a panic where the signature type has no error) instead of a signature that leaks the key. RSA does this
 # always (its private operation is checked against the public exponent).
@@ -31,6 +31,10 @@ md5 = []
 # MD4 (RFC 1320, NTLM) and MD2 (RFC 1319, PKCS #5 v1.5, md2WithRSA) are legacy and never on by default.
 md4 = []
 md2 = []
+# RIPEMD-160, -128, -256 and -320 (ISO/IEC 10118-3 and the RIPEMD papers) and Whirlpool (ISO/IEC 10118-3): legacy hashes some protocols still name
+# (Bitcoin and OpenPGP addresses, HMAC-RIPEMD-160-96 of RFC 2857, CAdES): in `full`, never in `default` (AGENTS.md invariant 9).
+ripemd = []
+whirlpool = []
 hmac = []
 hkdf = ["hmac"]
 # Password-based derivation (PBKDF2, and PBKDF1 over any hash) and the PRF-generic derivations of SP 800-108, IKEv2 prf+.
@@ -73,8 +77,17 @@ kw = ["aes"]
 cts = ["aes"]
 gcm = ["aes"]
 chacha = []
+# XChaCha20 and XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha) over `chacha`: a 192-bit nonce through HChaCha20.
+xchacha = ["chacha"]
 # Named modes and AEADs over the `BlockCipher` trait: SP 800-38A ECB, CFB and OFB; AES-XCBC (RFC 3566, RFC 4434); AES-OCB3
 # (RFC 7253); AES-SIV (RFC 5297, over CMAC and CTR); AES-GCM-SIV (RFC 8452).
+# AES-XTS (IEEE 1619, SP 800-38E) over any 128-bit block cipher, with ciphertext stealing.
+xts = ["aes"]
+# SM3 and SM4 (GB/T 32905, 32907; RFC 8998 for the TLS 1.3 suites): national standards a protocol uses, so in `default` too.
+sm3 = []
+sm4 = []
+# SM2 (GB/T 32918: signature and public-key encryption over curveSM2 of RFC 8998 3.2.1) on the Weierstrass engine of `ecc` with SM3.
+sm2 = ["ecc", "sm3"]
 ecb = ["aes"]
 cfb = ["aes"]
 ofb = ["aes"]

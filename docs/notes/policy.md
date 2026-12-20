@@ -190,3 +190,18 @@ anywhere. **Treat it as a documented stub to be completed from the advisory.**
   `kdf_max_output_len` and the hash by the HMAC-hash set.
 * `Policy::hkdf_prk_at_least_hash_len` and `Policy::hkdf_min_prk_len` (section 2); `Policy::check_hkdf_prk(prk_len, hash_len)`
   is the pure check.
+
+## Round 13: XChaCha20-Poly1305, AES-XTS, SM2, SM3, SM4, RIPEMD, Whirlpool
+
+* The primitives accept what protocols use; every refusal below is a `Policy` item. `Alg` gained `XChaCha20Poly1305`, `AesXts`, `Sm4` and `Sm2`;
+  `HashId` gained `Sm3`, `Ripemd160`, `Ripemd128`, `Ripemd256`, `Ripemd320` and `Whirlpool`. The bit sets are `u128` and stay below 128 members (`Alg` 77, `HashId` 27),
+  so nothing was widened. `PERMISSIVE` allows all of them; `Policy::FIPS` removes `XChaCha20Poly1305`, `Sm4` and `Sm2` (the new hashes are not in its explicit hash lists) and keeps
+  `AesXts`; `Policy::CNSA2` lists none of the new ones.
+* **XTS key halves and data-unit length** (`Policy::xts_distinct_key_halves`, `Policy::xts_max_data_unit_blocks`; checked by `check_xts_keys` and
+  `check_xts_data_unit`): `PERMISSIVE` accepts equal halves and any length (`false`, `u64::MAX`); `FIPS` and `CNSA2` refuse equal halves and a data unit over 2^20 blocks (`true`,
+  `1 << 20`: SP 800-38E section 4 for the length; the key rule is IEEE 1619-2018 as FIPS 140-3 IG C.I applies it, **not read**, so the field is a decision of the
+  owner, not a quotation). `Xts::from_ciphers` records whether the halves are equal and `encrypt_data_unit_under_policy` takes both checks; under `fips-mode`
+  `Xts::aes` refuses equal halves by itself.
+* `new_under_policy` exists for SM4 and XChaCha20-Poly1305, `sign_with_nonce_under_policy`, `verify_under_policy` and the encryption pair for SM2 (all `Alg::Sm2`); the hashes
+  are checked where a hash is chosen (`check_hash`), as for the existing ones.
+* SM2 has no `Curve` member: `curveSM2` is the only curve of the module, so `Alg::Sm2` is the whole switch.

@@ -64,6 +64,8 @@
 //! | `md5` | full only | - | `md5` | refused | ct | MD5 (legacy) |
 //! | `md4` | full only | - | `md4` | refused | ct | MD4 (legacy; NTLM) |
 //! | `md2` | full only | - | `md2` | refused | vt (table-driven, no constant-time claim) | MD2 (legacy; PKCS #5 v1.5, md2WithRSA) |
+//! | `ripemd` | full only | - | `ripemd` | refused | ct | RIPEMD-160, -128, -256 and -320 (ISO/IEC 10118-3 and the RIPEMD papers); -256 and -320 have no served source and no oracle |
+//! | `whirlpool` | full only | - | `whirlpool` | refused | ct (S-box from 16-entry mini-boxes, each scanned) | Whirlpool (ISO/IEC 10118-3) |
 //! | `hmac` | default, full | - | `hmac` | self-tested | ct | HMAC over any Hash; truncated verification |
 //! | `hkdf` | default, full | `hmac` | `hkdf` | self-tested | ct | HKDF extract and expand (RFC 5869) |
 //! | `pbkdf2` | default, full | `hmac` | `pbkdf2` | self-tested (PBKDF1 refused; salt and key floors) | ct | PBKDF2 and PBKDF1 over any Hash |
@@ -93,6 +95,11 @@
 //! | `cts` | default, full | `aes` | `cts` | inherits from aes | ct | CBC ciphertext stealing (RFC 3962) |
 //! | `gcm` | default, full | `aes` | `gcm` | self-tested (sealing refused: the caller chooses the IV) | ct | AES-GCM, GMAC, GCM over any 128-bit block cipher |
 //! | `chacha` | default, full | - | `chacha` | refused | ct | ChaCha20, Poly1305, ChaCha20-Poly1305 (RFC 8439) |
+//! | `xchacha` | default, full | `chacha` | `xchacha` | refused | ct | HChaCha20, XChaCha20, XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha; draft not served, oracle only) |
+//! | `xts` | default, full | `aes` | `xts` | inherits from aes (equal key halves refused in the mode) | ct | XTS (IEEE 1619, SP 800-38E) over any 128-bit block cipher: AES-XTS 128, 192 and 256; ciphertext stealing |
+//! | `sm3` | default, full | - | `sm3` | refused | ct | SM3 (GB/T 32905, ISO/IEC 10118-3; RFC 8998, RFC 9563) |
+//! | `sm4` | default, full | - | `sm4` | refused | ct (scans its table) | SM4 (GB/T 32907; RFC 8998 SM4-GCM and SM4-CCM through the gcm and ccm modes) |
+//! | `sm2` | default, full | `ecc`, `sm3` | `sm2` | refused | ct signing and decryption; verification and the public half of encryption vt on public values | SM2 signature and public-key encryption on curveSM2 (RFC 8998 3.2.1) with SM3; the key exchange is not built |
 //! | `ecb` | default, full | `aes` | `ecb` | inherits from aes | ct | ECB (SP 800-38A) |
 //! | `cfb` | default, full | `aes` | `cfb` | inherits from aes | ct | CFB with segments of 1, 8 and 128 bits |
 //! | `ofb` | default, full | `aes` | `ofb` | inherits from aes | ct | OFB |
@@ -243,6 +250,20 @@ pub mod gost3410;
 pub mod gost341194;
 #[cfg(feature = "gostsym")]
 pub mod gostsym;
+#[cfg(feature = "ripemd")]
+pub mod ripemd;
+#[cfg(feature = "sm2")]
+pub mod sm2;
+#[cfg(feature = "sm3")]
+pub mod sm3;
+#[cfg(feature = "sm4")]
+pub mod sm4;
+#[cfg(feature = "whirlpool")]
+pub mod whirlpool;
+#[cfg(feature = "xchacha")]
+pub mod xchacha;
+#[cfg(feature = "xts")]
+pub mod xts;
 #[cfg(feature = "gost3410")]
 #[rustfmt::skip]
 mod gost3410_params;
@@ -346,7 +367,9 @@ pub mod rsa;
     feature = "kuznyechik",
     feature = "magma",
     feature = "rc2",
-    feature = "gost28147"
+    feature = "gost28147",
+    feature = "sm4",
+    feature = "whirlpool"
 ))]
 mod sbox;
 #[cfg(feature = "scrypt")]

@@ -648,6 +648,31 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         "the encryption and decryption round keys",
     ),
     (
+        "xchacha.rs",
+        "XChaCha20Poly1305",
+        Class::Secret,
+        "the 32-octet key; the subkey of each call is a wiped temporary; Debug prints no field",
+    ),
+    ("sm4.rs", "Sm4", Class::Secret, "the 32 round keys"),
+    (
+        "sm3.rs",
+        "Sm3",
+        Class::NoDebug,
+        "a hash state: absorbs the HMAC key pads and the secrets of the SM2 and KDF constructions",
+    ),
+    (
+        "ripemd.rs",
+        "$name",
+        Class::NoDebug,
+        "RIPEMD-128, -160, -256 and -320: a hash state that absorbs HMAC key pads",
+    ),
+    (
+        "whirlpool.rs",
+        "Whirlpool",
+        Class::NoDebug,
+        "a hash state: absorbs the HMAC key pads of PBKDF2-HMAC-Whirlpool",
+    ),
+    (
         "seed.rs",
         "Seed",
         Class::Secret,
@@ -859,6 +884,20 @@ const INVENTORY: &[(&str, &str, Class, &str)] = &[
         "a VKO or KEG output, a KDF output, the shared coordinate of the IKEv2 profile",
     ),
     ("gost3410.rs", "PublicKey", Class::Public, "a curve point"),
+    (
+        "sm2.rs",
+        "SecretKey",
+        Class::Secret,
+        "an SM2 private scalar d; the nonce and (1 + d)^-1 are wiped temporaries",
+    ),
+    ("sm2.rs", "PublicKey", Class::Public, "a curve point"),
+    ("sm2.rs", "Signature", Class::Public, "the integers r and s"),
+    (
+        "sm2.rs",
+        "CipherLayout",
+        Class::Public,
+        "a fieldless enum: the order of C1, C2 and C3",
+    ),
     (
         "gost3410.rs",
         "Signature",
@@ -1258,6 +1297,20 @@ fn primitives(cov: &mut Coverage) {
                 &marks,
             );
             cov.hit("seed.rs", "Seed");
+            #[cfg(feature = "sm4")]
+            {
+                assert_debug_clean("Sm4", &cryptokit::sm4::Sm4::new(&k[..16]).unwrap(), &marks);
+                cov.hit("sm4.rs", "Sm4");
+            }
+            #[cfg(feature = "xchacha")]
+            {
+                assert_debug_clean(
+                    "XChaCha20Poly1305",
+                    &cryptokit::xchacha::XChaCha20Poly1305::new(&k).unwrap(),
+                    &marks,
+                );
+                cov.hit("xchacha.rs", "XChaCha20Poly1305");
+            }
             assert_debug_clean(
                 "Kuznyechik",
                 &cryptokit::kuznyechik::Kuznyechik::new(&k).unwrap(),
@@ -1804,6 +1857,17 @@ fn primitives(cov: &mut Coverage) {
         "Hmac gained a Debug: add it to this test"
     );
     assert!(!has_debug!(cryptokit::md4::Md4));
+    #[cfg(feature = "sm3")]
+    assert!(!has_debug!(cryptokit::sm3::Sm3));
+    #[cfg(feature = "ripemd")]
+    {
+        assert!(!has_debug!(cryptokit::ripemd::Ripemd160));
+        assert!(!has_debug!(cryptokit::ripemd::Ripemd128));
+        assert!(!has_debug!(cryptokit::ripemd::Ripemd256));
+        assert!(!has_debug!(cryptokit::ripemd::Ripemd320));
+    }
+    #[cfg(feature = "whirlpool")]
+    assert!(!has_debug!(cryptokit::whirlpool::Whirlpool));
     assert!(!has_debug!(cryptokit::streebog::Streebog256));
     #[cfg(feature = "gost341194")]
     assert!(!has_debug!(cryptokit::gost341194::Gost341194Test));
@@ -1941,6 +2005,8 @@ fn no_secret_in_debug_or_error() {
     stateful_signature_keys(&mut cov);
     mldsa_keys(&mut cov);
     gost_keys(&mut cov);
+    #[cfg(feature = "sm2")]
+    sm2_keys(&mut cov);
     slhdsa_keys(&mut cov);
     kdf_keys(&mut cov);
     hybrid_keys(&mut cov);
@@ -2242,6 +2308,11 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("camellia.rs", "Camellia", Via("ct.rs", "Secret")),
     ("aria.rs", "Aria", Via("ct.rs", "Secret")),
     ("seed.rs", "Seed", Via("ct.rs", "Secret")),
+    ("sm4.rs", "Sm4", Via("ct.rs", "Secret")),
+    ("xchacha.rs", "XChaCha20Poly1305", Via("ct.rs", "Secret")),
+    ("sm3.rs", "Sm3", Own),
+    ("ripemd.rs", "$name", Own),
+    ("whirlpool.rs", "Whirlpool", Own),
     ("kuznyechik.rs", "Kuznyechik", Via("ct.rs", "Secret")),
     ("magma.rs", "Magma", Via("ct.rs", "Secret")),
     ("gost28147.rs", "Gost28147", Via("ct.rs", "Secret")),
@@ -2295,6 +2366,7 @@ const WIPES: &[(&str, &str, Wipe)] = &[
     ("gf2m.rs", "SecretKey", Own),
     ("gf2m.rs", "SharedSecret", Own),
     ("gost3410.rs", "SecretKey", Own),
+    ("sm2.rs", "SecretKey", Own),
     ("gost3410.rs", "SharedSecret", Own),
     ("streebog.rs", "Streebog", Own),
     ("weier.rs", "SharedSecret", Own),
@@ -2426,6 +2498,17 @@ fn gost_keys(cov: &mut Coverage) {
         cov.hit("gost3410.rs", "SecretKey");
         cov.hit("gost3410.rs", "SharedSecret");
     }
+}
+
+/// SM2 private scalars.
+#[cfg(feature = "sm2")]
+fn sm2_keys(cov: &mut Coverage) {
+    let mut d = marked(62, 32);
+    d[0] = 0; // below n
+    let sk = cryptokit::sm2::SecretKey::from_bytes(&d).unwrap();
+    let marks: Marks = vec![("sm2 scalar", &d)];
+    assert_debug_clean("sm2::SecretKey", &sk, &marks);
+    cov.hit("sm2.rs", "SecretKey");
 }
 
 fn mldsa_keys(cov: &mut Coverage) {

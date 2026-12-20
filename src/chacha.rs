@@ -59,7 +59,7 @@ pub const TAG_LEN: usize = 16;
 pub const MAX_PLAINTEXT_LEN: u64 = 274_877_906_880;
 
 #[allow(clippy::many_single_char_names)] // a, b, c, d are the names RFC 8439 section 2.1 uses
-fn quarter_round(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
+pub(crate) fn quarter_round(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
     s[a] = s[a].wrapping_add(s[b]);
     s[d] = (s[d] ^ s[a]).rotate_left(16);
     s[c] = s[c].wrapping_add(s[d]);

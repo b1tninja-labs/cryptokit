@@ -18,6 +18,23 @@ area the newest entry is first.
   Same signature byte for byte; the check is not weakened (a wrong key fails it). Sign cost falls by about a quarter to a third
   (`docs/notes/performance.md`). The plain signers are unchanged.
 
+### Round 13: XChaCha20-Poly1305, AES-XTS, SM3, SM4, RIPEMD and Whirlpool
+
+- **XChaCha20-Poly1305** (`xchacha`, `default` and `full`): `hchacha20`, `xchacha20_xor`, `XChaCha20Poly1305` (24-octet nonce, 16-octet tag) over `chacha`.
+  `Alg::XChaCha20Poly1305`; refused by `Policy::FIPS` and the FIPS mode. The draft is not served: evidence is an OpenSSL-derived oracle.
+- **AES-XTS** (`xts`, `default` and `full`): `Xts<C>` over any 128-bit `BlockCipher` (AES-128, -192 and -256), ciphertext stealing for every partial
+  length, `tweak_from_sector`, the SP 800-38E section 5 swapped order. The two-different-keys rule and the 2^20-block limit are `Policy` items
+  (`xts_distinct_key_halves`, `xts_max_data_unit_blocks`, `Alg::AesXts`; two new public fields of the `non_exhaustive` `Policy`); the primitive accepts equal
+  halves, the FIPS mode refuses them. Oracle: OpenSSL.
+- **SM3** and **SM4** (`sm3`, `sm4`, `default` and `full`): the hash and the block cipher of the ShangMi suites; SM4 runs under `gcm`, `ccm`, `cbc`, `ctr`, `xts` and the
+  other modes, and reproduces the RFC 8998 appendix A SM4-GCM and SM4-CCM vectors. `Alg::Sm4`, `HashId::Sm3`; refused by the FIPS profile and mode.
+- **RIPEMD-160, -128, -256, -320** (`ripemd`) and **Whirlpool** (`whirlpool`), legacy, `full` only: `HashId::Ripemd*` and `HashId::Whirlpool`. RIPEMD-160 and -128 reproduce the
+  RFC 2286 HMAC test cases; RIPEMD-256 and -320 have no source and no oracle (recalled digests only; the row is `[open]`).
+- **SM2** (`sm2`, `default` and `full`): signature (`Z_A`, `e`, `r`, `s`), verification and public-key encryption in both `C1C3C2` and `C1C2C3` layouts over `curveSM2` on the `ecc` engine with SM3, `sign_with_nonce` /
+  `encrypt_with_nonce` (the caller supplies the nonce); oracle: OpenSSL SM2 in both directions. The key exchange is not built.
+- `Alg` gained `XChaCha20Poly1305`, `AesXts`, `Sm4` and `Sm2`; `HashId` gained `Sm3`, `Ripemd160`, `Ripemd128`, `Ripemd256`,
+  `Ripemd320`, `Whirlpool`. Both are `non_exhaustive`; the bit sets are `u128` and have 77 and 27 members.
+- Tooling: `tests/data/new_algos_oracle.py`. Every primitive was mutation-checked (`docs/notes/round13-algorithms.md`).
 ### Round 12: RDP, PKINIT and CredSSP support (added after the draft was grouped)
 
 - **RDP licensing, RDP RSA, PKINIT `octetstring2key` and CredSSP binding hashes** (new features `rdplic` (legacy, `full` only) and `credssp`

@@ -263,6 +263,14 @@ pub enum Alg {
     Blake3,
     /// The RDP licensing key schedule and MAC (MS-RDPELE section 5.1): legacy.
     RdpLicensing,
+    /// XChaCha20-Poly1305 (`draft-irtf-cfrg-xchacha`), and `XChaCha20`: not approved.
+    XChaCha20Poly1305,
+    /// SM4 (GB/T 32907-2016) in any mode (ECB, CBC, CTR, GCM, CCM, XTS ...).
+    Sm4,
+    /// SM2 (GB/T 32918): signature, key exchange and public-key encryption over the curve of RFC 8998 section 3.2.1.
+    Sm2,
+    /// AES-XTS (IEEE 1619, SP 800-38E): the XEX tweakable mode with ciphertext stealing, for storage; no authentication.
+    AesXts,
 }
 
 bit_set! {
@@ -329,6 +337,18 @@ pub enum HashId {
     Streebog512,
     /// GOST R 34.11-94 (RFC 5831), with either parameter set of RFC 4357 section 11.2.
     Gost341194,
+    /// SM3 (GB/T 32905-2016, ISO/IEC 10118-3).
+    Sm3,
+    /// RIPEMD-160 (ISO/IEC 10118-3).
+    Ripemd160,
+    /// RIPEMD-128 (ISO/IEC 10118-3).
+    Ripemd128,
+    /// RIPEMD-256 (a 256-bit extension of RIPEMD-128, not a stronger hash).
+    Ripemd256,
+    /// RIPEMD-320 (a 320-bit extension of RIPEMD-160, not a stronger hash).
+    Ripemd320,
+    /// Whirlpool (ISO/IEC 10118-3).
+    Whirlpool,
 }
 
 /// How a [`crate::hash::Hash`] is named to a policy. A hash of this crate whose output and block lengths equal another's
@@ -531,6 +551,12 @@ pub struct Policy {
     /// pseudorandom key of at least `HashLen` octets". A rule of the specification that the primitive does not enforce;
     /// a deployment that wants it says so here.
     pub hkdf_prk_at_least_hash_len: bool,
+    /// An XTS key needs two different halves (`K1 != K2`): IEEE 1619-2018 and FIPS 140-3 IG C.I; the primitive accepts
+    /// two equal halves, which IEEE 1619-2007 allowed.
+    pub xts_distinct_key_halves: bool,
+    /// The most blocks of 128 bits one XTS data unit may have: SP 800-38E section 4 says `2^20`, IEEE 1619 section 5.1
+    /// recommends it. `u64::MAX` is no limit.
+    pub xts_max_data_unit_blocks: u64,
 }
 
 const SHA2_LONG: HashSet = HashSet::of(&[HashId::Sha384, HashId::Sha512]);
@@ -588,6 +614,8 @@ impl Policy {
         kdf_max_memory_bytes: usize::MAX,
         hkdf_min_prk_len: 0,
         hkdf_prk_at_least_hash_len: false,
+        xts_distinct_key_halves: false,
+        xts_max_data_unit_blocks: u64::MAX,
     };
 
     /// The input limits that the `fips-mode` feature applies, as data. It mirrors, for the operations that take a
@@ -639,6 +667,9 @@ impl Policy {
             .without(Alg::CompositeSig)
             .without(Alg::Umac)
             .without(Alg::Blake3)
+            .without(Alg::XChaCha20Poly1305)
+            .without(Alg::Sm4)
+            .without(Alg::Sm2)
             .without(Alg::RdpLicensing),
         sign_hashes: FIPS_SIGN_HASHES,
         verify_hashes: FIPS_SIGN_HASHES.with(HashId::Sha1),
@@ -679,6 +710,8 @@ impl Policy {
         // RFC, and the mirror of the mode.
         hkdf_min_prk_len: 0,
         hkdf_prk_at_least_hash_len: true,
+        xts_distinct_key_halves: true,
+        xts_max_data_unit_blocks: 1 << 20,
     };
 
     /// The CNSA 2.0 algorithm set, **read second-hand and partial**.
@@ -739,6 +772,8 @@ impl Policy {
         kdf_max_memory_bytes: usize::MAX,
         hkdf_min_prk_len: 0,
         hkdf_prk_at_least_hash_len: false,
+        xts_distinct_key_halves: true,
+        xts_max_data_unit_blocks: 1 << 20,
     };
 
     /// Whether the algorithm family is allowed at all.
@@ -1033,6 +1068,32 @@ impl Policy {
     pub const fn check_aes_key(&self, key_len: usize) -> Result<()> {
         if key_len < self.aes_min_key_len {
             Err(Error::Policy("aes key under the policy minimum"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether an XTS key whose two halves are equal (`halves_equal`) may be used.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for equal halves under [`Self::xts_distinct_key_halves`].
+    pub const fn check_xts_keys(&self, halves_equal: bool) -> Result<()> {
+        if halves_equal && self.xts_distinct_key_halves {
+            Err(Error::Policy("xts key halves are equal"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether an XTS data unit of `len` octets may be used.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a data unit of more blocks than [`Self::xts_max_data_unit_blocks`].
+    pub const fn check_xts_data_unit(&self, len: usize) -> Result<()> {
+        if len.div_ceil(16) as u64 > self.xts_max_data_unit_blocks {
+            Err(Error::Policy("xts data unit over the policy maximum"))
         } else {
             Ok(())
         }

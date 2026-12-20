@@ -1798,6 +1798,37 @@ fn umac_ascon_blake3_and_xaes_are_refused_in_the_mode() {
     panics("blake3 derive_key", || Blake3::new_derive_key(b"context"));
 }
 
+/// XChaCha20-Poly1305, SM3, SM4, the RIPEMD family and Whirlpool (round 13) are in no NIST publication and are refused in the
+/// mode; AES-XTS is approved (SP 800-38E) but only with two different keys (IG C.I), which the mode enforces and the primitive does not.
+#[test]
+fn round_13_algorithms_in_the_mode() {
+    use cryptokit::ripemd::{Ripemd128, Ripemd160, Ripemd256, Ripemd320};
+    use cryptokit::sm3::Sm3;
+    use cryptokit::sm4::Sm4;
+    use cryptokit::whirlpool::Whirlpool;
+    use cryptokit::xchacha::{XChaCha20Poly1305, hchacha20, xchacha20_xor};
+    use cryptokit::xts::Xts;
+
+    let _ = enter();
+    refused(XChaCha20Poly1305::new(&KEY).map(|_| ()));
+    refused(Sm4::new(&KEY[..16]).map(|_| ()));
+    panics("hchacha20", || hchacha20(&[1u8; 32], &[2u8; 16]));
+    refused(xchacha20_xor(&[1u8; 32], 0, &[2u8; 24], &mut [0u8; 8]));
+    panics("sm3", || Sm3::digest(b"abc"));
+    panics("ripemd160", || Ripemd160::digest(b"abc"));
+    panics("ripemd128", || Ripemd128::digest(b"abc"));
+    panics("ripemd256", || Ripemd256::digest(b"abc"));
+    panics("ripemd320", || Ripemd320::digest(b"abc"));
+    panics("whirlpool", || Whirlpool::digest(b"abc"));
+    // AES-XTS: two different keys are accepted (the AES self-test runs), two equal ones are refused by the mode
+    let mut k = [3u8; 32];
+    k[0] = 4;
+    let x = Xts::<Aes>::aes(&k).unwrap();
+    let mut b = [0u8; 32];
+    x.encrypt_data_unit(&[0u8; 16], &mut b).unwrap();
+    refused(Xts::<Aes>::aes(&[3u8; 32]).map(|_| ()));
+}
+
 /// RC4 is not approved (SP 800-131A Rev. 2 does not list it) and has no self-test: a key is not made, and a stream keyed
 /// before the mode was entered panics when it is used, in every method that moves it.
 #[test]

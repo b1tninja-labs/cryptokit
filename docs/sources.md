@@ -257,12 +257,8 @@ as a differential check only.
 | RFC 8452 | sections 3 and appendix A (POLYVAL through GHASH), 4 (derived keys, 2^36 limits), 5, 6, 7 (the `dot` example), 8 (the worked example) and appendix C.3 (the counter-wrap vectors). Erratum 5854 touches appendix A text only | `gcmsiv` |
 | Wycheproof `c0cfeee` | `aes_siv_cmac_test.json` (442 cases), `aead_aes_siv_cmac_test.json` (900), `aes_gcm_siv_test.json` (202), and the existing `aes_gmac_test.json` through the named `Gmac` API | `tests/wycheproof_siv.rs` |
 
-Not built, and why. **AES-XTS**: SP 800-38E (read in full) approves XTS-AES as specified in IEEE Std 1619-2007, adds the
-2^20-block limit on a data unit and the swap convention for the last two blocks, and does not state the algorithm (tweak
-multiplication, the cipher-text-stealing order); IEEE 1619 is not served (`ieee802_*` finds nothing on it, no RFC describes it).
-The Wycheproof file `aes_xts_test.json` is therefore not vendored. **XChaCha20-Poly1305**: no RFC; `draft_search` returned
-no draft for it. **`chacha20-poly1305@openssh.com`**: the OpenSSH `PROTOCOL.chacha20poly1305` text is not served. **UMAC**
-(RFC 4418): not started; time ran out, nothing was left half-built.
+Not built in that round, and built since in round 13 (the last section of this file): **AES-XTS**, **XChaCha20-Poly1305** (both against an
+oracle). **`chacha20-poly1305@openssh.com`**: the OpenSSH `PROTOCOL.chacha20poly1305` text is not served. **UMAC** (RFC 4418): built in round 10.
 
 ## Block ciphers of round 8 (2026-12-19)
 
@@ -470,7 +466,7 @@ No test vector is new: the fuzz targets reuse the fixtures already cited (`tests
 | C2SP `BLAKE3@09f3e51` (`c2sp`) | the whole specification and its two worked traces (the single-block "IETF" and the keyed two-chunk) | `src/blake3.rs`: IV, message permutation, flags, G, the chunk and tree rules, the three modes, the XOF; `tests/data/blake3_oracle.tsv` is **our own oracle** from the python `blake3` package 1.0.8, generated for 28 lengths with the input `i % 251`; it is not a source of constants |
 | C2SP `XAES-256-GCM@09f3e51` (`c2sp`) | the overview, the detailed key derivation (CMAC subkey `K1`, `M1`, `M2`, `Kx`, `Nx`), the two single vectors and the accumulated-hash vectors (10 000 and 1 000 000 iterations, SHAKE-128 as the generator) | `src/xaes.rs`, `tests/xaes.rs` |
 | NIST SP 800-38B section 6.1 | named by the C2SP text for the subkey derivation; **not re-read in this round** (the derivation was taken from the C2SP text) | `Xaes256Gcm::new` |
-| IEEE 1619 (AES-XTS), GB/T 32905, 32907, 32918 (SM3, SM4, SM2), GM/T 0003, XChaCha20 (the IETF draft), Blowfish, Twofish, Serpent, IDEA, RIPEMD-160, Whirlpool, Tiger, Kalyna, RC4, the OpenSSH `PROTOCOL.chacha20poly1305`, the sntrup761 specification (NTRU Prime) | **not served; searched again with different queries** (`docs/notes/protocol-coverage.md`, last section) | nothing built |
+| IEEE 1619 (AES-XTS), GB/T 32905, 32907, 32918 (SM3, SM4, SM2), GM/T 0003, XChaCha20 (the IETF draft), Blowfish, Twofish, Serpent, IDEA, RIPEMD-160, Whirlpool, Tiger, Kalyna, RC4, the OpenSSH `PROTOCOL.chacha20poly1305`, the sntrup761 specification (NTRU Prime) | **not served; searched again with different queries** (`docs/notes/protocol-coverage.md`, last section). **Round 13 built AES-XTS, XChaCha20-Poly1305, SM3, SM4, RIPEMD and Whirlpool anyway, against OpenSSL as a labelled oracle** (section below); Blowfish, Twofish, Serpent, IDEA, Tiger, Kalyna, SM2 and the OpenSSH ChaCha are still not built | see the round 13 section |
 
 ## Timing harness extension (2026-12-19)
 
@@ -534,3 +530,28 @@ example (`0x51 0x3D 0x10 0x76 0x26`), are the reference of `rdpsec_keys_signatur
 `tests/fuzz_round12_proto.rs`. The relation `y1 + y2 = x` of the two ordinates of an abscissa on a binary curve and `y1 + y2 = p`
 on a prime curve are properties of the group law checked as invariants (a constant across abscissas), not constants taken from a
 document. See `docs/notes/fuzz-round12.md`.
+
+## Round 13: XChaCha20-Poly1305, AES-XTS, SM3, SM4, RIPEMD, Whirlpool (2026-12-20)
+
+**The rule this round worked under (owner): cryptokit is an implementation, not a preference.** A primitive that a protocol uses is built
+even when no served text states it, and its evidence class is then written down. Nothing below was copied from or wraps a third-party
+implementation; OpenSSL 3.5.6 and Python `cryptography` 46 / `hashlib` are used **only** to make test data (`tests/data/new_algos_oracle.py`
+writes `xchacha_oracle.tsv`, `xts_oracle.tsv`, `sm3_oracle.tsv`, `sm4_oracle.tsv`, `ripemd_oracle.tsv`, `whirlpool_oracle.tsv`; the Rust tests read the
+`.tsv` files and need neither). Constants that the standards define (the SM4 S-box, the SM3 and RIPEMD constants, the Whirlpool mini-boxes) were typed
+from the algorithms as known to the author and **then verified entry by entry against the oracle**; none is read from a served document, and the
+modules say so. The checked searches for a served source: `draft_list` (no `draft-irtf-cfrg-xchacha`), `gm_search` (the `gm` collection is a motor
+vehicle one, not GM/T), `nist_search` and `iso_docs` (no IEEE 1619, no ISO/IEC 10118-3), `rfc_search` ("SM4 S-box SM3", "RIPEMD-160").
+
+| Primitive | Served text read | Evidence class and what the vectors are |
+|---|---|---|
+| HChaCha20, XChaCha20, XChaCha20-Poly1305 (`xchacha`) | RFC 8439 (ChaCha20 and Poly1305, through `chacha`) | **Oracle.** The draft is not served. HChaCha20 is derived from the pre-addition state of OpenSSL's ChaCha20; the AEAD from OpenSSL's ChaCha20-Poly1305 under the subkey; the draft's A.3.1 examples as recalled agree (the generator asserts it) |
+| AES-XTS (`xts`) | SP 800-38E in full: the 2^20-block limit (section 4), the swapped order of the last two blocks (section 5). It does not state the algorithm | **Oracle**: OpenSSL AES-128-XTS and AES-256-XTS, 142 data units. IEEE 1619-2007 annex B vector 1 as recalled is a unit test. The "two different keys" rule is IEEE 1619-2018 and FIPS 140-3 IG C.I, **not read**: it is a policy item |
+| SM3 (`sm3`) | RFC 8998 section 3.5 and RFC 9563 section 2 (they use SM3, they do not define it) | **Oracle**: OpenSSL SM3 and `hashlib`, 139 messages; the standard's two examples as recalled |
+| SM4 (`sm4`) | RFC 8998 sections 3.5.1, 3.5.2 and appendix A | **Published**: the SM4-GCM and SM4-CCM vectors of appendix A through `GcmWith<Sm4>` and `Ccm<Sm4>`. **Oracle**: OpenSSL SM4 ECB over 2000 random keys, CBC and CTR |
+| RIPEMD-160, RIPEMD-128 (`ripemd`) | RFC 2286 (all 14 HMAC test cases), RFC 2857 (HMAC-RIPEMD-160-96 named); RFC 9580 section 9.5 and RFC 5126 I.1.2 (where the hashes are used) | **Published** (through HMAC) and, for RIPEMD-160, **oracle** (OpenSSL and `hashlib`, 139 messages) |
+| RIPEMD-256, RIPEMD-320 (`ripemd`) | none | **Recalled digests only** (empty string and "abc") and the structural identity with the narrow ones; no source and no oracle: row `hash.ripemd256_320` is `[open]` |
+| Whirlpool (`whirlpool`) | none | **Oracle**: OpenSSL 3.5 legacy provider, 139 messages; the designers' empty and "abc" digests as recalled |
+
+| SM2 signature and encryption (`sm2`) | RFC 8998 section 3.2.1: the curve parameters and the identities `TLSv1.3+GM+Cipher+Suite` and `1234567812345678` | **Oracle**: OpenSSL 3.5.6 SM2 and a textbook big-integer SM2 in `tests/data/sm2_oracle.py` agree in both directions on 42 rows; GB/T 32918.2 and .4 are not served |
+
+The SM2 **key exchange** (GB/T 32918.3) is not built: no served text and no oracle. See ROADMAP `pk.sm2.key_exchange`.

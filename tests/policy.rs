@@ -746,3 +746,34 @@ fn the_other_derivations_take_the_algorithm_switch() {
     short.mac_min_key_len = 16;
     is_policy(Kmac128::new_under_policy(b"short", b"", &short).map(|_| ()));
 }
+
+/// Round 13: the new algorithms are in `Policy::PERMISSIVE`, out of `Policy::FIPS` (but for AES-XTS, which SP 800-38E approves),
+/// and their hashes are named, so that a policy that allows SHA-256 does not allow SM3.
+#[test]
+fn round_13_names_in_the_profiles() {
+    use cryptokit::policy::{Alg, HashId};
+    for a in [Alg::XChaCha20Poly1305, Alg::Sm4, Alg::Sm2, Alg::AesXts] {
+        assert!(Policy::PERMISSIVE.check_alg(a).is_ok(), "{a:?}");
+    }
+    for a in [Alg::XChaCha20Poly1305, Alg::Sm4, Alg::Sm2] {
+        assert!(Policy::FIPS.check_alg(a).is_err(), "{a:?}");
+    }
+    assert!(Policy::FIPS.check_alg(Alg::AesXts).is_ok());
+    assert!(Policy::CNSA2.check_alg(Alg::AesXts).is_err());
+    for h in [
+        HashId::Sm3,
+        HashId::Ripemd160,
+        HashId::Ripemd128,
+        HashId::Ripemd256,
+        HashId::Ripemd320,
+        HashId::Whirlpool,
+    ] {
+        assert!(Policy::PERMISSIVE.check_sign_hash(h).is_ok(), "{h:?}");
+        assert!(Policy::FIPS.check_sign_hash(h).is_err(), "{h:?}");
+        assert!(Policy::FIPS.check_mac_hash(h).is_err(), "{h:?}");
+        assert!(Policy::CNSA2.check_mac_hash(h).is_err(), "{h:?}");
+    }
+    let (fips, permissive) = (Policy::FIPS, Policy::PERMISSIVE);
+    assert!(fips.xts_distinct_key_halves && !permissive.xts_distinct_key_halves);
+    assert_eq!(Policy::FIPS.xts_max_data_unit_blocks, 1 << 20);
+}

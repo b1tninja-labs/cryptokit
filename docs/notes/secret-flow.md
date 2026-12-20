@@ -935,6 +935,13 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/umac.rs` | secret | 30 | 1 |
 | `src/ascon.rs` | secret | 32 | 1 |
 | `src/blake3.rs` | secret | 13 | 0 |
+| `src/xchacha.rs` | secret | 12 | 0 |
+| `src/xts.rs` | secret | 29 | 1 |
+| `src/sm3.rs` | secret | 2 | 0 |
+| `src/sm4.rs` | secret | 5 | 0 |
+| `src/sm2.rs` | secret | 68 | 1 |
+| `src/ripemd.rs` | secret | 14 | 0 |
+| `src/whirlpool.rs` | secret | 10 | 0 |
 | `src/xaes.rs` | secret | 13 | 0 |
 
 ### Review of the policy change (2026-12-16)
@@ -1307,3 +1314,39 @@ public data) with the public key as a parameter; `sign_deterministic_gate` is th
 changed; `sign_deterministic_with_public`, `sign_with_nonce_with_public` and the `_under_policy` form add `?` on the same errors
 as their plain twins (a nonce or `r`, `s` outside the range, which the plain signers already branch on) and on policy checks.
 No branch reads the private scalar or the nonce. `public` is the caller's, public by definition; a wrong one only makes the check fail.
+## Round 13: `xchacha`, `xts`, `sm3`, `sm4`, `ripemd`, `whirlpool` (2026-12-20)
+
+Each new branch site was read; none is on a secret.
+
+* `xchacha.rs` (12 sites, 0 `ct::eq`): `hchacha20` is add, rotate and XOR on a word array, with no branch (the 10 double
+  rounds are a loop counter). The sites are the `?` of the key and nonce length checks (public), the `#[cfg(feature = "fips-mode")]`
+  `restrict` (a constant) and the `?` on the inner `ChaCha20Poly1305`. The tag comparison is the inner AEAD's `ct::eq`. The
+  subkey and the intermediate state are wiped `ct::Secret` guards; the raw `hchacha20` return value is an array the caller wipes.
+* `xts.rs` (28 sites, 1 `ct::eq`): `double` (the multiplication by alpha) is a shift and a `0x87 & carry.wrapping_neg()` mask, not a
+  branch on the top bit. The sites are the length checks (`buf.len() < 16`, `b == 0`, the ciphertext-stealing split: the data
+  unit length is public by definition, it is the sector size), the `decrypt` flag (public), the `?` of `mode_gate` and of the
+  checks. The one `ct::eq` compares the two key halves at construction to set `halves_equal`; its result is only
+  the policy's input and is not secret-dependent control flow beyond that bit (an observer learning that the halves are equal
+  learns nothing a caller who built `K1 || K2` does not know). The masks `T_j` are wiped after each batch.
+* `sm3.rs` (2 sites): the rounds `j < 16` selector of `T`, FF and GG is a loop counter (public); the message
+  words are never branched on. The 68-word expanded message and the state are wiped.
+* `sm4.rs` (5 sites): the `decrypt` flag selects the round-key order (public); the `?` of the key length check; no branch on a
+  round key or a block octet. The S-box is a 256-entry table indexed by a secret octet: **every lookup scans all 256 entries and
+  selects by mask** (`crate::sbox::lookup8`), as `seed`, `camellia` and `aria` do, so no address depends on a secret.
+* `ripemd.rs` (14 sites): `f(i, ..)` is a `match` on the round function index `i` (a loop counter, public); `right` selects the line
+  (public); the buffering `if`s are on the public length. No table is indexed by data: the message-word order `R`/`RP` is a
+  constant permutation indexed by the step number.
+* `whirlpool.rs` (10 sites): the S-box is evaluated from three 16-entry mini-boxes by `lookup_small` (a masked scan of 16
+  entries), not from a 256-entry table indexed by the data; the matrix product `theta` uses `xtime` with a `wrapping_neg` mask and
+  indexes the product array `mul[...]` by `C[(j + 8 - k) % 8]`, the **public** matrix entry, never by a data octet. The remaining
+  sites are the buffering `if`s on the public length.
+
+What is not claimed: the compiler may turn a masked scan into an indexed load (the caveat of `sbox.rs`); nothing was measured.
+
+### SM2 (`sm2.rs`, 68 branch sites, 1 `ct::eq`)
+
+The sites are in four groups. (1) `?`, `ok_or` and length and range checks on **public** values: key, point, signature and ciphertext lengths, the identity length, coordinates below `p`, `r` and `s` in range (verification is
+variable time on public values). (2) Checks that reject a **secret** only in an event of probability about `2^-256` and that the standard says to answer by drawing another value: the nonce outside `[1, n - 1]`, `r = 0`,
+`r + k = n`, `s = 0`, a nonce whose `kG` is the point at infinity, and a key stream of all zeros in encryption and decryption (`2^-8 len`); an attacker who sees the refusal learns only that the draw was bad. (3) The private key range check
+in `SecretKey::from_bytes` (`d` in `[1, n - 2]`): it runs once, on the caller's key, and reveals only that a key is invalid. (4) The ciphertext check value `C3` is compared with `ct::eq` and nothing is returned on a mismatch; the
+layout switch is on public data. No branch is on a bit of `d`, of a nonce or of a shared point; the scalar multiplications are the engine's constant-time `mul`, the signing products are Montgomery operations on guarded limbs.

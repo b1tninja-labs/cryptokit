@@ -127,8 +127,10 @@ run because the mutations were foreseen. The subgroup defect of decision 2 was f
   DNSSEC algorithm 12 example of RFC 5933 runs end to end (`tests/gost_dnssec.rs`).
 * **The ASN.1 forms** of RFC 4491, RFC 5832 and RFC 9215.
 * **SM2, SM3, SM4**: `gm_search("SM3 hash")` found nothing and `gm_search("SM2 elliptic curve public key")` only unrelated
-  automotive documents; `gm_info` lists no GM/T or GB/T document (2026-12-19). Nothing is built; no constant or vector
-  from memory.
+  automotive documents; `gm_info` lists no GM/T or GB/T document (2026-12-19). **Round 13 built SM3, SM4, SM2 signature and SM2 encryption anyway**
+  (`src/sm3.rs`, `src/sm4.rs`, `src/sm2.rs`), the owner's rule being that the library implements what protocols use: the curve is the one of RFC 8998 section 3.2.1 (served), the
+  SM4-GCM and SM4-CCM vectors are RFC 8998 appendix A (served), and every other vector is an OpenSSL 3.5.6 oracle (`docs/sources.md`, round 13). The constants
+  of SM3 and SM4 were typed from memory and **verified entry by entry against the oracle**. The SM2 key exchange is not built.
 * Of the IKEv2 vectors of RFC 9385 appendix A only scenario 1, sub-scenario 1 (steps 1 to 37) was run in round 9; the rest of the appendix was not. The TLS 1.3 vectors of RFC 9367 appendix A were run (`tests/gost_tls13.rs`).
 * In the FIPS mode the refusal of `sign_with_nonce`, `verify`, VKO and KEG is read, not run: no key can be made once the mode
   is on, the switch is one way and the `fips_mode` test binary is shared, so only the Streebog, the key-import and the

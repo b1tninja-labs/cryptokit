@@ -1024,9 +1024,10 @@ fn gost_key_export_and_ctr_omac() {
     }
 }
 
-/// SM2, SM3 and SM4: no GM/T or GB/T text is served (`gm_search` found only unrelated documents on 2026-12-19).
+/// The SM2 key exchange (GB/T 32918.3). SM3, SM4, SM2 signature and encryption are built (round 13; `tests/sm.rs`, `tests/sm2.rs`, against an
+/// oracle); the key exchange has no served text (`gm_search` found only unrelated documents) and no oracle, since OpenSSL does not implement it.
 #[test]
-#[ignore = "no GM/T or GB/T text is served (docs/notes/gost.md)"]
+#[ignore = "the SM2 key exchange has no served text and no oracle (docs/notes/gost.md)"]
 fn sm2_sm3_sm4() {
     unreachable!("an open row");
 }

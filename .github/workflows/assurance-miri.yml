@@ -419,6 +419,18 @@ jobs:
               cargo +nightly miri test --all-features --test blake3 -- --exact pieces_and_seek
               cargo +nightly miri test --all-features --test crosscheck_ed -- --exact x25519_agrees_with_openssl_3_5_6
           # Round 9 tests that read the repository's files.
+          # Round 13 (2026-12-20): the new test targets. NOT TIMED under Miri (no nightly Miri on the machine that wrote them); the tests
+          # that interpret a million-octet hash, the 2000-key SM4 table and the 2^20-block XTS policy limit (a 16 MiB buffer) are skipped
+          # as certainly too slow, the rest are expected to take minutes. Unit tests of the new modules run in the `lib` shard.
+          - shard: tests-r13
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test xchacha
+              cargo +nightly miri test --all-features --test xts -- --skip equal_halves_and_long_units_are_policy_not_primitive
+              cargo +nightly miri test --all-features --test sm -- --skip matches_the_oracle_for_every_length_and_a_million --skip ecb_matches_the_oracle_over_2000_keys
+              cargo +nightly miri test --all-features --test sm2
+              cargo +nightly miri test --all-features --test ripemd -- --skip ripemd160_matches_the_oracle_for_every_length
+              cargo +nightly miri test --all-features --test whirlpool -- --skip matches_the_oracle_for_every_length
           - shard: files-r9-1
             miriflags: -Zmiri-strict-provenance -Zmiri-disable-isolation
             run: |

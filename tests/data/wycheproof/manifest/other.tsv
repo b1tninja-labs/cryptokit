@@ -31,7 +31,7 @@ aes_ff1_radix65536_test.json	excluded	the algorithm is not implemented
 aes_ff1_radix85_test.json	excluded	the algorithm is not implemented
 aes_gcm_siv_test.json	run	every case, tests/wycheproof_siv.rs::aes_gcm_siv; 202 cases computed
 aes_siv_cmac_test.json	run	every case, tests/wycheproof_siv.rs::aes_siv_cmac; 442 cases computed (deterministic form, no nonce string)
-aes_xts_test.json	excluded	AES-XTS is not built: SP 800-38E only approves IEEE Std 1619-2007 and does not state the algorithm, and no served source states it (docs/notes/modes-aead.md)
+aes_xts_test.json	excluded	file not vendored (UPSTREAM.tsv); AES-XTS is built since round 13 and tested against an OpenSSL oracle (tests/xts.rs, docs/sources.md)
 aria_cbc_pkcs5_test.json	excluded	the algorithm is not implemented
 aria_ccm_test.json	excluded	the algorithm is not implemented
 aria_cmac_test.json	excluded	the algorithm is not implemented
@@ -130,9 +130,9 @@ siphash_2_4_test.json	excluded	the algorithm is not implemented
 siphash_4_8_test.json	excluded	the algorithm is not implemented
 siphashx_2_4_test.json	excluded	the algorithm is not implemented
 siphashx_4_8_test.json	excluded	the algorithm is not implemented
-sm4_ccm_test.json	excluded	the algorithm is not implemented
-sm4_gcm_test.json	excluded	the algorithm is not implemented
+sm4_ccm_test.json	excluded	file not vendored (UPSTREAM.tsv); SM4 is built since round 13: RFC 8998 appendix A and an OpenSSL oracle (tests/sm.rs)
+sm4_gcm_test.json	excluded	file not vendored (UPSTREAM.tsv); SM4 is built since round 13: RFC 8998 appendix A and an OpenSSL oracle (tests/sm.rs)
 vmac_128_test.json	excluded	the algorithm is not implemented
 vmac_64_test.json	excluded	the algorithm is not implemented
-xchacha20_poly1305_secretstream_test.json	excluded	XChaCha20 is not implemented
-xchacha20_poly1305_test.json	excluded	XChaCha20 is not implemented
+xchacha20_poly1305_secretstream_test.json	excluded	file not vendored (UPSTREAM.tsv); XChaCha20-Poly1305 is built since round 13 and tested against an OpenSSL-derived oracle (tests/xchacha.rs); the secretstream construction is libsodium's and is not built
+xchacha20_poly1305_test.json	excluded	file not vendored (UPSTREAM.tsv); XChaCha20-Poly1305 is built since round 13 and tested against an OpenSSL-derived oracle (tests/xchacha.rs); the secretstream construction is libsodium's and is not built

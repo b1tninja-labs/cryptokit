@@ -396,3 +396,9 @@ blocks every service listed there, the new ones included.
 | HKDF-Expand with a PRK under HashLen | refused in the mode (`fips::restrict`), as before the move of the primitive's check into the policy | RFC 5869 2.3; no SP 800-56C or SP 800-108 text that was read states a floor, so this is a conservative reading |
 
 `selftest::TESTS` is 52 in a `full` build (was 50). Mutation checks of the two CASTs are in `docs/notes/round12-kdf-rc4.md`.
+
+## Round 13 algorithms
+
+None of the algorithms added in round 13 has a known-answer self-test, because none is approved. `Policy::FIPS` and `fips-mode` refuse XChaCha20-Poly1305, SM2, SM3, SM4, RIPEMD (all widths) and
+Whirlpool (constructors return `Error::Fips`, the infallible functions panic through `fips::forbid`). AES-XTS is approved (SP 800-38E) and inherits the AES self-test; in the mode
+`Xts::aes` also refuses equal key halves, as FIPS 140-3 IG C.I requires. `selftest::TESTS` is unchanged.

@@ -549,3 +549,15 @@ the same core (the class of attack that has been shown for table-driven AES). Th
 legacy, refused by `fips-mode` and `Policy::FIPS`, and meant for protocols that cannot avoid it (NTLM, RDP Standard Security,
 Kerberos RC4-HMAC). The state is held in a `ct::Secret` and wiped on drop. The key length is public. A constant-time RC4 would scan
 all 256 entries per access (about 256 times slower); it is not built.
+
+## Round 13: SM4, Whirlpool, XTS, SM2 (2026-12-20)
+
+No timing harness result is claimed for any of these; the table below is the design, and `tests/secret_flow.rs` pins the count of branches and `ct::eq` per file.
+
+| Primitive | Table or secret-dependent operation | Treatment |
+|---|---|---|
+| SM4 | the 256-octet S-box, indexed by key- and data-dependent octets | `crate::sbox::lookup8`: a masked scan of all 256 entries per lookup (about 256 times slower than a direct index; the key schedule uses the same lookup) |
+| Whirlpool | the 8-bit S-box | **no 256-entry table exists**: the box is evaluated from the three 16-entry mini-boxes `E`, `E^-1`, `R`, each read through `lookup_small` (a masked scan of 16 entries); the diffusion is `xtime` (a mask, polynomial 0x11d) |
+| SM3, RIPEMD, XChaCha20 (HChaCha20) | none: 32-bit add, rotate, XOR and boolean functions | no secret-dependent branch or index |
+| AES-XTS | the tweak doubling by alpha | a mask (`0x87 & -(msb)`), not a branch; the cipher is AES (see the AES entry); the data-unit length is public; the stealing branch depends on the length only |
+| SM2 | scalar multiplication by `d` or the nonce; `(1 + d)^-1` | the `weier` engine's fixed-window constant-time `mul`; Montgomery products on guarded limbs; `1 + d` has no zero (checked when the key is made, in constant time on the limbs). Verification and `s G + t P` are variable time on public values. The check value `C3` is compared by `ct::eq` |
