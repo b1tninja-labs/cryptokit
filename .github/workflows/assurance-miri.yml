@@ -4,13 +4,14 @@ name: assurance-miri
 # this runs the tests that finish under it and names what it leaves out. A Miri diagnostic or a test failure fails
 # the job.
 #
-# The lists were measured (nightly of 2026-12-12, 2026-12-18 and 2026-12-19, on a 32-core machine shared with other builds,
-# one process per test): `cargo miri test --all-features -- --list` names 1294 tests (308 in the library, 986 in the test
-# targets) besides the two doctests. 54 of them carry an `ignore` under Miri of their own (timing smoke tests, a process
-# start, lattice and public-key work, the slowest SLH-DSA and scrypt vectors); 706 run in the jobs below with the mldsa
-# doctest, and 534 are left out. The counts of 2026-12-18 (712 tests, 402 run, 272 left out) were stale when they were
-# written: the tree that carried them already listed 982 tests, because the library and the test targets added by the
-# commits of that day had not been recounted. The 1294 are a recount of the whole tree.
+# The lists were measured (nightly of 2026-12-12, on a 32-core machine shared with other builds, one process per test):
+# `cargo miri test --all-features -- --list` names 1733 tests (392 in the library, 1312 in the test targets, 29 doctests).
+# 172 of the 1704 tests carry an `ignore` under Miri of their own (all of the fuzz_*, most of the crosscheck_*, the timing
+# and timing_new tests, the slowest SLH-DSA, scrypt and GOST vectors, and others); 891 run in the jobs below, 641 are left out,
+# and of the doctests 28 run and the slhdsa one is left out. The counts of 1294 tests (706 run, 534 left out) of the pass
+# before were stale: the tree already listed more tests than that, because the targets added by rounds 9 to 11 had not been
+# counted. The 1733 are a recount of the whole tree by `--list`, and every name in a command below was checked against that
+# list (an `--exact` or `--skip` name that is not in it would make the job run nothing, or too much).
 #   - A first pass allowed 7 minutes per integration test and about 30 per library unit test, with 26 or more
 #     processes at once. A second gave 10 minutes, with 10 to 12 at once, to 117 of those it dropped and added
 #     15 of them.
@@ -52,6 +53,36 @@ name: assurance-miri
 #       now skips them: rsa::keygen two, slhdsa::tests two, streebog::tests two). The slhdsa doctest ran for an hour without
 #       finishing and is left out: the doctest run is `--doc -- mldsa`. The failures of isolation in wycheproof_rsa, wycheproof_siv
 #       and slhdsa were rerun with -Zmiri-disable-isolation and exceeded the limit as well.
+#   - A sixth pass (2026-12-19, 16 at once, then 12 and 8 at once, with other builds running, so the times are of a loaded
+#     machine and pessimistic, 15 minutes of wall time per test, one process per test, MIRIFLAGS as in the shard that runs the
+#     test) timed the 133 tests that rounds 10 and 11 added and that do not ignore themselves, and the 274 of round 9 that no
+#     pass had timed (binary_curves, ec_curves, ec_x448, fips_curves, the hybrid and composite targets, the GOST targets,
+#     kerberos_camellia, dh, dsa, and the Wycheproof files of the new curves, DSA, KDFs and modes):
+#       ignored under Miri by the tests themselves, so nothing to run: 120 of the new ones (fuzz_* 71, crosscheck_* 35,
+#       timing_new 12, one library test, one ascon test).
+#       passed, and are in: rounds 10 and 11, 97 tests: round10_open 19 of 20, umac 6 of 9, ascon 6, blake3 5 of 6, xaes 2
+#       of 4, round10_fips 1, feature_matrix 4 and crosscheck_ed x25519 (these read files), the 27 new doctests (12 to 31
+#       seconds each; the mldsa one ran before) and 26 library tests (tests-r10, files, files-slow-2, lib-slow-6 and lib-slow-7; the others of the 26 run in `lib`).
+#       Round 9, 74 tests in tests-r9-1 to tests-r9-5 and files-r9-1 (about 50 minutes of CPU each, the longest test
+#       840 seconds).
+#       exceeded 15 minutes, and are left out: the library tests dsa::tests::a_faulty_signature_is_not_released, the same
+#       for bp320r1, bp384r1, bp512r1, p384, p521, the eight binary curves and ed448, and ascon::tests::hash_and_xofs_equal_the_bit_string_transcription
+#       (16, now skipped by `lib`); crosscheck_sym (all 6), crosscheck_ed (3 of 4), fips_mode (the 3 new ones, 35 in all),
+#       umac 3 (the 4418 appendix rows and umac_128_starts_with_umac_96), xaes 2 (the 10_000 and 1_000_000 accumulated tests),
+#       round10_open 1 (a_hostile_iteration_count_is_refused), blake3 oracle_table_all_modes_and_lengths and the one non-ignored
+#       timing_new test. Round 9: 83 timed out (binary_curves 20, dh 8 of 10, dsa 7 of 13, wycheproof_dsa 8, wycheproof_brainpool 7,
+#       gostsym 6 of 10, kerberos_camellia 4 of 7, gost_tls13 4 of 5, and others); 117 of round 9 were NOT timed (they fail under
+#       isolation, the rerun with it off was stopped after 20 binary_curves and 7 brainpool tests, all of which timed out):
+#       binary_curves 37 of 65, ec_curves 47 of 48, wycheproof_brainpool 15, wycheproof_p224 16, wycheproof_modes 2. A test that
+#       passed under isolation was not run again with it off.
+#       Wall times above 600 seconds (a few tests of composite, dsa, ec_x448, gost28147, hybrid and hybrid_fips, and the tests of
+#       lib-slow-6 and lib-slow-7) are probably pessimistic by a factor of 2 to 3; a quiet machine was not tried.
+#   - Other targets: miri-bigendian (`--target s390x-unknown-linux-gnu`) and miri-32bit (`--target i686-unknown-linux-gnu`) run a
+#     subset of 46 tests (hashes, AES, GCM, ChaCha20-Poly1305, SHA-3, X25519 and Ed25519), about 30 minutes each, no failure.
+#     Miri interprets those targets, so no toolchain is installed besides the sysroot that `cargo miri setup --target` builds
+#     (3 minutes). `-Zmiri-many-seeds` is not used: it varies the scheduler and the allocator, and the library has no thread, no
+#     atomic ordering under test and no unsafe code (the only atomics are the flags of the FIPS mode, which the
+#     `fips_mode` tests alone exercise, and those are left out as too slow).
 #   - Job lengths are the sum of the per-test CPU times; no job added in the fourth pass is expected to run longer
 #     than about 70 minutes on a runner twice as slow as that machine (lib-slow-4 31 minutes of CPU, lib-slow-5 34,
 #     tests-slow-5 8, files-slow-2 12). The length of `lib`, `files` and the older jobs was not remeasured.
@@ -85,8 +116,8 @@ jobs:
           - shard: lib
             miriflags: -Zmiri-strict-provenance
             run: |
-              cargo +nightly miri test --all-features --lib -- --exact --skip ed25519::tests::the_base_point_has_order_l --skip ed25519::tests::verification_is_cofactored --skip ed25519::tests::multiplication_agrees_with_repeated_addition --skip ed25519::tests::signing_performs_the_same_operations_for_every_secret --skip ed25519::tests::dropping_the_key_and_signing_wipe_their_secrets --skip ed448::tests::the_base_point_has_order_l --skip ed448::tests::multiplication_agrees_with_repeated_addition --skip ed448::tests::the_addition_is_complete_and_the_group_laws_hold --skip ed448::tests::the_torsion_group_is_cyclic_of_order_4 --skip ed448::tests::verification_is_cofactored --skip ed448::tests::every_point_of_small_order_is_refused_as_a_key --skip ed448::tests::an_r_with_a_component_of_small_order_verifies --skip ed448::tests::a_key_of_mixed_order_is_accepted --skip ed448::tests::decoding_agrees_with_the_curve_equation --skip ed448::tests::signing_performs_the_same_operations_for_every_secret --skip ed448::tests::dropping_the_key_and_signing_wipe_their_secrets --skip ecdsa::p256::tests::secret_scalar_operations_perform_the_same_operations_for_every_secret --skip ecdsa::p384::tests::secret_scalar_operations_perform_the_same_operations_for_every_secret --skip ecdsa::p521::tests::deterministic_signing_wipes_key_nonce_and_inverse --skip ecdsa::p521::tests::ecdh_wipes_the_scalar_copy_and_the_shared_point --skip ecdsa::p521::tests::secret_scalar_operations_perform_the_same_operations_for_every_secret --skip ecdsa::p521::tests::signing_with_a_nonce_wipes_the_nonce_and_its_inverse --skip lms::tests::generate_allocates_the_level_seeds_once --skip ffdhe::tests::secret_exponentiation_performs_the_same_operations_for_every_exponent_and_peer --skip mldsa::tests::decompose_matches_the_definition_for_every_input --skip mldsa::tests::every_attempt_of_the_signing_loop_performs_the_same_operations_for_every_secret --skip mldsa::tests::power2round_matches_the_definition_for_every_input --skip mldsa::tests::reductions_stay_in_range --skip mldsa::tests::the_recorder_sees_data_dependent_work_when_there_is_some --skip mlkem::tests::decapsulation_performs_the_same_operations_for_valid_and_corrupted_ciphertexts --skip rsa::tests::decryption_wipes_the_decrypted_block --skip rsa::tests::the_private_operation_performs_the_same_operations_for_every_block --skip xmss::tests::a_crash_loses_the_unused_window_and_never_repeats_an_index --skip xmss::tests::a_failing_or_backwards_store_yields_no_signature --skip xmss::tests::a_leaf_matches_the_tree_a_signature_commits_to --skip xmss::tests::a_store_that_repeats_an_index_is_refused --skip xmss::tests::every_family_signs_and_verifies_xmss_and_xmss_mt_at_small_heights --skip xmss::tests::r_is_the_prf_of_the_index_under_sk_prf --skip xmss::tests::refusals_and_redaction --skip xmss::tests::signatures_cross_tree_boundaries_and_indices_beyond_32_bits --skip xmss::tests::signing_is_deterministic_for_an_index_and_needs_no_randomness --skip xmss::tests::the_index_split_of_xmss_mt_is_exercised_at_every_layer --skip xmss::tests::the_store_is_asked_before_signing_and_in_batches --skip dh::tests::secret_exponentiation_performs_the_same_operations_for_every_exponent_and_peer --skip dh::tests::the_exponent_and_every_intermediate_are_wiped --skip dsa::tests::signing_performs_the_same_operations_for_every_secret --skip dsa::tests::signing_wipes_the_nonce_the_key_and_every_intermediate --skip bignum::tests::miller_rabin_separates_primes_from_composites --skip rsa::keygen::tests::a_second_prime_close_to_the_first_is_refused --skip rsa::keygen::tests::miller_rabin_accepts_primes_and_refuses_composites --skip slhdsa::tests::wiped_secrets_are_zero_when_the_guard_drops --skip slhdsa::tests::wots_xmss_hypertree_and_fors_lead_back_to_their_public_keys --skip streebog::tests::update_in_pieces_equals_one_update --skip streebog::tests::finalize_reset_wipes_the_hasher_in_place
-              cargo +nightly miri test --all-features --doc -- mldsa
+              cargo +nightly miri test --all-features --lib -- --exact --skip ed25519::tests::the_base_point_has_order_l --skip ed25519::tests::verification_is_cofactored --skip ed25519::tests::multiplication_agrees_with_repeated_addition --skip ed25519::tests::signing_performs_the_same_operations_for_every_secret --skip ed25519::tests::dropping_the_key_and_signing_wipe_their_secrets --skip ed448::tests::the_base_point_has_order_l --skip ed448::tests::multiplication_agrees_with_repeated_addition --skip ed448::tests::the_addition_is_complete_and_the_group_laws_hold --skip ed448::tests::the_torsion_group_is_cyclic_of_order_4 --skip ed448::tests::verification_is_cofactored --skip ed448::tests::every_point_of_small_order_is_refused_as_a_key --skip ed448::tests::an_r_with_a_component_of_small_order_verifies --skip ed448::tests::a_key_of_mixed_order_is_accepted --skip ed448::tests::decoding_agrees_with_the_curve_equation --skip ed448::tests::signing_performs_the_same_operations_for_every_secret --skip ed448::tests::dropping_the_key_and_signing_wipe_their_secrets --skip ecdsa::p256::tests::secret_scalar_operations_perform_the_same_operations_for_every_secret --skip ecdsa::p384::tests::secret_scalar_operations_perform_the_same_operations_for_every_secret --skip ecdsa::p521::tests::deterministic_signing_wipes_key_nonce_and_inverse --skip ecdsa::p521::tests::ecdh_wipes_the_scalar_copy_and_the_shared_point --skip ecdsa::p521::tests::secret_scalar_operations_perform_the_same_operations_for_every_secret --skip ecdsa::p521::tests::signing_with_a_nonce_wipes_the_nonce_and_its_inverse --skip lms::tests::generate_allocates_the_level_seeds_once --skip ffdhe::tests::secret_exponentiation_performs_the_same_operations_for_every_exponent_and_peer --skip mldsa::tests::decompose_matches_the_definition_for_every_input --skip mldsa::tests::every_attempt_of_the_signing_loop_performs_the_same_operations_for_every_secret --skip mldsa::tests::power2round_matches_the_definition_for_every_input --skip mldsa::tests::reductions_stay_in_range --skip mldsa::tests::the_recorder_sees_data_dependent_work_when_there_is_some --skip mlkem::tests::decapsulation_performs_the_same_operations_for_valid_and_corrupted_ciphertexts --skip rsa::tests::decryption_wipes_the_decrypted_block --skip rsa::tests::the_private_operation_performs_the_same_operations_for_every_block --skip xmss::tests::a_crash_loses_the_unused_window_and_never_repeats_an_index --skip xmss::tests::a_failing_or_backwards_store_yields_no_signature --skip xmss::tests::a_leaf_matches_the_tree_a_signature_commits_to --skip xmss::tests::a_store_that_repeats_an_index_is_refused --skip xmss::tests::every_family_signs_and_verifies_xmss_and_xmss_mt_at_small_heights --skip xmss::tests::r_is_the_prf_of_the_index_under_sk_prf --skip xmss::tests::refusals_and_redaction --skip xmss::tests::signatures_cross_tree_boundaries_and_indices_beyond_32_bits --skip xmss::tests::signing_is_deterministic_for_an_index_and_needs_no_randomness --skip xmss::tests::the_index_split_of_xmss_mt_is_exercised_at_every_layer --skip xmss::tests::the_store_is_asked_before_signing_and_in_batches --skip dh::tests::secret_exponentiation_performs_the_same_operations_for_every_exponent_and_peer --skip dh::tests::the_exponent_and_every_intermediate_are_wiped --skip dsa::tests::signing_performs_the_same_operations_for_every_secret --skip dsa::tests::signing_wipes_the_nonce_the_key_and_every_intermediate --skip bignum::tests::miller_rabin_separates_primes_from_composites --skip rsa::keygen::tests::a_second_prime_close_to_the_first_is_refused --skip rsa::keygen::tests::miller_rabin_accepts_primes_and_refuses_composites --skip slhdsa::tests::wiped_secrets_are_zero_when_the_guard_drops --skip slhdsa::tests::wots_xmss_hypertree_and_fors_lead_back_to_their_public_keys --skip streebog::tests::update_in_pieces_equals_one_update --skip streebog::tests::finalize_reset_wipes_the_hasher_in_place --skip ascon::tests::hash_and_xofs_equal_the_bit_string_transcription --skip dsa::tests::a_faulty_signature_is_not_released --skip ecdsa::bp224r1::tests::a_faulty_signature_is_not_released --skip ecdsa::bp256r1::tests::a_faulty_signature_is_not_released --skip ecdsa::bp320r1::tests::a_faulty_signature_is_not_released --skip ecdsa::bp384r1::tests::a_faulty_signature_is_not_released --skip ecdsa::bp512r1::tests::a_faulty_signature_is_not_released --skip ecdsa::p192::tests::a_faulty_signature_is_not_released --skip ecdsa::p224::tests::a_faulty_signature_is_not_released --skip ecdsa::p256::tests::a_faulty_signature_is_not_released --skip ecdsa::p384::tests::a_faulty_signature_is_not_released --skip ecdsa::p521::tests::a_faulty_signature_is_not_released --skip ecdsa::secp256k1::tests::a_faulty_signature_is_not_released --skip ecdsa_binary::sectb233::tests::a_faulty_signature_is_not_released --skip ecdsa_binary::sectb283::tests::a_faulty_signature_is_not_released --skip ecdsa_binary::sectb409::tests::a_faulty_signature_is_not_released --skip ecdsa_binary::sectb571::tests::a_faulty_signature_is_not_released --skip ecdsa_binary::sectk233::tests::a_faulty_signature_is_not_released --skip ecdsa_binary::sectk283::tests::a_faulty_signature_is_not_released --skip ecdsa_binary::sectk409::tests::a_faulty_signature_is_not_released --skip ecdsa_binary::sectk571::tests::a_faulty_signature_is_not_released --skip ed25519::tests::a_faulty_signature_is_not_released --skip ed448::tests::a_faulty_signature_is_not_released --skip streebog::tests::finish_wipes_its_copies_of_the_state
+              cargo +nightly miri test --all-features --doc -- --skip slhdsa
           - shard: lib-slow-1
             miriflags: -Zmiri-strict-provenance
             run: |
@@ -275,6 +306,79 @@ jobs:
               cargo +nightly miri test --all-features --test siv -- --exact aead_view_and_policy
               cargo +nightly miri test --all-features --test slhdsa -- --exact the_wrong_randomness_length_is_refused
               cargo +nightly miri test --all-features --test sp80056c -- --exact one_step_hash_oracle one_step_kmac_is_kmac_of_the_blocks
+          # Library tests of rounds 10 and 11 that finish under Miri but take 6 to 12 minutes, measured 2026-12-19: the faulty
+          # signature checks of seven curves and Ed25519, and one Streebog wipe test.
+          - shard: lib-slow-6
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --lib -- --exact ecdsa::bp224r1::tests::a_faulty_signature_is_not_released ecdsa::bp256r1::tests::a_faulty_signature_is_not_released ecdsa::p192::tests::a_faulty_signature_is_not_released streebog::tests::finish_wipes_its_copies_of_the_state
+          - shard: lib-slow-7
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --lib -- --exact ecdsa::p224::tests::a_faulty_signature_is_not_released ecdsa::p256::tests::a_faulty_signature_is_not_released ecdsa::secp256k1::tests::a_faulty_signature_is_not_released ed25519::tests::a_faulty_signature_is_not_released
+          # Tests added in rounds 10 and 11 that finish under Miri (about 50 minutes of CPU, measured 2026-12-19). A command
+          # with `--skip` picks up a new test of its target by itself.
+          - shard: tests-r10
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test round10_open -- --exact --skip untrusted_kdf_parameters::a_hostile_iteration_count_is_refused
+              cargo +nightly miri test --all-features --test round10_fips
+              cargo +nightly miri test --all-features --test umac -- --exact --skip rfc_4418_appendix_row_32_mebibytes_reaches_the_128_bit_poly --skip rfc_4418_appendix_rows_up_to_a_megabyte --skip umac_128_starts_with_umac_96
+              cargo +nightly miri test --all-features --test ascon
+              cargo +nightly miri test --all-features --test xaes -- --exact --skip accumulated_randomized_test_10_000 --skip accumulated_randomized_test_1_000_000
+              cargo +nightly miri test --all-features --test blake3 -- --exact --skip oracle_table_all_modes_and_lengths --skip pieces_and_seek
+          # Tests of round 9 (the curves, GOST, the hybrids and the composites) that finish under Miri, timed for the first time on
+          # 2026-12-19; 40 to 50 minutes of CPU each (the times are of a loaded machine).
+          - shard: tests-r9-1
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test composite -- --exact a_key_of_one_scheme_does_not_verify_for_the_other_lengths
+              cargo +nightly miri test --all-features --test dh -- --exact policy_wrappers
+              cargo +nightly miri test --all-features --test hybrid -- --exact ssh_nist_methods_hash_with_sha256_and_sha384 tls_input_checks
+              cargo +nightly miri test --all-features --test hybrid_fips -- --exact the_ssh_combiner_is_refused
+          - shard: tests-r9-2
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test composite -- --exact a_valid_signature_over_a_short_digest_is_refused_on_verify
+              cargo +nightly miri test --all-features --test ec_x448 -- --exact rfc7748_5_2_single_vectors small_order_inputs_are_refused_including_their_non_canonical_forms
+              cargo +nightly miri test --all-features --test gost28147 -- --exact rfc_9189_a2_2_keg_28147_and_kexp
+              cargo +nightly miri test --all-features --test hybrid -- --exact tls_groups_have_the_rfc_10024_code_points_names_and_sizes
+          - shard: tests-r9-3
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test dsa -- --exact keys_are_checked nonces_are_range_checked
+              cargo +nightly miri test --all-features --test ec_x448 -- --exact rfc7748_6_2_diffie_hellman
+              cargo +nightly miri test --all-features --test gost28147 -- --exact rfc_9189_a2_1_records
+              cargo +nightly miri test --all-features --test gost341194 -- --exact streaming_equals_one_shot_around_the_block_boundary
+              cargo +nightly miri test --all-features --test gostsym -- --exact rfc_8645_a2_1_ctr_acpkm_aes_256
+              cargo +nightly miri test --all-features --test hybrid_fips -- --exact openpgp_composites_are_refused
+          - shard: tests-r9-4
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test composite -- --exact composite_policy
+              cargo +nightly miri test --all-features --test dsa -- --exact policy_wrappers raw_and_der_forms
+              cargo +nightly miri test --all-features --test ec_x448 -- --exact clamping_ignores_the_forced_bits
+              cargo +nightly miri test --all-features --test gost28147 -- --exact cryptopro_diversify_checks_its_input_and_is_deterministic key_wrap_round_trips_and_detects_tampering
+              cargo +nightly miri test --all-features --test gost_dnssec -- --exact rfc_5933_rrsig_verifies_and_a_new_signature_does_too
+              cargo +nightly miri test --all-features --test hybrid -- --exact ssh_accepts_compressed_points_and_checks_lengths_first ssh_methods_are_named_as_in_rfc_10042 x25519mlkem768_puts_mlkem_first_in_the_shares_and_the_secret
+              cargo +nightly miri test --all-features --test kerberos_camellia -- --exact rfc_6803_key_derivation_usage_2 the_prf_is_cmac_under_the_prf_key
+          - shard: tests-r9-5
+            miriflags: -Zmiri-strict-provenance
+            run: |
+              cargo +nightly miri test --all-features --test binary_curves -- --exact sectb233::der_signatures_are_strict sectb283::der_signatures_are_strict sectb409::der_signatures_are_strict sectb571::der_signatures_are_strict sectk233::der_signatures_are_strict sectk283::der_signatures_are_strict sectk409::der_signatures_are_strict sectk571::der_signatures_are_strict
+              cargo +nightly miri test --all-features --test composite -- --exact ids_and_lengths_are_those_of_tables_6_and_7
+              cargo +nightly miri test --all-features --test dh -- --exact private_keys_follow_sp_800_56a
+              cargo +nightly miri test --all-features --test dsa -- --exact a_zero_length_hmac_is_refused parameters_are_checked
+              cargo +nightly miri test --all-features --test ec_curves -- --exact secp256k1_generator_reproduces_the_rfc_9591_appendix_e_5_points
+              cargo +nightly miri test --all-features --test ec_x448 -- --exact keys_and_secrets_are_redacted_from_debug the_policy_wrapper_refuses_when_the_algorithm_is_off
+              cargo +nightly miri test --all-features --test fips_curves -- --exact policy_fips_agrees_with_the_mode secp256k1_and_the_binary_curves_are_refused_everywhere the_brainpool_curves_are_refused_everywhere x448_is_refused_like_x25519
+              cargo +nightly miri test --all-features --test gost28147 -- --exact ecb_round_trips_and_every_set_differs imit_is_streamable_prefix_stable_and_refuses_the_empty_message magma_is_gost_28147_with_param_z_and_big_endian_integers
+              cargo +nightly miri test --all-features --test gost341194 -- --exact rfc_5831_section_7_3_1 rfc_5831_section_7_3_1_cipher_steps rfc_5831_section_7_3_2
+              cargo +nightly miri test --all-features --test gost_dnssec -- --exact rfc_5933_dnskey rfc_5933_ds_digest_type_3
+              cargo +nightly miri test --all-features --test gost_tls13 -- --exact rfc_9367_table_1_constants
+              cargo +nightly miri test --all-features --test gostsym -- --exact ctr_acpkm_argument_checks ktree_checks_its_arguments rfc_8645_a2_2_omac_acpkm_master_aes_256
+              cargo +nightly miri test --all-features --test hybrid -- --exact nothing_secret_reaches_debug openpgp_combiner_is_sha3_256_over_the_rfc_9980_layout ssh_mlkem768x25519_is_laid_out_and_hashed_as_rfc_10042_says ssh_policy tls_policy
+              cargo +nightly miri test --all-features --test kerberos_camellia -- --exact argument_checks_and_prf
           # Tests written for mutation-run survivors; five of them are too slow here.
           - shard: mutants
             miriflags: -Zmiri-strict-provenance
@@ -287,6 +391,7 @@ jobs:
             miriflags: -Zmiri-strict-provenance -Zmiri-disable-isolation
             run: |
               cargo +nightly miri test --all-features --test api_paths
+              cargo +nightly miri test --all-features --test feature_matrix
               cargo +nightly miri test --all-features --test mldsa -- --exact the_constant_time_evidence_and_its_review_rows_exist
               cargo +nightly miri test --all-features --test mlkem -- --exact wycheproof_semi_expanded_decapsulation_keys
               cargo +nightly miri test --all-features --test noleak -- --exact the_drop_check_rejects_a_drop_that_does_not_wipe
@@ -305,12 +410,25 @@ jobs:
             run: |
               cargo +nightly miri test --all-features --test wycheproof_cipher -- --exact aes_cbc_pkcs5 aes_gcm aes_gmac
               cargo +nightly miri test --all-features --test public_key -- --exact ecdh
-          # Slow tests that read the repository's files, measured 2026-12-18.
+          # Slow tests that read the repository's files, measured 2026-12-18 and 2026-12-19.
           - shard: files-slow-2
             miriflags: -Zmiri-strict-provenance -Zmiri-disable-isolation
             run: |
               cargo +nightly miri test --all-features --test pq -- --exact mlkem
               cargo +nightly miri test --all-features --test wycheproof_hmac_hkdf -- --exact hmac
+              cargo +nightly miri test --all-features --test blake3 -- --exact pieces_and_seek
+              cargo +nightly miri test --all-features --test crosscheck_ed -- --exact x25519_agrees_with_openssl_3_5_6
+          # Round 9 tests that read the repository's files.
+          - shard: files-r9-1
+            miriflags: -Zmiri-strict-provenance -Zmiri-disable-isolation
+            run: |
+              cargo +nightly miri test --all-features --test composite_rfc9980 -- --exact rfc9980_detached_signatures_verify
+              cargo +nightly miri test --all-features --test fips_curves -- --exact p192_may_only_verify
+              cargo +nightly miri test --all-features --test hybrid_rfc9980 -- --exact a_corrupted_rfc9980_ciphertext_gives_a_kek_that_does_not_unwrap rfc9980_samples_decapsulate_to_the_rfc_intermediate_values
+              cargo +nightly miri test --all-features --test wycheproof_dsa -- --exact every_run_file_of_the_manifest_has_a_test
+              cargo +nightly miri test --all-features --test wycheproof_kdf -- --exact kmac128_no_customization_kmac256_no_customization
+              cargo +nightly miri test --all-features --test wycheproof_p192 -- --exact every_run_file_of_the_manifest_has_a_test
+              cargo +nightly miri test --all-features --test wycheproof_x448 -- --exact every_run_file_of_the_manifest_has_a_test
     env:
       MIRIFLAGS: ${{ matrix.miriflags }}
     steps:
@@ -324,3 +442,53 @@ jobs:
       - run: cargo +nightly miri setup
       - name: ${{ matrix.shard }}
         run: ${{ matrix.run }}
+
+  # A big-endian target: Miri interprets s390x code, so the runner needs no cross toolchain. The subset is hashes, AES, GCM,
+  # ChaCha20-Poly1305, SHA-3, X25519 and Ed25519 vectors and unit tests, about 30 minutes in all (measured 2026-12-19, loaded machine).
+  # The crate has no `unsafe` and no native-endian conversion (`from_ne_bytes`, a cast through a byte pointer), so this checks
+  # that no result depends on the byte order of the machine; all 46 tests passed on the first run.
+  miri-bigendian:
+    name: miri (big-endian, s390x)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      MIRIFLAGS: -Zmiri-strict-provenance
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+      - run: rustc +nightly --version
+      - run: cargo +nightly miri setup --target s390x-unknown-linux-gnu
+      - name: subset on s390x-unknown-linux-gnu
+        run: |
+          cargo +nightly miri test --target s390x-unknown-linux-gnu --all-features --test aes --test gcm --test chacha
+          cargo +nightly miri test --target s390x-unknown-linux-gnu --all-features --test hash -- --exact blake2 hkdf hmac md5 sha512_t
+          cargo +nightly miri test --target s390x-unknown-linux-gnu --all-features --test second_reader -- --exact reference_hashes_match_published_abc
+          cargo +nightly miri test --target s390x-unknown-linux-gnu --all-features --test ec_x25519 -- --exact rfc7748_5_2_single_vectors rfc7748_6_1_diffie_hellman
+          cargo +nightly miri test --target s390x-unknown-linux-gnu --all-features --test eddsa_variants -- --exact ed25519ph_vector_of_rfc_8032_section_7_3
+          cargo +nightly miri test --target s390x-unknown-linux-gnu --all-features --lib -- --exact sha3::tests::finalize_xof_with_wipes_after_the_closure sha3::tests::the_in_place_finishers_wipe_the_state sha3::tests::rho_offsets_are_table_2 sha3::tests::round_constants_are_the_standards_generator sha3::tests::wipe_clears_the_state sha2::tests::sha512_t_ivs_match_the_generation_function sha2::tests::finalize_reset_wipes_the_hasher_in_place aes::tests::sbox_matches_fips_197_table_4 aes::tests::pack_unpack_round_trip_and_plane_layout gcm::tests::clmul_matches_shift_and_xor chacha::tests::the_four_block_path_wipes_its_states x25519::tests::the_inversion_and_the_product_are_wiped ed25519::tests::constants_match_their_definitions ed25519::tests::wide_reduction_matches_the_big_integer_one ed25519::tests::every_point_of_small_order_is_refused_as_a_key ed25519::tests::decoding_agrees_with_the_curve_equation
+
+  # A 32-bit target (32-bit usize and pointers), the same subset, about 30 minutes (measured 2026-12-19): checks that nothing
+  # assumes a 64-bit usize. All 46 tests passed on the first run.
+  miri-32bit:
+    name: miri (32-bit, i686)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      MIRIFLAGS: -Zmiri-strict-provenance
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+      - run: rustc +nightly --version
+      - run: cargo +nightly miri setup --target i686-unknown-linux-gnu
+      - name: subset on i686-unknown-linux-gnu
+        run: |
+          cargo +nightly miri test --target i686-unknown-linux-gnu --all-features --test aes --test gcm --test chacha
+          cargo +nightly miri test --target i686-unknown-linux-gnu --all-features --test hash -- --exact blake2 hkdf hmac md5 sha512_t
+          cargo +nightly miri test --target i686-unknown-linux-gnu --all-features --test second_reader -- --exact reference_hashes_match_published_abc
+          cargo +nightly miri test --target i686-unknown-linux-gnu --all-features --test ec_x25519 -- --exact rfc7748_5_2_single_vectors rfc7748_6_1_diffie_hellman
+          cargo +nightly miri test --target i686-unknown-linux-gnu --all-features --test eddsa_variants -- --exact ed25519ph_vector_of_rfc_8032_section_7_3
+          cargo +nightly miri test --target i686-unknown-linux-gnu --all-features --lib -- --exact sha3::tests::finalize_xof_with_wipes_after_the_closure sha3::tests::the_in_place_finishers_wipe_the_state sha3::tests::rho_offsets_are_table_2 sha3::tests::round_constants_are_the_standards_generator sha3::tests::wipe_clears_the_state sha2::tests::sha512_t_ivs_match_the_generation_function sha2::tests::finalize_reset_wipes_the_hasher_in_place aes::tests::sbox_matches_fips_197_table_4 aes::tests::pack_unpack_round_trip_and_plane_layout gcm::tests::clmul_matches_shift_and_xor chacha::tests::the_four_block_path_wipes_its_states x25519::tests::the_inversion_and_the_product_are_wiped ed25519::tests::constants_match_their_definitions ed25519::tests::wide_reduction_matches_the_big_integer_one ed25519::tests::every_point_of_small_order_is_refused_as_a_key ed25519::tests::decoding_agrees_with_the_curve_equation

@@ -87,13 +87,14 @@ the table, the seed and the `Drop` fields, as for Ed25519.
 
 ## Miri
 
-`.github/workflows/assurance-miri.yml` runs in 25 jobs. `cargo miri test --all-features -- --list` names 1294 tests
-(308 in the library, 986 in the test targets) besides the two doctests (2026-12-19). 54 of them are `ignore`d under Miri
-by the tests themselves (all six of `timing`, five library tests, 14 of `constant_time`, the slowest SLH-DSA, scrypt and
-GOST vectors, and a few others); 706 run in the jobs, with the mldsa doctest, and 534 are left out. The count of
-2026-12-18 (712 tests, 402 run, 272 left out) was stale when it was written: the tree that carried it listed 982 tests,
-since the commits of that day had not been recounted. The first GitHub run (started by hand on `120cf83`, 2026-12-13)
-had all 16 jobs pass, the longest in 121 minutes.
+`.github/workflows/assurance-miri.yml` runs in 36 jobs: 34 shards of the main job and two jobs for other targets (below).
+`cargo miri test --all-features -- --list` names 1733 tests (392 in the library, 1312 in the test targets, 29 doctests;
+2026-12-19). 172 of the 1704 tests are `ignore`d under Miri by the tests themselves (all of `fuzz_*`, most of `crosscheck_*`,
+`timing` and `timing_new`, the slowest SLH-DSA, scrypt and GOST vectors, and a few others); 891 run in the jobs, 641 are left
+out, and 28 of the 29 doctests run (the `slhdsa` one does not). The counts of 2026-12-19 before this pass (1294 tests, 706 run,
+534 left out) were stale again: the targets of round 9 had never been listed. Every `--exact` and `--skip` name in the workflow
+is checked against the `--list` output by a script that expands each command (the check is not in the repository). The first
+GitHub run (started by hand on `120cf83`, 2026-12-13) had all 16 jobs pass, the longest in 121 minutes.
 
 A fourth pass on 2026-12-18 (6 processes at once, 15 minutes of CPU time per test) timed what no shard named. Passed:
 the ten `ed448` unit tests that multiply a point (45 to 721 seconds, lib-slow-4 and lib-slow-5), the five `ed25519` ones
@@ -120,6 +121,36 @@ library tests (two each in `rsa::keygen`, `slhdsa::tests` and `streebog::tests`,
 doctest, which ran for an hour without finishing (the doctest run is now `--doc -- mldsa`). `rsa_ext`, `slhdsa`,
 `gost3410` and `streebog` are the large-integer, hash-based-signature and elliptic-curve work the earlier passes also
 left out. A test that passed under isolation was not run again with it off.
+
+A sixth pass on 2026-12-19 (12 to 16 processes at once with other builds running, so the times are those of a loaded machine, 15
+minutes of wall time per test, one process per test) timed the 133 tests of rounds 10 and 11 that do not ignore themselves
+(120 more ignore themselves: `fuzz_*` 71, `crosscheck_*` 35, `timing_new` 12, one library test, one `ascon` test) and the 274
+of round 9 that no pass had timed. Rounds 10 and 11: 97 passed (`round10_open` 19 of 20, `umac` 6 of 9, `ascon` 6, `blake3` 5
+of 6, `xaes` 2 of 4, `round10_fips`, `feature_matrix`, one `crosscheck_ed`, 27 doctests of 12 to 31 seconds, 26 library tests) and
+are in `tests-r10`, `lib` (by its `--skip` form), `lib-slow-6` and `lib-slow-7` (the faulty-signature checks of seven curves and
+Ed25519, 6 to 12 minutes each), `files` and `files-slow-2`; the doctest run is now `--doc -- --skip slhdsa`. 36 exceeded the
+limit and are left out: 16 library tests (the faulty-signature check of thirteen more curves, DSA and Ed448, an Ascon sponge test),
+`crosscheck_sym` (6), `crosscheck_ed` (3), the three new `fips_mode` tests, `umac` 3, `xaes` 2, `round10_open` 1, `blake3` 1,
+`timing_new` 1. Round 9: 74 passed (`tests-r9-1` to `tests-r9-5`, `files-r9-1`, 40 to 50 minutes of CPU each), 83 exceeded the
+limit (binary_curves 20, dh 8 of 10, dsa 7 of 13, the Wycheproof DSA files 8, brainpool 7, GOST symmetric 6 of 10,
+kerberos_camellia 4 of 7, GOST TLS 1.3 4 of 5, and others), and 117 were **not timed**: they read files, fail under isolation,
+and the rerun with it off was stopped by hand after 20 `binary_curves` and 7 `wycheproof_brainpool` tests had all timed out
+(`binary_curves` 37 of 65, `ec_curves` 47 of 48, `wycheproof_brainpool` 15, `wycheproof_p224` 16, `wycheproof_modes` 2); they
+stay left out until someone times them. Wall times of 600 to 840 seconds for some passed tests (composite, dsa, ec_x448,
+gost28147, hybrid) are inflated by the load; no quiet-machine run was made.
+
+Two jobs run a subset on other targets, both with `-Zmiri-strict-provenance`: `miri-bigendian` on `s390x-unknown-linux-gnu` and
+`miri-32bit` on `i686-unknown-linux-gnu`. Miri interprets the target, so the runner needs no cross toolchain; `cargo miri
+setup --target` builds the sysroot (about 3 minutes each). The subset is 46 tests: AES, GCM and ChaCha20-Poly1305 (all of
+`aes`, `gcm`, `chacha`), five hash tests (BLAKE2, HKDF, HMAC, MD5, SHA-512/t), the SHA-2 and SHA-3 digests of "abc" from
+`second_reader`, two X25519 vectors, the Ed25519ph vector of RFC 8032 section 7.3, and 16 unit tests (SHA-3 and SHA-2 constants,
+the AES S-box, the GHASH multiply, the X25519 inversion, four Ed25519 tests). Each ran in about 30 minutes in a first run (they
+share the machine with other work) and all passed on both targets. The SHA-1, SHA-2 and SHA-3 vector tests of `hash` exceeded 15
+minutes on s390x and are not in the subset. The crate has no `unsafe` and no `from_ne_bytes` or pointer cast, so a divergence
+was not expected and none was found; the value of the jobs is that a later native-endian or 64-bit-`usize` assumption fails.
+`-Zmiri-many-seeds` was considered and not added: the library has no thread of its own and the unit tests have no atomic
+ordering to explore (the only atomics are the FIPS mode flags in `fips.rs` and `selftest.rs`, exercised by `fips_mode`, which is
+left out as too slow), so extra seeds would only repeat the same run with other addresses.
 
 Left out are mostly RSA, finite-field and curve arithmetic, the post-quantum and hash-based suites, the Wycheproof
 files and the `fips_mode` tests. Two `robustness` tests fail under Miri on their own 20 second wall-clock limit.
