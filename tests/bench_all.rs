@@ -327,7 +327,7 @@ impl Bench {
 
 // ------------------------------------------------------------------------------------------------ helpers
 
-#[cfg(any(feature = "sha1", feature = "sha2"))]
+#[allow(dead_code)]
 fn hash_row<H: cryptokit::hash::Hash>(b: &mut Bench, name: &str) {
     b.tp(name, |buf| {
         black_box(H::digest(buf));
