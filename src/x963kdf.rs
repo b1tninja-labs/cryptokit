@@ -163,7 +163,8 @@ fn check_sequence(der: &[u8]) -> Result<(), Error> {
             .fold(0usize, |a, &b| (a << 8) | usize::from(b));
         (len, 2 + n)
     };
-    if der.len() == header + len {
+    // `header + len` can overflow for a hostile length; `len` is public input, so a checked sum costs nothing
+    if header.checked_add(len) == Some(der.len()) {
         Ok(())
     } else {
         Err(Error::Invalid(BAD))

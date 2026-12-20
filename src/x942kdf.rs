@@ -120,7 +120,23 @@ impl<'a> OtherInfo<'a> {
         let mut key_info = Vec::with_capacity(self.algorithm.len() + 16);
         push_tlv(&mut key_info, 0x06, self.algorithm);
         push_tlv(&mut key_info, 0x04, &counter.to_be_bytes());
-        let mut body = Vec::new();
+        // the body carries `suppPrivInfo`, so it is a guard allocated at its final size (growth would leave the earlier
+        // allocation unwiped)
+        let tlv = |n: usize| 1 + len_octets(n) + n;
+        let explicit = |n: usize| 1 + len_octets(tlv(n)) + tlv(n);
+        let fields = [
+            self.party_a_info,
+            self.party_b_info,
+            self.supp_pub_info,
+            self.supp_priv_info,
+        ];
+        let capacity = tlv(key_info.len())
+            + fields
+                .iter()
+                .flatten()
+                .map(|octets| explicit(octets.len()))
+                .sum::<usize>();
+        let mut body = crate::ct::Secret::new(Vec::with_capacity(capacity));
         push_tlv(&mut body, 0x30, &key_info);
         for (n, field) in [
             (0, self.party_a_info),
@@ -132,6 +148,7 @@ impl<'a> OtherInfo<'a> {
                 push_explicit_octets(&mut body, n, octets);
             }
         }
+        debug_assert_eq!(body.len(), capacity, "the body is built at its final size");
         let mut out = Vec::with_capacity(body.len() + 1 + len_octets(body.len()));
         push_tlv(&mut out, 0x30, &body);
         out
@@ -231,4 +248,27 @@ pub fn derive_asn1_under_policy<H: Hash>(
         out.len(),
     )?;
     derive_asn1::<H>(zz, info, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `suppPrivInfo` is private by name: the `SEQUENCE` body that carries a copy of it while the DER is built is a guard
+    /// that is wiped, and it is the only guard `der` makes (the returned encoding is the caller's). Review round 13.
+    #[test]
+    fn the_der_body_that_holds_supp_priv_info_is_wiped() {
+        let oid = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x05];
+        let info = OtherInfo::new(&oid)
+            .unwrap()
+            .party_a_info(&[1; 64])
+            .supp_pub_info(&[0, 0, 1, 0x40])
+            .supp_priv_info(&[0xa5; 200]);
+        let before = crate::ct::observe::nonzero_drops();
+        let der = info.der(1);
+        assert_eq!(crate::ct::observe::nonzero_drops() - before, 1);
+        // the guard is only the wipe: the encoding is unchanged by it
+        assert_eq!(der[0], 0x30);
+        assert!(der.windows(200).any(|w| w == [0xa5; 200]));
+    }
 }

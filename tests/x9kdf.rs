@@ -311,6 +311,23 @@ fn ecc_cms_shared_info_is_the_der_of_rfc_5753_section_7_2() {
     assert!(ecc_cms_shared_info(&[0x30, 0x81, 0x01, 0x05], None, 128).is_ok());
 }
 
+/// A definite length of `usize::MAX` octets in the long form must be refused, not added to the header length: `header + len`
+/// overflowed and panicked in a build with overflow checks (review round 13).
+#[cfg(feature = "x963kdf")]
+#[test]
+fn ecc_cms_shared_info_refuses_a_length_that_overflows_the_header_sum() {
+    use cryptokit::x963kdf::ecc_cms_shared_info;
+    for n in 1..=core::mem::size_of::<usize>() {
+        let mut der = vec![0x30, 0x80 | u8::try_from(n).unwrap()];
+        der.extend(core::iter::repeat_n(0xff, n));
+        der.extend_from_slice(&[0; 4]);
+        assert!(
+            matches!(ecc_cms_shared_info(&der, None, 128), Err(Error::Invalid(_))),
+            "{n} length octets"
+        );
+    }
+}
+
 /// RFC 2631 section 2.1.2: `OtherInfo` with `id-aes128-wrap` (RFC 3565 section 2.3.2), counter 1, `suppPubInfo` 128 bits, written
 /// out; then with `partyAInfo` of 512 bits; then the counter of the second block.
 #[cfg(feature = "x942kdf")]

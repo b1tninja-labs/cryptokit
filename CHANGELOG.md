@@ -5,6 +5,19 @@
 Draft of 0.2.0: grouped by area, nothing has been tagged or published and the version in `Cargo.toml` is still 0.1.0. Within an
 area the newest entry is first.
 
+### EC: cofactor ECDH and signing with a held public key (added after the draft was grouped)
+
+- **Cofactor ECDH on the binary curves**: `ecdh_cofactor` and `ecdh_cofactor_under_policy` in `sectk233` to `sectb571`, and a `COFACTOR`
+  constant (4 for the K curves, 2 for the B curves). The shared secret is the x coordinate of `h d Q` (SP 800-56A rev. 3 5.7.1.2;
+  RFC 5656 4 asks for it for the SSH `ecdh-sha2-*` methods). `ecdh` is unchanged and still computes `d Q`, the SEC 1 3.3.1 primitive; the
+  two secrets differ on these curves and the doc of `ecdh` says so. The prime curves have `h = 1`, so they have no second function.
+  Evidence: OpenSSL 3.5.6 as a labelled oracle (`tests/data/ossl_ecdh_cofactor_oracle.py`, `ossl_ecdh_cofactor.tsv`), not a published
+  vector; SEC 1 is not served.
+- **ECDSA `_with_public` signers** (`sign_deterministic_with_public`, `sign_with_nonce_with_public`, `sign_deterministic_with_public_under_policy`
+  on every ECDSA curve): the `sign-verify` check verifies under a public key the caller holds instead of deriving it from the secret.
+  Same signature byte for byte; the check is not weakened (a wrong key fails it). Sign cost falls by about a quarter to a third
+  (`docs/notes/performance.md`). The plain signers are unchanged.
+
 ### Round 12: RDP, PKINIT and CredSSP support (added after the draft was grouped)
 
 - **RDP licensing, RDP RSA, PKINIT `octetstring2key` and CredSSP binding hashes** (new features `rdplic` (legacy, `full` only) and `credssp`

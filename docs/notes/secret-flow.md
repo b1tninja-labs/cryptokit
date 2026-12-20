@@ -848,9 +848,9 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/des.rs` | secret | 14 | 0 |
 | `src/dh.rs` | secret | 106 | 3 |
 | `src/dsa.rs` | secret | 208 | 0 |
-| `src/ecdsa.rs` | secret | 57 | 0 |
-| `src/ecdsa_binary.rs` | secret | 95 | 0 |
-| `src/gf2m.rs` | secret | 67 | 0 |
+| `src/ecdsa.rs` | secret | 65 | 0 |
+| `src/ecdsa_binary.rs` | secret | 102 | 0 |
+| `src/gf2m.rs` | secret | 70 | 0 |
 | `src/secp256k1.rs` | public | - | 0 |
 | `src/sectk233.rs` | public | - | 0 |
 | `src/sectb233.rs` | public | - | 0 |
@@ -1295,3 +1295,15 @@ forms: the comparison of the MAC is `ct::eq`; the branches are on policy fields 
 ## Round 12 additions to the inventory (2026-12-19)
 
 `bignum.rs` (+6): `Uint::rem_odd_fixed_width` (a width check, and the `?` of the modulus set-up, the copy and the final `from_limbs`), `Uint::mod_exp_secret_octets_rem` (the `?` of two `Mont::new`, the ladder and the final `from_limbs`) and `Mont::rem_fixed`/`reduce_wide` (no branch): each is an error return on a public width or an even or tiny public modulus; no branch reads a value of the dividend. `dsa.rs` (-1): the `?` that followed `w.rem(&q)` is gone with the long division.
+
+## Cofactor ECDH and the `_with_public` signers (2026-12-19)
+
+`gf2m.rs` (+3, 70): `ecdh_cofactor` and `ecdh_cofactor_under_policy` add three `?`, on the FIPS gate and the two policy checks (public).
+`ecdh_with_doublings` is the old `ecdh_unchecked` body with `for _ in 0..doublings` over `COFACTOR.trailing_zeros()`, a constant of the curve (1 or 2), applied
+to the secret-dependent point `d * Q` by `BinCurve::double`, which has no branch; the identity test is the same let-else on `Z = 0`
+as before and `d * Q` is never the identity for a validated peer. The point stays in a `ct::Secret` across the doublings.
+`ecdsa.rs` (+8, 65) and `ecdsa_binary.rs` (+7, 102): `self_check_with` is the old `self_check` branch (the verification outcome, on
+public data) with the public key as a parameter; `sign_deterministic_gate` is the FIPS gate of `sign_deterministic` moved, not
+changed; `sign_deterministic_with_public`, `sign_with_nonce_with_public` and the `_under_policy` form add `?` on the same errors
+as their plain twins (a nonce or `r`, `s` outside the range, which the plain signers already branch on) and on policy checks.
+No branch reads the private scalar or the nonce. `public` is the caller's, public by definition; a wrong one only makes the check fail.

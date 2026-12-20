@@ -987,6 +987,9 @@ macro_rules! ec_rows {
         $b.ops(&format!("{label} ECDSA sign"), || {
             black_box(ed::sign_deterministic(&sk, &digest, &Hs256).unwrap());
         });
+        $b.ops(&format!("{label} ECDSA sign (public key in hand)"), || {
+            black_box(ed::sign_deterministic_with_public(&sk, &pk, &digest, &Hs256).unwrap());
+        });
         $b.ops(&format!("{label} ECDSA verify"), || {
             ed::verify(&pk, &digest, &sig).unwrap();
         });
@@ -1112,6 +1115,32 @@ fn bench_public_key() {
             ec_rows!(b, "B-283", sectb283);
             ec_rows!(b, "B-409", sectb409);
             ec_rows!(b, "B-571", sectb571);
+            macro_rules! cofactor_row {
+                ($label:expr, $cm:ident) => {{
+                    use cryptokit::$cm::{SecretKey, ecdh_cofactor};
+                    let mut rng = Det(0x1234);
+                    let mut scalar = |rng: &mut Det| {
+                        let mut v = rng.bytes(cryptokit::$cm::SCALAR_LEN);
+                        v[0] = 0;
+                        v
+                    };
+                    let sk = SecretKey::from_bytes(&scalar(&mut rng)).unwrap();
+                    let peer = SecretKey::from_bytes(&scalar(&mut rng))
+                        .unwrap()
+                        .public_key();
+                    b.ops(&format!("{} ECDH (cofactor)", $label), || {
+                        black_box(ecdh_cofactor(&sk, &peer).unwrap());
+                    });
+                }};
+            }
+            cofactor_row!("K-233", sectk233);
+            cofactor_row!("K-283", sectk283);
+            cofactor_row!("K-409", sectk409);
+            cofactor_row!("K-571", sectk571);
+            cofactor_row!("B-233", sectb233);
+            cofactor_row!("B-283", sectb283);
+            cofactor_row!("B-409", sectb409);
+            cofactor_row!("B-571", sectb571);
         }
     }
 

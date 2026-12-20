@@ -516,7 +516,7 @@ impl<const N: usize> BinCurve<N> {
 /// Generates the key and ECDH API of one binary curve in the module that invokes it. The module must define
 /// `CURVE: BinCurve<$n>`.
 macro_rules! binary_curve_api {
-    ($n:literal, $scalar_len:literal, $coord_len:literal, $name:literal, $top_mask:literal, $id:ident) => {
+    ($n:literal, $scalar_len:literal, $coord_len:literal, $name:literal, $top_mask:literal, $id:ident, $cofactor:literal) => {
         use crate::ct::Secret;
         use crate::error::Error;
         use crate::mont::{SecretLimbs, limbs_from_be, limbs_to_be, lt, wipe};
@@ -534,6 +534,9 @@ macro_rules! binary_curve_api {
         pub const COMPRESSED_LEN: usize = 1 + $coord_len;
         /// Length in octets of the bare `X || Y` form.
         pub const XY_LEN: usize = 2 * $coord_len;
+        /// The cofactor `h = #E / n` of the curve (SP 800-186 section 3.3): 4 for a Koblitz curve, 2 for a random one.
+        /// [`ecdh_cofactor`] multiplies by it.
+        pub const COFACTOR: u32 = $cofactor;
 
         /// The FIPS mode of this crate has no self-test for the binary curves, so it refuses them (SP 800-56A rev. 3 table 24
         /// lists them for key agreement; SP 800-186 section 3.3 deprecates them: `docs/notes/ec-binary.md`).
@@ -835,8 +838,15 @@ macro_rules! binary_curve_api {
             }
         }
 
-        /// ECDH: the x-coordinate of `d * Q`. The peer key is already fully validated by [`PublicKey`], so `Q` has order `n`
-        /// and the result is never the identity for `d` in `[1, n - 1]`; that case is still checked.
+        /// ECDH **without** cofactor multiplication: the x-coordinate of `d * Q`. The peer key is already fully validated by
+        /// [`PublicKey`], so `Q` has order `n` and the result is never the identity for `d` in `[1, n - 1]`; that case is
+        /// still checked.
+        ///
+        /// This is the primitive of SEC 1 section 3.3.1 (ECDH), not the cofactor primitive of SP 800-56A rev. 3 section
+        /// 5.7.1.2 or SEC 1 section 3.3.2, which computes `h * d * Q` and which RFC 5656 section 4 requires for SSH.
+        /// For a peer key of order `n`, as every [`PublicKey`] is, the two shared secrets differ (the second is the first
+        /// multiplied by `h`, here 2 or 4), so two parties must use the same one: use [`ecdh_cofactor`] to interoperate
+        /// with a peer that follows those documents.
         ///
         /// # Errors
         ///
@@ -863,13 +873,59 @@ macro_rules! binary_curve_api {
             ecdh(secret, peer)
         }
 
+        /// Cofactor ECDH: the x-coordinate of `h * d * Q`, `h` being [`COFACTOR`] (the ECC CDH primitive of SP 800-56A
+        /// rev. 3 section 5.7.1.2; SEC 1 section 3.3.2, which RFC 5656 section 4 names for the SSH `ecdh-sha2-*` methods on
+        /// these curves). The point `d * Q` is doubled `log2(h)` times, a public count, with the same complete doubling
+        /// formula as the rest of the curve code, so nothing branches on a secret. The result is the identity only if
+        /// `d * Q` is, which a validated peer key and `d` in `[1, n - 1]` exclude; the check is kept as the specification
+        /// has it.
+        ///
+        /// Not the same value as [`ecdh`]: see there.
+        ///
+        /// # Errors
+        ///
+        /// [`Error::Invalid`] if `h * d * Q` is the identity (unreachable for validated inputs); in the FIPS mode, a
+        /// refusal.
+        pub fn ecdh_cofactor(secret: &SecretKey, peer: &PublicKey) -> Result<SharedSecret, Error> {
+            #[cfg(feature = "fips-mode")]
+            fips_ecdh_gate()?;
+            ecdh_with_doublings(secret, peer, COFACTOR.trailing_zeros())
+        }
+
+        /// [`ecdh_cofactor`] after the rules of `policy`: ECDH allowed and this curve allowed.
+        ///
+        /// # Errors
+        ///
+        /// [`Error::Policy`] for a refusal; otherwise as [`ecdh_cofactor`].
+        pub fn ecdh_cofactor_under_policy(
+            secret: &SecretKey,
+            peer: &PublicKey,
+            policy: &crate::policy::Policy,
+        ) -> Result<SharedSecret, Error> {
+            policy.check_alg(crate::policy::Alg::Ecdh)?;
+            policy.check_curve(CURVE_ID)?;
+            ecdh_cofactor(secret, peer)
+        }
+
         /// [`ecdh`] without the gate of the FIPS mode.
         pub(crate) fn ecdh_unchecked(
             secret: &SecretKey,
             peer: &PublicKey,
         ) -> Result<SharedSecret, Error> {
+            ecdh_with_doublings(secret, peer, 0)
+        }
+
+        /// The x-coordinate of `2^doublings * d * Q`; `doublings` is a public constant of the curve or zero.
+        fn ecdh_with_doublings(
+            secret: &SecretKey,
+            peer: &PublicKey,
+            doublings: u32,
+        ) -> Result<SharedSecret, Error> {
             let (x, y) = peer.affine();
-            let shared = Secret::new(CURVE.mul(&secret.limbs(), &BinCurve::<$n>::from_affine(&x, &y)));
+            let mut shared = Secret::new(CURVE.mul(&secret.limbs(), &BinCurve::<$n>::from_affine(&x, &y)));
+            for _ in 0..doublings {
+                *shared = CURVE.double(&shared);
+            }
             let mut sx = SecretLimbs::<$n>::new([0; $n]);
             let mut sy = SecretLimbs::<$n>::new([0; $n]);
             let Some(()) = CURVE.to_affine_into(&shared, &mut sx, &mut sy) else {
@@ -997,6 +1053,78 @@ mod tests {
     #[test]
     fn the_field_arithmetic_agrees_with_a_reference_on_every_curve() {
         on_all_curves!(field_laws);
+    }
+
+    /// `Tr(x) = x + x^2 + ... + x^(2^(m-1))`, an element of GF(2) (SP 800-186 E.2).
+    fn trace<const N: usize>(c: &BinCurve<N>, x: &[u64; N]) -> [u64; N] {
+        let (mut t, mut tr) = (*x, *x);
+        for _ in 1..c.m {
+            t = c.fsqr(&t);
+            tr = BinCurve::<N>::fadd(&tr, &t);
+        }
+        tr
+    }
+
+    /// The trace is GF(2)-linear, invariant under squaring, 0 or 1, is `m mod 2` on 1 (`m` is odd for every curve here),
+    /// splits the field in halves that `alpha^2 + alpha = w` tells apart, and the inverse is a two-sided one.
+    fn trace_and_inverse_identities<const N: usize>(name: &str, c: &BinCurve<N>) {
+        let mut one = [0u64; N];
+        one[0] = 1;
+        assert_eq!(c.m % 2, 1);
+        assert_eq!(trace(c, &one), one, "{name}: Tr(1) = m mod 2 = 1");
+        assert_eq!(trace(c, &[0; N]), [0; N], "{name}: Tr(0) = 0");
+        let (mut zeros, mut ones) = (0, 0);
+        for s in 1..10u64 {
+            let (a, b) = (elem(c, s), elem(c, s + 77));
+            let (ta, tb) = (trace(c, &a), trace(c, &b));
+            assert!(ta == [0; N] || ta == one, "{name}: Tr in GF(2)");
+            assert_eq!(
+                trace(c, &BinCurve::<N>::fadd(&a, &b)),
+                BinCurve::<N>::fadd(&ta, &tb),
+                "{name}: Tr(a + b) = Tr(a) + Tr(b)"
+            );
+            assert_eq!(trace(c, &c.fsqr(&a)), ta, "{name}: Tr(a^2) = Tr(a)");
+            // a^2 + a has trace 0 and is solved by a, or by a + 1
+            let w = BinCurve::<N>::fadd(&c.fsqr(&a), &a);
+            assert_eq!(trace(c, &w), [0; N], "{name}: Tr(a^2 + a) = 0");
+            let sol = c.solve_quadratic_vartime(&w).expect("trace 0");
+            assert!(
+                sol == a || sol == BinCurve::<N>::fadd(&a, &one),
+                "{name}: the roots of alpha^2 + alpha = w"
+            );
+            if ta == one {
+                ones += 1;
+            } else {
+                zeros += 1;
+            }
+            if is_zero_bit(&a) == 0 {
+                let inv = c.finv(&a);
+                assert_eq!(c.fmul(&inv, &a), one, "{name}: a^-1 * a = 1");
+                assert_eq!(c.finv(&inv), a, "{name}: (a^-1)^-1 = a");
+                assert_eq!(
+                    c.fsqr(&inv),
+                    c.finv(&c.fsqr(&a)),
+                    "{name}: (a^2)^-1 = (a^-1)^2"
+                );
+            }
+        }
+        // an element of trace 1 has no solution
+        if ones > 0 {
+            let w = (1..10u64)
+                .map(|s| elem(c, s))
+                .find(|a| trace(c, a) == one)
+                .expect("one");
+            assert!(
+                c.solve_quadratic_vartime(&w).is_none(),
+                "{name}: trace 1 has no root"
+            );
+        }
+        assert_eq!(zeros + ones, 9);
+    }
+
+    #[test]
+    fn the_trace_is_linear_and_the_inverse_is_two_sided_on_every_curve() {
+        on_all_curves!(trace_and_inverse_identities);
     }
 
     /// The affine group law of SP 800-186 A.2.1, written in the test on the field operations: the independent check of the

@@ -770,6 +770,47 @@ belong to other work, so this is report only: the `sign-verify` check could be g
 recomputing it from the secret (one multiplication of three), and a verification that checks `R` against the
 `k G` already computed would need no second multiplication at all. Neither changes an output.
 
+#### 5a. The self-check can take the public key (2026-12-19)
+
+`sign_deterministic_with_public` and `sign_with_nonce_with_public` (every ECDSA curve, prime and binary) run the same signing core and
+the same `sign-verify` verification, but under a public key the caller holds, so the second base-point multiplication of item 5
+is not done. The signature is byte for byte the plain one's; a public key that is not the signer's fails the check (an error, never
+a skipped check). The plain signers keep deriving the key. `SecretKey` does not store its public key, so a saving needs a caller
+that does (a signing key type that keeps `(SecretKey, PublicKey)`), which is why this is a new function and not a change of the
+existing ones.
+
+Measured with `tests/bench_all.rs` (two rows per curve, `sign` and `sign (public key in hand)`, in one process, release profile,
+this machine shared with other jobs); `BENCH_FILTER="P-256,..."`, run 1 at the default 0.15 s cells, run 2 at `BENCH_SECS=0.5`:
+
+| curve | sign, derived (ms) | sign, public key in hand (ms) | ratio | run |
+|---|---|---|---|---|
+| P-256 | 0.436 | 0.213 | 0.49 | 1 |
+| P-256 | 0.450 | 0.314 | 0.70 | 2 |
+| P-384 | 1.48 | 0.902 | 0.61 | 1 |
+| P-521 | 3.73 | 2.84 | 0.76 | 1 |
+| secp256k1 | 0.456 | 0.348 | 0.76 | 1 |
+| K-233 | 15.8 | 10.9 | 0.69 | 1 |
+| K-233 | 16.4 | 11.4 | 0.69 | 2 |
+| B-233 | 17.0 | 10.8 | 0.63 | 1 |
+| K-283 | 26.4 | 18.3 | 0.69 | 1 |
+| B-283 | 27.3 | 16.4 | 0.60 | 1 |
+| K-409 | 83.3 | 58.3 | 0.70 | 1 |
+| K-409 | 85.2 | 54.7 | 0.64 | 2 |
+| B-409 | 105.6 | 61.2 | 0.58 | 1 |
+| B-409 | 71.9 | 53.8 | 0.75 | 2 |
+| K-571 | 168 | 136 | 0.81 | 1 |
+| B-571 | 150 | 118 | 0.79 | 1 |
+
+The expected ratio is 2.3 / 3.3 = 0.7 (one multiplication of about 3.3 saved), and most rows are within the noise of that. The
+P-256 pair is the example of the noise: 0.49 in one run, 0.70 in the other. The Montgomery prime curves show the saving least
+reliably because their multiplication is only 0.13 ms and a scheduler tick is comparable. Not done: comparing against the `R = k G`
+already computed, which would drop the verification's double multiplication as well; it is a different check from the one the
+module documents (verify under the public key), so it would be a decision, not a speed fix.
+
+The same round adds cofactor ECDH on the binary curves (`ecdh_cofactor`): `log2(h)` point doublings (2 for K, 1 for B) after the plain
+multiplication, under 1 percent of it. The `ECDH (cofactor)` rows of `bench_public_key` were taken at a different load than the
+`ECDH` rows (K-233 cofactor 3.19 ms against 5.06 ms in run 1), so they show only that nothing visible was added.
+
 ### 6. Serial modes run at a fixed 23 MB/s
 
 AES-CBC encrypt, CMAC, CCM (its CBC-MAC half), SIV's S2V and key wrap encrypt one block at a time through a
@@ -857,8 +898,8 @@ bits); the 2048-bit change is inside the noise and is not claimed. Mutation chec
 - CTR: `increment` per block and a byte-wise `xor_into` (BATCH = 32): CTR is 104 MB/s against ECB 190 MB/s, so up
   to about 1.8x is in the counter and the xor. Data-independent, but not done: the gain was not measured here.
 - Fixslice or a 2-lane single-block AES for the serial modes (CBC, CMAC, CCM, SIV, key wrap): up to 4x on those.
-- ECDSA (prime and binary) sign: hand the `sign-verify` check the public key, or check against the computed `R`,
-  to drop one or two of the three multiplications. Files owned elsewhere (`src/ecdsa*.rs`, `src/gf2m.rs`).
+- ECDSA (prime and binary) sign: the `sign-verify` check can be handed the public key (done, item 5a, as
+  `*_with_public`); checking against the computed `R` would drop a second multiplication-equivalent and is not done.
 - A fixed-base comb table for the generator (what OpenSSL has for P-256 sign, 26x): trades memory for time, and a
   table lookup indexed by secret bits is a constant-time design question for another pass.
 - RSA keygen: a larger sieve changes the RNG consumption and the keys of a seed, so it is a compatibility decision.

@@ -111,12 +111,12 @@
 //! | `x25519` | default, full | - | `x25519` | refused | ct | X25519 |
 //! | `ed25519` | default, full | `sha2` | `ed25519` | self-tested | ct | Ed25519, Ed25519ctx, Ed25519ph |
 //! | `ed448` | default, full | `sha3` | `ed448` | self-tested | ct | Ed448, Ed448ph |
-//! | `ecc` | default, full | - | `ecdsa`, `p224`, `p256`, `p384`, `p521` | self-tested (P-256 and P-224; P-384 and P-521 share the engine) | ct signing and agreement; verification vt on public values | ECDH and ECDSA on P-224, P-256, P-384, P-521 |
+//! | `ecc` | default, full | - | `ecdsa`, `p224`, `p256`, `p384`, `p521` | self-tested (P-256 and P-224; P-384 and P-521 share the engine) | ct signing and agreement; verification vt on public values | ECDH and ECDSA on P-224, P-256, P-384, P-521 (ECDSA signing can take the signer's public key for its self-check) |
 //! | `ecc-p192` | full only | `ecc` | `p192` | verify only | ct | P-192 (legacy) |
 //! | `brainpool` | default, full | `ecc` | `bp224r1`, `bp256r1`, `bp320r1`, `bp384r1`, `bp512r1` | refused | ct | brainpoolP224r1 to P512r1 (RFC 5639) |
 //! | `x448` | default, full | - | `x448` | refused | ct | X448 |
 //! | `secp256k1` | default, full | `ecc` | `secp256k1` | refused | ct | secp256k1 |
-//! | `ecc-binary` | default, full | `ecc` | `sectb233`, `sectb283`, `sectb409`, `sectb571`, `sectk233`, `sectk283`, `sectk409`, `sectk571` | refused | ct (bit-serial, slow) | NIST binary curves K/B-233, 283, 409, 571 |
+//! | `ecc-binary` | default, full | `ecc` | `sectb233`, `sectb283`, `sectb409`, `sectb571`, `sectk233`, `sectk283`, `sectk409`, `sectk571` | refused | ct (bit-serial, slow) | NIST binary curves K/B-233, 283, 409, 571 (ECDH, cofactor ECDH, ECDSA) |
 //! | `mlkem` | default, full | `sha3` | `mlkem` | self-tested | ct | ML-KEM-512, 768, 1024 (FIPS 203) |
 //! | `hybrid` | default, full | `mlkem`, `x25519`, `x448`, `ecc`, `sha2`, `sha3`, `kw` | `hybrid` | partial (NIST-curve TLS groups allowed; X25519 and X448 hybrids refused) | ct (through the components) | TLS 1.3 hybrid groups (RFC 10024), SSH methods (RFC 10042), OpenPGP composite KEMs (RFC 9980) |
 //! | `composite` | default, full | `mldsa`, `ed25519`, `ed448` | `composite` | refused | ct (through the components) | OpenPGP composite signatures (RFC 9980): ML-DSA with Ed25519 or Ed448 |

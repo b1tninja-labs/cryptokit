@@ -18,4 +18,4 @@ pub(crate) const CURVE: BinCurve<9> = BinCurve::new(
     "0349dc807f4fbf374f4aeade3bca95314dd58cec9f307a54ffc61efc006d8a2c9d4979c0ac44aea74fbebbb9f772aedcb620b01a7ba7af1b320430c8591984f601cd4c143ef1c7a3",
 );
 
-binary_curve_api!(9, 72, 72, "K-571", 0x03, SectK571);
+binary_curve_api!(9, 72, 72, "K-571", 0x03, SectK571, 4);

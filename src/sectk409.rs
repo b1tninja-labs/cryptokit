@@ -18,4 +18,4 @@ pub(crate) const CURVE: BinCurve<7> = BinCurve::new(
     "0000000001e369050b7c4e42acba1dacbf04299c3460782f918ea427e6325165e9ea10e3da5f6c42e9c55215aa9ca27a5863ec48d8e0286b",
 );
 
-binary_curve_api!(7, 51, 52, "K-409", 0x7f, SectK409);
+binary_curve_api!(7, 51, 52, "K-409", 0x7f, SectK409, 4);

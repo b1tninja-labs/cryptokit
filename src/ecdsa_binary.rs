@@ -209,8 +209,22 @@ macro_rules! ecdsa_binary_curve {
                 digest: &[u8],
                 signature: [u8; SIGNATURE_LEN],
             ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                // The public key is derived from the secret: one more full base-point multiplication.
                 #[cfg(feature = "sign-verify")]
-                if verify_unchecked(&key.public_key_unchecked(), digest, &signature).is_err() {
+                let signature = self_check_with(&key.public_key_unchecked(), digest, signature)?;
+                Ok(signature)
+            }
+
+            /// [`self_check`] under a public key the caller already holds, which saves the multiplication that derives it.
+            /// A key that is not the signer's fails the check and the signature is withheld: the check is never skipped.
+            #[cfg_attr(not(feature = "sign-verify"), allow(clippy::unnecessary_wraps, unused_variables))]
+            fn self_check_with(
+                public: &PublicKey,
+                digest: &[u8],
+                signature: [u8; SIGNATURE_LEN],
+            ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                #[cfg(feature = "sign-verify")]
+                if verify_unchecked(public, digest, &signature).is_err() {
                     return Err(Error::Invalid("signature failed its self-check"));
                 }
                 Ok(signature)
@@ -305,6 +319,64 @@ macro_rules! ecdsa_binary_curve {
                 hmac: &H,
             ) -> Result<[u8; SIGNATURE_LEN], Error> {
                 self_check(key, digest, sign_deterministic_core(key, digest, hmac)?)
+            }
+
+            /// [`sign_deterministic`] for a caller that already holds the public key of `key`: the `sign-verify` check
+            /// (see the module documentation) verifies the signature under `public` instead of deriving the public key from
+            /// the secret again, which is one full base-point multiplication, about a third of the cost of a signature. The
+            /// signature is bit-identical to [`sign_deterministic`]'s. If `public` is not the public key of `key` the
+            /// check fails and nothing is returned, so a wrong key is an error, never a weaker check. Without the
+            /// `sign-verify` feature `public` is not used.
+            ///
+            /// # Errors
+            ///
+            /// As [`sign_deterministic`]; [`Error::Invalid`] also when the signature does not verify under `public`.
+            pub fn sign_deterministic_with_public<H: Hmac>(
+                key: &SecretKey,
+                public: &PublicKey,
+                digest: &[u8],
+                hmac: &H,
+            ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::restrict(
+                    false,
+                    "FIPS mode: this curve has no self-test (SP 800-186 section 3.3 deprecates it)",
+                )?;
+                self_check_with(public, digest, sign_deterministic_core(key, digest, hmac)?)
+            }
+
+            /// [`sign_deterministic_with_public`] after the rules of `policy`.
+            ///
+            /// # Errors
+            ///
+            /// [`Error::Policy`] for a refusal; otherwise as [`sign_deterministic_with_public`].
+            pub fn sign_deterministic_with_public_under_policy<H: Hmac>(
+                key: &SecretKey,
+                public: &PublicKey,
+                digest: &[u8],
+                hmac: &H,
+                policy: &crate::policy::Policy,
+            ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                policy.check_alg(crate::policy::Alg::Ecdsa)?;
+                policy.check_curve(crate::$curve::CURVE_ID)?;
+                sign_deterministic_with_public(key, public, digest, hmac)
+            }
+
+            /// [`sign_with_nonce`] for a caller that already holds the public key of `key`; the `sign-verify` check uses
+            /// `public` as [`sign_deterministic_with_public`] describes.
+            ///
+            /// # Errors
+            ///
+            /// As [`sign_with_nonce`]; [`Error::Invalid`] also when the signature does not verify under `public`.
+            pub fn sign_with_nonce_with_public(
+                key: &SecretKey,
+                public: &PublicKey,
+                digest: &[u8],
+                k: &[u8],
+            ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                #[cfg(feature = "fips-mode")]
+                crate::fips::restrict(false, "FIPS mode: this curve has no self-test and no caller-chosen nonce is allowed")?;
+                self_check_with(public, digest, sign_with_nonce_core(key, digest, k)?)
             }
 
             /// [`sign_deterministic_unchecked`] without the `sign-verify` check: what the wipe tests measure.
@@ -614,6 +686,56 @@ macro_rules! ecdsa_binary_curve {
                     }
                     let sig = super::sign_with_nonce(&key, &digest, &k).unwrap();
                     assert!(super::verify(&key.public_key(), &digest, &sig).is_ok());
+                }
+
+                /// The `_with_public` signers return the very signature the plain ones do, keep the fault check (a faulty
+                /// signature is not released, with the caller's public key as with the derived one), and treat a public key
+                /// that is not the signer's as an error, not as a reason to skip the check.
+                #[test]
+                fn signing_with_the_public_key_in_hand_is_bit_identical_and_keeps_the_fault_check() {
+                    let key = test_key();
+                    let public = key.public_key();
+                    let digest = [0x42u8; 32];
+                    let mut k = [0x33u8; $len];
+                    k[0] = ($top >> 1) & 0x01;
+                    assert_eq!(
+                        super::sign_with_nonce_with_public(&key, &public, &digest, &k),
+                        super::sign_with_nonce(&key, &digest, &k)
+                    );
+                    assert_eq!(
+                        super::sign_deterministic_with_public(&key, &public, &digest, &FakeMac),
+                        super::sign_deterministic(&key, &digest, &FakeMac)
+                    );
+                    assert_eq!(
+                        super::sign_deterministic_with_public_under_policy(
+                            &key,
+                            &public,
+                            &digest,
+                            &FakeMac,
+                            &crate::policy::Policy::PERMISSIVE
+                        ),
+                        super::sign_deterministic(&key, &digest, &FakeMac)
+                    );
+                    let by_nonce = crate::fault::inject(|| super::sign_with_nonce_with_public(&key, &public, &digest, &k));
+                    let by_rfc6979 =
+                        crate::fault::inject(|| super::sign_deterministic_with_public(&key, &public, &digest, &FakeMac));
+                    let mut other = key.expose_bytes();
+                    other[$len - 1] ^= 1;
+                    let other = super::SecretKey::from_bytes(&other).expect("in range");
+                    let wrong_nonce = super::sign_with_nonce_with_public(&key, &other.public_key(), &digest, &k);
+                    let wrong_rfc6979 = super::sign_deterministic_with_public(&key, &other.public_key(), &digest, &FakeMac);
+                    #[cfg(feature = "sign-verify")]
+                    for r in [by_nonce, by_rfc6979, wrong_nonce, wrong_rfc6979] {
+                        assert_eq!(r, Err(super::Error::Invalid("signature failed its self-check")));
+                    }
+                    #[cfg(not(feature = "sign-verify"))]
+                    {
+                        for sig in [by_nonce.unwrap(), by_rfc6979.unwrap()] {
+                            assert!(super::verify(&public, &digest, &sig).is_err());
+                        }
+                        // the public key is not consulted
+                        assert!(wrong_nonce.is_ok() && wrong_rfc6979.is_ok());
+                    }
                 }
 
                 const WIPED_BY_SIGN_WITH_NONCE: usize = 17;

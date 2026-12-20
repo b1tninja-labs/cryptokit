@@ -25,6 +25,13 @@ compressed (`02`/`03`) and bare `X || Y` points, and a `SecretKey` with `from_by
 sampling). The public API has the shape of the prime curves of `weier`; the shared secret is the x-coordinate as `ceil(m/8)`
 octets.
 
+**Two ECDH primitives.** `ecdh` computes the x coordinate of `d Q` (SEC 1 3.3.1). `ecdh_cofactor` computes that of `h d Q`, with
+`h = COFACTOR` (4 for K, 2 for B): SP 800-56A rev. 3 5.7.1.2, and what RFC 5656 4 says SSH uses. Because every `PublicKey` here has
+order `n`, the cofactor secret is the plain one multiplied by `h` (in the group), so the two peers must agree on which primitive they
+run; they never agree by accident. `ecdh_cofactor` doubles the point `d Q` `log2(h)` times, no branch on a secret; its test data is
+OpenSSL's (`tests/data/ossl_ecdh_cofactor_oracle.py`), including a row that states the identity `cofactor ECDH(d) = plain ECDH(h d mod n)`.
+Mutation: `log2(h) - 1` doublings fails all eight curves. The prime curves have `h = 1`; sect163k1 (`nistk163`, RFC 5656 10.2) is not built.
+
 **Not built, and why** (each is an `#[ignore]` stub or an open `ROADMAP.md` row):
 
 * **sect163k1, sect163r1 (K-163, B-163).** SP 800-186 section 3.3.1.1 and 3.3.2.1 print no parameters ("legacy-use only. See

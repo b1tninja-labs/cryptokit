@@ -285,6 +285,46 @@ macro_rules! suite {
                 );
             }
 
+            /// Cofactor ECDH (SP 800-56A rev. 3 section 5.7.1.2, `h d Q`; RFC 5656 section 4) against OpenSSL's
+            /// `pkeyutl -derive -pkeyopt ecdh_cofactor_mode:1` (an oracle, `tests/data/ossl_ecdh_cofactor_oracle.py`): the
+            /// secret differs from the plain one, is symmetric, equals the plain ECDH of the scalar `h d mod n` (OpenSSL's
+            /// own row), and the cofactor is the curve's.
+            #[test]
+            fn cofactor_ecdh_matches_openssl_and_differs_from_the_plain_primitive() {
+                let want_h = if NAME.starts_with('K') { 4 } else { 2 };
+                assert_eq!(c::COFACTOR, want_h);
+                let table = rows("ossl_ecdh_cofactor.tsv");
+                let mine: Vec<_> = table
+                    .iter()
+                    .filter(|r| r[1] == stringify!($curve))
+                    .collect();
+                assert_eq!(mine.len(), 3, "{NAME}: three rows");
+                for r in mine {
+                    assert_eq!(r[2], want_h.to_string());
+                    let a = c::SecretKey::from_bytes(&unhex(&r[3])).unwrap();
+                    let qa = c::PublicKey::from_sec1_uncompressed(&unhex(&r[4])).unwrap();
+                    let b = c::SecretKey::from_bytes(&unhex(&r[5])).unwrap();
+                    let qb = c::PublicKey::from_sec1_uncompressed(&unhex(&r[6])).unwrap();
+                    let (z_cof, z_plain) = (unhex(&r[7]), unhex(&r[8]));
+                    assert_ne!(z_cof, z_plain);
+                    assert_eq!(c::ecdh_cofactor(&a, &qb).unwrap().as_bytes()[..], z_cof[..]);
+                    assert_eq!(c::ecdh_cofactor(&b, &qa).unwrap().as_bytes()[..], z_cof[..]);
+                    assert_eq!(c::ecdh(&a, &qb).unwrap().as_bytes()[..], z_plain[..]);
+                    // plain ECDH of h d mod n (the scalar OpenSSL row)
+                    let ah = c::SecretKey::from_bytes(&unhex(&r[9])).unwrap();
+                    assert_eq!(unhex(&r[10]), z_cof);
+                    assert_eq!(c::ecdh(&ah, &qb).unwrap().as_bytes()[..], z_cof[..]);
+                    // the policy form is the same function behind its gate
+                    let policy = cryptokit::policy::Policy::default();
+                    assert_eq!(
+                        c::ecdh_cofactor_under_policy(&a, &qb, &policy)
+                            .unwrap()
+                            .as_bytes()[..],
+                        z_cof[..]
+                    );
+                }
+            }
+
             #[cfg(all(feature = "hmac", feature = "sha2"))]
             #[test]
             fn ecdsa_with_a_nonce_matches_the_oracle_in_raw_and_der_form() {

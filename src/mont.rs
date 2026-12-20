@@ -423,3 +423,100 @@ pub(crate) mod trace {
         (out, r)
     }
 }
+
+/// Identities of the prime field engine, independent of any curve's constants: the unit tests of the curve modules compare whole
+/// protocols, these name the field laws the engine must keep for every modulus.
+#[cfg(test)]
+mod field_identities {
+    use super::*;
+
+    /// An element below `2^(64 (N - 1))`, which is below every modulus used here, from a counter.
+    fn sample<const N: usize>(seed: u64) -> [u64; N] {
+        let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1);
+        let mut out = [0u64; N];
+        for l in out.iter_mut().take(N - 1) {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            *l = s;
+        }
+        out
+    }
+
+    fn laws<const N: usize>(name: &str, f: &Field<N>) {
+        let one = f.to_mont(&{
+            let mut o = [0u64; N];
+            o[0] = 1;
+            o
+        });
+        let zero = [0u64; N];
+        let mut m_minus_1 = f.m;
+        m_minus_1[0] -= 1;
+        for seed in 1..8u64 {
+            let (a, b, d) = (
+                sample::<N>(seed),
+                sample::<N>(seed + 50),
+                sample::<N>(seed + 99),
+            );
+            assert_eq!(
+                f.from_mont(&f.to_mont(&a)),
+                a,
+                "{name}: Montgomery round trip"
+            );
+            let (am, bm, dm) = (f.to_mont(&a), f.to_mont(&b), f.to_mont(&d));
+            assert_eq!(
+                f.add(&am, &bm),
+                f.add(&bm, &am),
+                "{name}: addition commutes"
+            );
+            assert_eq!(f.sub(&f.add(&am, &bm), &bm), am, "{name}: (a + b) - b = a");
+            assert_eq!(f.sub(&am, &am), zero, "{name}: a - a = 0");
+            assert_eq!(
+                f.mul(&am, &bm),
+                f.mul(&bm, &am),
+                "{name}: multiplication commutes"
+            );
+            assert_eq!(
+                f.mul(&f.mul(&am, &bm), &dm),
+                f.mul(&am, &f.mul(&bm, &dm)),
+                "{name}: multiplication associates"
+            );
+            assert_eq!(
+                f.mul(&am, &f.add(&bm, &dm)),
+                f.add(&f.mul(&am, &bm), &f.mul(&am, &dm)),
+                "{name}: distributes"
+            );
+            assert_eq!(f.mul(&am, &one), am, "{name}: one");
+            assert_eq!(
+                f.sqr(&am),
+                f.mul(&am, &am),
+                "{name}: squaring is the product"
+            );
+            if a != zero {
+                assert_eq!(f.mul(&am, &f.inv(&am)), one, "{name}: a * a^-1 = 1");
+                assert_eq!(f.pow(&am, &m_minus_1), one, "{name}: Fermat, a^(m-1) = 1");
+            }
+        }
+        assert_eq!(f.inv(&zero), zero, "{name}: the inverse of zero is zero");
+    }
+
+    /// 5 * 39 = 195 = 2 * 97 + 1: a value checked by hand, through the Montgomery form.
+    #[test]
+    fn a_small_prime_field_has_the_hand_computed_inverse() {
+        let f = Field::<1>::new([97]);
+        let (five, w) = (f.to_mont(&[5]), f.to_mont(&[39]));
+        assert_eq!(f.from_mont(&f.mul(&five, &w)), [1]);
+        assert_eq!(f.from_mont(&f.inv(&five)), [39]);
+        laws("F_97", &f);
+    }
+
+    #[cfg(feature = "ecc")]
+    #[test]
+    fn the_field_and_scalar_moduli_of_the_nist_curves_keep_the_field_laws() {
+        laws("P-256 p", &crate::p256::CURVE.fp);
+        laws("P-256 n", &crate::p256::CURVE.fnn);
+        laws("P-384 p", &crate::p384::CURVE.fp);
+        laws("P-521 p", &crate::p521::CURVE.fp);
+        laws("P-521 n", &crate::p521::CURVE.fnn);
+    }
+}
