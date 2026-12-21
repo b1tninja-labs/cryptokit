@@ -1,6 +1,6 @@
 [package]
 name = "cryptokit"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Cryptographic primitives in Rust: no third-party dependency, no unsafe, no_std with alloc."

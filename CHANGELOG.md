@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-21
+
 Draft of 0.2.0: grouped by area, nothing has been tagged or published and the version in `Cargo.toml` is still 0.1.0. Within an
 area the newest entry is first.
 
