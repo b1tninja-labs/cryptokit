@@ -345,6 +345,11 @@ impl BlockCipher for Kuznyechik {
         crate::fips::restrict(false, NOT_APPROVED)?;
         Ok(())
     }
+
+    fn xts_identity(&self) -> Option<(crate::policy::Alg, usize)> {
+        // only the AES rules read the length
+        Some((crate::policy::Alg::Kuznyechik, 0))
+    }
 }
 
 #[cfg(test)]

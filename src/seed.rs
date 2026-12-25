@@ -242,6 +242,11 @@ impl BlockCipher for Seed {
         crate::fips::restrict(false, NOT_APPROVED)?;
         Ok(())
     }
+
+    fn xts_identity(&self) -> Option<(crate::policy::Alg, usize)> {
+        // only the AES rules read the length
+        Some((crate::policy::Alg::Seed, 0))
+    }
 }
 
 #[cfg(test)]

@@ -20,6 +20,10 @@
 //! and an output of 1 to 1024 octets; anything else is [`Error::Invalid`]. [`bcrypt_pbkdf_under_policy`] adds a deployment's
 //! floors (`Alg::BcryptPbkdf`, the salt, the iteration count and the output length of [`crate::policy::Policy`]).
 //!
+//! **A caller that takes `rounds` from untrusted input (a key file) needs a ceiling of its own.** The time is linear in
+//! `rounds`, which may be up to `2^32 - 1`, and `Policy::PERMISSIVE` and `Policy::FIPS` set no maximum
+//! (`kdf_max_iterations` is `u64::MAX`): check the value before the call, or set that field.
+//!
 //! # Constant time: **not**
 //!
 //! It is Blowfish: its state is indexed by data derived from the password ([`crate::blowfish`], "Constant time: not"),
@@ -92,7 +96,8 @@ fn sha512_into(parts: &[&[u8]]) -> ct::Secret<[u8; 64]> {
     out
 }
 
-/// Derives `out.len()` octets from `password` and `salt` with `rounds` chained rounds.
+/// Derives `out.len()` octets from `password` and `salt` with `rounds` chained rounds. The time is linear in `rounds`
+/// and nothing here bounds it: cap a value read from a file before passing it.
 ///
 /// # Errors
 ///

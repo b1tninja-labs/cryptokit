@@ -171,8 +171,9 @@ impl SshChaCha20Poly1305 {
             return Err(Error::Invalid("SSH packet shorter than its length field"));
         }
         let n = nonce(seq);
-        let expected = self.tag(&n, buf);
-        if !ct::eq(&expected, tag) {
+        // wiped on both outcomes: it is the right tag for whatever was supplied
+        let expected = ct::Secret::new(self.tag(&n, buf));
+        if !ct::eq(&*expected, tag) {
             return Err(Error::Invalid("authentication failed"));
         }
         let (head, payload) = buf.split_at_mut(aad_len);
@@ -201,5 +202,20 @@ mod tests {
         let before = ct::observe::nonzero_drops();
         drop(c);
         assert_eq!(ct::observe::nonzero_drops() - before, 2);
+    }
+
+    /// A forgery leaves no copy of the right tag behind: one more wiped guard than computing the tag drops.
+    #[test]
+    fn a_forgery_wipes_the_expected_tag() {
+        let c = SshChaCha20Poly1305::new(&[0x42; 64]).unwrap();
+        let mut buf = [5u8; 24];
+        let mut tag = c.seal(3, 4, &mut buf).unwrap();
+        tag[0] ^= 1;
+        let before = ct::observe::nonzero_drops();
+        let _ = c.tag(&nonce(3), &buf);
+        let tagging = ct::observe::nonzero_drops() - before;
+        let before = ct::observe::nonzero_drops();
+        assert!(c.open(3, 4, &mut buf, &tag).is_err());
+        assert_eq!(ct::observe::nonzero_drops() - before, tagging + 1);
     }
 }

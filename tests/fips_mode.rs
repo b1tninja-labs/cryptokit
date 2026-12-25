@@ -88,6 +88,10 @@ struct Setup {
     serpent: cryptokit::serpent::Serpent,
     idea: cryptokit::idea::Idea,
     ssh_chacha: cryptokit::sshchacha::SshChaCha20Poly1305,
+    xts_192: cryptokit::xts::Xts<Aes>,
+    xts_equal: cryptokit::xts::Xts<Aes>,
+    xts_mixed: cryptokit::xts::Xts<Aes>,
+    sm2_public: cryptokit::sm2::PublicKey,
 }
 
 /// SHA-256 reached through a `Hash` of a caller: the same digests, but not a hash of the module.
@@ -142,7 +146,19 @@ fn build() -> Setup {
     let xmss_signature = xmss_key.sign(MESSAGE).unwrap();
     let xmss_public = xmss_key.public_key();
 
+    let xts_half = || Aes::new(&[1; 16]).unwrap();
     Setup {
+        xts_mixed: cryptokit::xts::Xts::from_ciphers(
+            xts_half(),
+            Aes::new(&[2; 32]).unwrap(),
+            false,
+        )
+        .unwrap(),
+        xts_192: cryptokit::xts::Xts::<Aes>::aes(&(0..48).collect::<Vec<u8>>()).unwrap(),
+        xts_equal: cryptokit::xts::Xts::from_ciphers(xts_half(), xts_half(), false).unwrap(),
+        sm2_public: cryptokit::sm2::SecretKey::from_bytes(&[7; 32])
+            .unwrap()
+            .public_key(),
         gcm: (data, tag),
         lms: (lms_public, lms_signature),
         lms_key: Mutex::new(lms_key),
@@ -1962,4 +1978,41 @@ fn hkdf_extract_under_policy_returns_the_refusals_of_the_mode() {
         &[0; 32],
         &Policy::PERMISSIVE,
     ));
+}
+
+/// XTS in the mode: equal halves (however the ciphers were made, before or after entering it), XTS-AES-192, AES keys of
+/// two sizes and a data unit over 2^20 blocks (SP 800-38E section 4) are refused.
+#[test]
+fn xts_limits_in_the_mode() {
+    use cryptokit::xts::Xts;
+
+    let setup = enter();
+    let aes = |b: u8| Aes::new(&[b; 16]).unwrap();
+    let k192: Vec<u8> = (0..48).collect();
+    refused(Xts::<Aes>::aes(&k192).map(|_| ()));
+    refused(Xts::from_ciphers(aes(1), aes(1), true).map(|_| ()));
+    refused(Xts::from_ciphers(aes(1), aes(1), false).map(|_| ()));
+    let mut b = [0u8; 32];
+    refused(setup.xts_equal.encrypt_data_unit(&[0; 16], &mut b));
+    refused(setup.xts_192.decrypt_data_unit(&[0; 16], &mut b));
+    let long = || Aes::new(&[2; 32]).unwrap();
+    refused(Xts::from_ciphers(aes(1), long(), false).map(|_| ()));
+    refused(Xts::from_ciphers(long(), aes(1), false).map(|_| ()));
+    refused(setup.xts_mixed.encrypt_data_unit(&[0; 16], &mut b));
+    refused(setup.xts_mixed.decrypt_data_unit(&[0; 16], &mut b));
+    assert_eq!(b, [0u8; 32], "a refused call produces no output");
+    let k: Vec<u8> = (0..32).collect();
+    let x = Xts::<Aes>::aes(&k).unwrap();
+    let limit = (1usize << 20) * 16;
+    let mut big = vec![0u8; limit + 1];
+    refused(x.encrypt_data_unit(&[0; 16], &mut big));
+    refused(x.decrypt_data_unit(&[0; 16], &mut big));
+    x.encrypt_data_unit(&[0; 16], &mut big[..limit]).unwrap();
+}
+
+/// `Z_A` in the mode is an error, not the panic of the SM3 it would call.
+#[test]
+fn sm2_identity_hash_in_the_mode() {
+    let setup = enter();
+    refused(cryptokit::sm2::identity_hash(b"id", &setup.sm2_public));
 }

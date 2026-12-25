@@ -16,6 +16,19 @@
 - The `_under_policy` forms of the KDFs with no iteration count (`x963kdf`, `x942kdf`, the SP 800-56C one-step ones) no longer
   apply `kdf_min_iterations` and `kdf_max_iterations`; a policy whose minimum was above its maximum refused every call.
 
+### Review fixes: XTS, SM2, the SSH ChaCha tag
+
+- **XTS under a policy**: `encrypt_data_unit_under_policy` and `decrypt_data_unit_under_policy` checked the length only. They now check the algorithm
+  of each cipher, its key size and that the halves differ. A cipher from outside the crate that does not override the new defaulted
+  `BlockCipher::xts_identity` is accepted by them only under a policy that allows every algorithm.
+- **XTS in the FIPS mode** refuses equal halves however the ciphers were made (`from_ciphers` no longer trusts `keys_equal == false`: it compares one
+  encrypted block, and in any mode records equal keys), XTS-AES-192, AES keys of two sizes (new field `xts_equal_key_sizes`, method `check_xts_key_sizes`, also in `Policy::FIPS` and `CNSA2`), and a data unit over 2^20 blocks. `from_ciphers` can now return `Error::Fips`.
+- **XTS-AES-192** is refused by `Policy::FIPS` and `Policy::CNSA2` (new field `xts_refuse_aes_192`, method `check_xts_aes_key`); the primitive keeps it.
+- **SM2**: `identity_hash` returns `Error::Fips` in the mode instead of panicking; `decrypt_under_policy` added; an all-zero key stream is reported as a
+  check-value mismatch; `1 + d`, `r + k` and their Montgomery forms are wiped; a comparison that could never be true is gone.
+- `chacha20-poly1305@openssh.com`: the expected tag is wiped.
+- `clippy --no-default-features --features full` is clean again, and so are `lms` alone and `xmss` alone. The SM4 tests moved from `tests/sm.rs` to `tests/sm4.rs`.
+
 ## 0.2.0 - 2026-12-21
 
 Draft of 0.2.0: grouped by area, nothing has been tagged or published and the version in `Cargo.toml` is still 0.1.0. Within an

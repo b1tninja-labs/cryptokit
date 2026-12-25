@@ -42,6 +42,8 @@ def main() -> int:
             for m in PATH.finditer(line):
                 if 'tlskit' in line.lower():
                     continue  # a path in tlskit's history, named as such
+                if line.startswith("{", m.end()):
+                    continue  # a brace expansion such as src/name{a,b}: not one path
                 if not exists(m.group(1)):
                     bad.append(f"{f.relative_to(ROOT)}:{n}: {m.group(1)}")
             if f.suffix == ".md":

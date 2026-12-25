@@ -14,7 +14,11 @@
 //! no more than `2^20` blocks (SP 800-38E section 4 *requires* it), and the standard's key check (the two halves must differ,
 //! IEEE 1619-2007 does not require it, 1619-2018 and FIPS 140-3 IG C.I do) is a [`crate::policy::Policy`] item
 //! (`xts_distinct_key_halves`, `xts_max_data_unit_blocks`, applied by [`Xts::aes_under_policy`] and
-//! [`Xts::check_data_unit_under_policy`]) and not a refusal here. The module is **not** FIPS validated.
+//! [`Xts::check_data_unit_under_policy`]) and not a refusal here. The `_under_policy` data-unit calls apply all of them,
+//! the algorithm and the key size included. The one place the primitive refuses is the `fips-mode` feature, in the mode: equal
+//! halves, XTS-AES-192 and two AES keys of different sizes (SP 800-38E section 4 names the 256-bit and 512-bit keys only)
+//! and a data unit over 2^20 blocks. The
+//! module is **not** FIPS validated.
 //!
 //! **Evidence.** SP 800-38E (served) describes the mode and the ordering convention but not the algorithm, and IEEE 1619
 //! is not among the served documents, so the algorithm is written from its published description and held to **oracle
@@ -36,6 +40,10 @@ pub const BLOCK_LEN: usize = 16;
 
 /// Blocks processed per call of the cipher.
 const BATCH: usize = 8;
+
+/// The most blocks of a data unit in the FIPS mode: SP 800-38E section 4.
+#[cfg(feature = "fips-mode")]
+const FIPS_MAX_BLOCKS: usize = 1 << 20;
 
 /// The tweak of data unit number `sector`: the number as a 128-bit little-endian integer (IEEE 1619 section 5.1).
 #[must_use]
@@ -99,20 +107,85 @@ impl<C: BlockCipher> core::fmt::Debug for Xts<C> {
 
 impl<C: BlockCipher> Xts<C> {
     /// XTS from the data cipher `K1` and the tweak cipher `K2`. `keys_equal` says whether the two keys were the same
-    /// octets (the caller that built them knows; [`Xts::aes`] computes it).
+    /// octets; a `false` is not taken on trust: both ciphers encrypt one fixed block, and equal results count as equal keys.
     ///
     /// # Errors
     ///
-    /// [`Error::Invalid`] unless the ciphers have 128-bit blocks.
+    /// [`Error::Invalid`] unless the ciphers have 128-bit blocks; [`Error::Fips`] when the FIPS mode refuses a cipher or
+    /// the pair (equal keys, XTS-AES-192, AES keys of two sizes).
     pub fn from_ciphers(data: C, tweak: C, keys_equal: bool) -> Result<Self, Error> {
         if C::BLOCK_LEN != BLOCK_LEN {
             return Err(Error::Invalid("XTS needs a 128-bit block cipher"));
         }
-        Ok(Self {
+        data.mode_gate(false)?;
+        tweak.mode_gate(false)?;
+        let mut a = Batch::<C, 1>::zero();
+        let mut b = Batch::<C, 1>::zero();
+        data.encrypt_blocks(&mut a.blocks);
+        tweak.encrypt_blocks(&mut b.blocks);
+        let halves_equal = keys_equal | ct::eq(a.blocks[0].as_ref(), b.blocks[0].as_ref());
+        let xts = Self {
             data,
             tweak,
-            halves_equal: keys_equal,
-        })
+            halves_equal,
+        };
+        xts.fips_rules()?;
+        Ok(xts)
+    }
+
+    /// What the FIPS mode refuses of a key pair; checked when it is made and again at each use, as the mode may have been
+    /// entered in between.
+    #[cfg_attr(
+        not(feature = "fips-mode"),
+        allow(clippy::unnecessary_wraps, clippy::unused_self)
+    )]
+    fn fips_rules(&self) -> Result<(), Error> {
+        #[cfg(feature = "fips-mode")]
+        {
+            crate::fips::restrict(
+                !self.halves_equal,
+                "FIPS mode: XTS-AES needs two different keys (SP 800-38E, IG C.I)",
+            )?;
+            let (data, tweak) = (Self::aes_len(&self.data), Self::aes_len(&self.tweak));
+            crate::fips::restrict(
+                data != Some(24) && tweak != Some(24),
+                "FIPS mode: XTS-AES-192 is not approved (SP 800-38E section 4)",
+            )?;
+            crate::fips::restrict(
+                data.zip(tweak).is_none_or(|(d, t)| d == t),
+                "FIPS mode: the two XTS-AES keys have one size (SP 800-38E section 4)",
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The key length of `cipher` when it is AES.
+    fn aes_len(cipher: &C) -> Option<usize> {
+        match cipher.xts_identity() {
+            Some((crate::policy::Alg::AesXts, key_len)) => Some(key_len),
+            _ => None,
+        }
+    }
+
+    /// The rules of `policy` for this key pair: the algorithm and size of each cipher, that two AES keys have one size,
+    /// and that the keys differ.
+    fn check_keys_under_policy(&self, policy: &crate::policy::Policy) -> Result<(), Error> {
+        use crate::policy::{Alg, AlgSet};
+        for cipher in [&self.data, &self.tweak] {
+            match cipher.xts_identity() {
+                Some((Alg::AesXts, key_len)) => {
+                    policy.check_alg(Alg::AesXts)?;
+                    policy.check_xts_aes_key(key_len)?;
+                }
+                Some((alg, _)) => policy.check_alg(alg)?,
+                None if policy.algs == AlgSet::ALL => {}
+                None => return Err(Error::Policy("cipher with no XTS rule in the policy")),
+            }
+        }
+        if let (Some(data), Some(tweak)) = (Self::aes_len(&self.data), Self::aes_len(&self.tweak)) {
+            policy.check_xts_key_sizes(data, tweak)?;
+        }
+        policy.check_xts_keys(self.halves_equal)
     }
 
     /// Whether the two keys were equal when this was built (IEEE 1619-2018 section 5.1 and FIPS 140-3 IG C.I refuse that;
@@ -190,9 +263,15 @@ impl<C: BlockCipher> Xts<C> {
     fn run(&self, tweak: &[u8; 16], buf: &mut [u8], decrypt: bool) -> Result<(), Error> {
         self.data.mode_gate(decrypt)?;
         self.tweak.mode_gate(false)?;
+        self.fips_rules()?;
         if buf.len() < BLOCK_LEN {
             return Err(Error::Invalid("XTS data unit under 16 octets"));
         }
+        #[cfg(feature = "fips-mode")]
+        crate::fips::restrict(
+            buf.len().div_ceil(BLOCK_LEN) <= FIPS_MAX_BLOCKS,
+            "FIPS mode: an XTS data unit is at most 2^20 blocks (SP 800-38E section 4)",
+        )?;
         let mut t = ct::Secret::new(*tweak);
         {
             let mut tb = Batch::<C, 1>::zero();
@@ -241,7 +320,8 @@ impl<C: BlockCipher> Xts<C> {
     ///
     /// # Errors
     ///
-    /// [`Error::Invalid`] for a data unit under 16 octets; [`Error::Fips`] when the cipher refuses in the FIPS mode.
+    /// [`Error::Invalid`] for a data unit under 16 octets; [`Error::Fips`] when the cipher refuses in the FIPS mode, and in
+    /// that mode for equal keys, XTS-AES-192, AES keys of two sizes or a data unit over 2^20 blocks. `buf` is unchanged on an error.
     pub fn encrypt_data_unit(&self, tweak: &[u8; 16], buf: &mut [u8]) -> Result<(), Error> {
         self.run(tweak, buf, false)
     }
@@ -267,7 +347,8 @@ impl<C: BlockCipher> Xts<C> {
         policy.check_xts_data_unit(len)
     }
 
-    /// [`Xts::encrypt_data_unit`] after the policy's data-unit limit.
+    /// [`Xts::encrypt_data_unit`] after the rules of `policy`: the algorithm and size of each cipher, two AES keys of
+    /// one size (`xts_equal_key_sizes`), different keys (`xts_distinct_key_halves`) and the data-unit limit.
     ///
     /// # Errors
     ///
@@ -278,11 +359,13 @@ impl<C: BlockCipher> Xts<C> {
         buf: &mut [u8],
         policy: &crate::policy::Policy,
     ) -> Result<(), Error> {
+        self.check_keys_under_policy(policy)?;
         Self::check_data_unit_under_policy(buf.len(), policy)?;
         self.encrypt_data_unit(tweak, buf)
     }
 
-    /// [`Xts::decrypt_data_unit`] after the policy's data-unit limit.
+    /// [`Xts::decrypt_data_unit`] after the rules of `policy`: the algorithm and size of each cipher, two AES keys of
+    /// one size (`xts_equal_key_sizes`), different keys (`xts_distinct_key_halves`) and the data-unit limit.
     ///
     /// # Errors
     ///
@@ -293,41 +376,37 @@ impl<C: BlockCipher> Xts<C> {
         buf: &mut [u8],
         policy: &crate::policy::Policy,
     ) -> Result<(), Error> {
+        self.check_keys_under_policy(policy)?;
         Self::check_data_unit_under_policy(buf.len(), policy)?;
         self.decrypt_data_unit(tweak, buf)
     }
 }
 
 impl Xts<crate::aes::Aes> {
-    /// AES-XTS from the concatenation `K1 || K2` of two AES keys of the same size: 32 octets (XTS-AES-128), 48 (XTS-AES-192, no
-    /// standard names it, some systems offer it) or 64 (XTS-AES-256).
+    /// AES-XTS from the concatenation `K1 || K2` of two AES keys of the same size: 32 octets (XTS-AES-128), 48 (XTS-AES-192;
+    /// SP 800-38E section 4 does not name it, so the FIPS mode and `Policy::FIPS` refuse it) or 64 (XTS-AES-256).
     ///
     /// # Errors
     ///
-    /// [`Error::Invalid`] for any other length.
+    /// [`Error::Invalid`] for any other length; [`Error::Fips`] as for [`Xts::from_ciphers`].
     pub fn aes(key: &[u8]) -> Result<Self, Error> {
         if !matches!(key.len(), 32 | 48 | 64) {
             return Err(Error::Invalid("XTS-AES key length"));
         }
         let (k1, k2) = key.split_at(key.len() / 2);
         let equal = ct::eq(k1, k2);
-        #[cfg(feature = "fips-mode")]
-        crate::fips::restrict(
-            !equal,
-            "FIPS mode: XTS-AES needs two different keys (SP 800-38E, IG C.I)",
-        )?;
         Self::from_ciphers(crate::aes::Aes::new(k1)?, crate::aes::Aes::new(k2)?, equal)
     }
 
-    /// [`Xts::aes`] after the rules of `policy`: AES-XTS allowed (`Alg::AesXts`), each key at least `aes_min_key_len`, and the
-    /// two keys different when the policy has `xts_distinct_key_halves`.
+    /// [`Xts::aes`] after the rules of `policy`: AES-XTS allowed (`Alg::AesXts`), each key at least `aes_min_key_len` and not
+    /// an AES-192 one under `xts_refuse_aes_192`, and the two keys different when the policy has `xts_distinct_key_halves`.
     ///
     /// # Errors
     ///
     /// [`Error::Policy`] for a refusal; otherwise as [`Xts::aes`].
     pub fn aes_under_policy(key: &[u8], policy: &crate::policy::Policy) -> Result<Self, Error> {
         policy.check_alg(crate::policy::Alg::AesXts)?;
-        policy.check_aes_key(key.len() / 2)?;
+        policy.check_xts_aes_key(key.len() / 2)?;
         let x = Self::aes(key)?;
         policy.check_xts_keys(x.halves_equal)?;
         Ok(x)

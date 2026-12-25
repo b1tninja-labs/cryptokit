@@ -229,7 +229,19 @@ fn the_policy_names_sm2_and_the_debug_output_hides_the_key() {
         )
         .is_ok()
     );
+    let c = pk
+        .encrypt_with_nonce(b"m", &[4u8; 32], CipherLayout::C1C3C2)
+        .unwrap();
+    assert_eq!(
+        sk.decrypt_under_policy(&c, CipherLayout::C1C3C2, &Policy::PERMISSIVE)
+            .unwrap(),
+        b"m"
+    );
     for p in [&Policy::FIPS, &Policy::CNSA2] {
+        assert!(
+            sk.decrypt_under_policy(&c, CipherLayout::C1C3C2, p)
+                .is_err()
+        );
         assert!(
             sk.sign_with_nonce_under_policy(DEFAULT_ID, b"m", &[4u8; 32], p)
                 .is_err()
@@ -242,4 +254,33 @@ fn the_policy_names_sm2_and_the_debug_output_hides_the_key() {
     }
     let shown = format!("{sk:?}");
     assert!(!shown.contains("09") && shown.contains(".."), "{shown}");
+}
+
+/// A key stream of zeros and a wrong check value are one error: which of the two happened is not told apart.
+#[test]
+fn an_all_zero_key_stream_is_reported_as_a_wrong_check_value() {
+    let sk = SecretKey::from_bytes(&[3u8; 32]).unwrap();
+    let pk = sk.public_key();
+    // one octet of key stream is zero for about one nonce in 256
+    let k = (1u32..10_000)
+        .map(|i| {
+            let mut k = [0u8; 32];
+            k[28..].copy_from_slice(&i.to_be_bytes());
+            k
+        })
+        .find(|k| {
+            pk.encrypt_with_nonce(&[0], k, CipherLayout::C1C3C2)
+                .is_err()
+        })
+        .expect("a nonce whose first key stream octet is zero");
+    let mut zero = pk
+        .encrypt_with_nonce(&[], &k, CipherLayout::C1C3C2)
+        .unwrap();
+    zero.push(0);
+    let mut wrong = pk
+        .encrypt_with_nonce(b"m", &[5u8; 32], CipherLayout::C1C3C2)
+        .unwrap();
+    *wrong.last_mut().unwrap() ^= 1;
+    let told = |c: &[u8]| sk.decrypt(c, CipherLayout::C1C3C2).unwrap_err().to_string();
+    assert_eq!(told(&zero), told(&wrong));
 }

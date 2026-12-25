@@ -437,8 +437,9 @@ jobs:
             run: |
               cargo +nightly miri test --all-features --test xchacha
               cargo +nightly miri test --all-features --test xts -- --skip equal_halves_and_long_units_are_policy_not_primitive
-              cargo +nightly miri test --all-features --test sm -- --skip matches_the_oracle_for_every_length_and_a_million --skip ecb_matches_the_oracle_over_2000_keys
-              cargo +nightly miri test --all-features --test sm2
+              cargo +nightly miri test --all-features --test sm -- --skip matches_the_oracle_for_every_length_and_a_million
+              cargo +nightly miri test --all-features --test sm4 -- --skip ecb_matches_the_oracle_over_2000_keys
+              cargo +nightly miri test --all-features --test sm2 -- --skip an_all_zero_key_stream_is_reported_as_a_wrong_check_value
               cargo +nightly miri test --all-features --test ripemd -- --skip ripemd160_matches_the_oracle_for_every_length
               cargo +nightly miri test --all-features --test whirlpool -- --skip matches_the_oracle_for_every_length
           - shard: files-r9-1

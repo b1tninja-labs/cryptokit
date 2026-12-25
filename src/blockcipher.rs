@@ -54,6 +54,12 @@ pub trait BlockCipher {
         let _ = decrypt;
         Ok(())
     }
+
+    /// What [`crate::xts`] holds a keyed cipher to under a policy: the algorithm that governs it and its key length in
+    /// octets. The default names none, and then only a policy that allows every algorithm accepts the cipher in XTS.
+    fn xts_identity(&self) -> Option<(crate::policy::Alg, usize)> {
+        None
+    }
 }
 
 /// A borrowed cipher is a cipher, so that a mode can hold `&Aes` and the caller keeps the key.
@@ -71,6 +77,10 @@ impl<T: BlockCipher> BlockCipher for &T {
 
     fn mode_gate(&self, decrypt: bool) -> Result<(), Error> {
         (**self).mode_gate(decrypt)
+    }
+
+    fn xts_identity(&self) -> Option<(crate::policy::Alg, usize)> {
+        (**self).xts_identity()
     }
 }
 

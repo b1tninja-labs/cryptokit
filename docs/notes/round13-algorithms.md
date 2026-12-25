@@ -28,5 +28,7 @@ second line: their expected values were typed from memory and **each was then re
 
 ## Miri
 
+Added since: `tests/sm4.rs` (the SM4 tests, out of `tests/sm.rs`) is in the same shard; the SM2 test that searches for an all-zero key stream is skipped there as too slow.
+
 The new test targets are in the `tests-r13` shard of `.github/workflows/assurance-miri.yml`. They were **not timed under Miri**. Skipped as certainly too slow: the SM3, RIPEMD-160 and Whirlpool oracle
 tests (a million-octet message each), the SM4 2000-key ECB test and the XTS test that allocates 16 MiB.

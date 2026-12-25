@@ -349,6 +349,11 @@ impl BlockCipher for Camellia {
         crate::fips::restrict(false, NOT_APPROVED)?;
         Ok(())
     }
+
+    fn xts_identity(&self) -> Option<(crate::policy::Alg, usize)> {
+        // only the AES rules read the length
+        Some((crate::policy::Alg::Camellia, 0))
+    }
 }
 
 #[cfg(test)]

@@ -33,6 +33,7 @@ pub const TAG_LEN: usize = 16;
 /// The nonce length of [`hchacha20`]: 128 bits.
 pub const HCHACHA_NONCE_LEN: usize = 16;
 
+#[cfg(feature = "fips-mode")]
 const NOT_APPROVED: &str = "FIPS mode: XChaCha20 and Poly1305 are not approved";
 
 /// `HChaCha20`: the `ChaCha20` rounds over the state built from `key` and the 128-bit `nonce` (in the position of the block

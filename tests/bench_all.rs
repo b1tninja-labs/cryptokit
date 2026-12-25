@@ -69,7 +69,8 @@ impl Det {
     feature = "hybrid",
     feature = "composite",
     feature = "ffdh",
-    feature = "bignum"
+    feature = "bignum",
+    feature = "lms"
 ))]
 impl cryptokit::random::Random for Det {
     fn fill(&mut self, out: &mut [u8]) -> Result<(), cryptokit::random::RandomError> {

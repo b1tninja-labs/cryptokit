@@ -200,8 +200,13 @@ anywhere. **Treat it as a documented stub to be completed from the advisory.**
 * **XTS key halves and data-unit length** (`Policy::xts_distinct_key_halves`, `Policy::xts_max_data_unit_blocks`; checked by `check_xts_keys` and
   `check_xts_data_unit`): `PERMISSIVE` accepts equal halves and any length (`false`, `u64::MAX`); `FIPS` and `CNSA2` refuse equal halves and a data unit over 2^20 blocks (`true`,
   `1 << 20`: SP 800-38E section 4 for the length; the key rule is IEEE 1619-2018 as FIPS 140-3 IG C.I applies it, **not read**, so the field is a decision of the
-  owner, not a quotation). `Xts::from_ciphers` records whether the halves are equal and `encrypt_data_unit_under_policy` takes both checks; under `fips-mode`
-  `Xts::aes` refuses equal halves by itself.
+  owner, not a quotation). `Xts::from_ciphers` records whether the halves are equal (it compares one encrypted block, whatever its caller says), and the
+  `_under_policy` data-unit calls check the algorithm, each key's size, the halves and the length.
+* **XTS-AES-192** (`Policy::xts_refuse_aes_192`, checked with `aes_min_key_len` by `check_xts_aes_key`): `false` in `PERMISSIVE`, `true` in `FIPS` and `CNSA2`
+  (SP 800-38E section 4, read, names the 256-bit and 512-bit keys only).
+* **XTS-AES keys of two sizes** (`Policy::xts_equal_key_sizes`, checked by `check_xts_key_sizes`): `false` in `PERMISSIVE`, `true` in `FIPS` and `CNSA2`. Only
+  `Xts::from_ciphers` can make such a pair (AES-128 with AES-256); SP 800-38E section 4 (read) names the two sizes of the concatenated key only.
+* Under `fips-mode` the XTS primitive itself refuses equal halves, XTS-AES-192, AES keys of two sizes and a data unit over 2^20 blocks.
 * `new_under_policy` exists for SM4 and XChaCha20-Poly1305, `sign_with_nonce_under_policy`, `verify_under_policy` and the encryption pair for SM2 (all `Alg::Sm2`); the hashes
   are checked where a hash is chosen (`check_hash`), as for the existing ones.
 * SM2 has no `Curve` member: `curveSM2` is the only curve of the module, so `Alg::Sm2` is the whole switch.

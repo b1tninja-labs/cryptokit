@@ -7,7 +7,8 @@
 #![allow(clippy::pedantic)]
 
 use cryptokit::aes::Aes;
-use cryptokit::policy::Policy;
+use cryptokit::blockcipher::BlockCipher;
+use cryptokit::policy::{Alg, AlgSet, Policy};
 use cryptokit::xts::{Xts, from_swapped_order, to_swapped_order, tweak_from_sector};
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -133,4 +134,130 @@ fn tweak_and_position_matter() {
     let mut b = [0u8; 64];
     x.encrypt_data_unit(&tweak_from_sector(2), &mut b).unwrap();
     assert_ne!(a, b);
+}
+
+/// The data-unit calls under a policy apply its key rules too, not only the length limit.
+#[test]
+fn the_data_unit_calls_under_a_policy_check_the_keys_and_the_algorithm() {
+    let refuses = |x: &Xts<Aes>, p: &Policy| {
+        let mut b = [0u8; 32];
+        let e = x
+            .encrypt_data_unit_under_policy(&[0; 16], &mut b, p)
+            .is_err();
+        let d = x
+            .decrypt_data_unit_under_policy(&[0; 16], &mut b, p)
+            .is_err();
+        assert_eq!(e, d);
+        e
+    };
+    let distinct: Vec<u8> = (0..64).collect();
+    let good = Xts::<Aes>::aes(&distinct[..32]).unwrap();
+    assert!(!refuses(&good, &Policy::FIPS));
+    // equal halves
+    let equal = Xts::<Aes>::aes(&[1u8; 32]).unwrap();
+    assert!(refuses(&equal, &Policy::FIPS));
+    assert!(!refuses(&equal, &Policy::PERMISSIVE));
+    // the algorithm: CNSA 2.0 does not list AES-XTS
+    let big = Xts::<Aes>::aes(&distinct).unwrap();
+    assert!(refuses(&big, &Policy::CNSA2));
+    // the key size
+    let mut floor = Policy::PERMISSIVE;
+    floor.aes_min_key_len = 32;
+    assert!(refuses(&good, &floor));
+    assert!(!refuses(&big, &floor));
+}
+
+/// SP 800-38E section 4 names the 256-bit and 512-bit XTS keys only: the primitive takes 384 bits, `Policy::FIPS` does not.
+#[test]
+fn xts_aes_192_is_refused_by_the_fips_policy_only() {
+    let k: Vec<u8> = (0..48).collect();
+    let x = Xts::<Aes>::aes(&k).unwrap();
+    assert!(Xts::<Aes>::aes_under_policy(&k, &Policy::PERMISSIVE).is_ok());
+    assert!(Xts::<Aes>::aes_under_policy(&k, &Policy::FIPS).is_err());
+    let mut b = [0u8; 16];
+    assert!(
+        x.encrypt_data_unit_under_policy(&[0; 16], &mut b, &Policy::FIPS)
+            .is_err()
+    );
+}
+
+/// The flag of `from_ciphers` is the caller's word; equal keys are found whatever it says.
+#[test]
+fn from_ciphers_does_not_trust_a_false_keys_equal_flag() {
+    let aes = |b: u8| Aes::new(&[b; 16]).unwrap();
+    let x = Xts::from_ciphers(aes(1), aes(1), false).unwrap();
+    assert!(x.keys_equal());
+    let y = Xts::from_ciphers(aes(1), aes(2), false).unwrap();
+    assert!(!y.keys_equal());
+}
+
+/// Whether both data-unit calls under `policy` refuse the pair; they must agree.
+fn units_refused<C: BlockCipher>(x: &Xts<C>, policy: &Policy) -> bool {
+    let mut b = [0u8; 32];
+    let e = x.encrypt_data_unit_under_policy(&[0; 16], &mut b, policy);
+    let d = x.decrypt_data_unit_under_policy(&[0; 16], &mut b, policy);
+    assert_eq!(e.is_err(), d.is_err());
+    e.is_err()
+}
+
+/// AES-128 with AES-256 is neither XTS-AES-128 nor XTS-AES-256: the primitive takes the pair, the FIPS policy does not.
+#[test]
+fn aes_keys_of_two_sizes_are_refused_by_the_fips_policy_only() {
+    let short = || Aes::new(&[1; 16]).unwrap();
+    let long = || Aes::new(&[2; 32]).unwrap();
+    for x in [
+        Xts::from_ciphers(short(), long(), false).unwrap(),
+        Xts::from_ciphers(long(), short(), false).unwrap(),
+    ] {
+        assert!(units_refused(&x, &Policy::FIPS));
+        assert!(!units_refused(&x, &Policy::PERMISSIVE));
+    }
+}
+
+/// A cipher of a caller that names `IDENTITY` as what governs it in XTS (AES underneath, for a 128-bit block).
+struct Named(Aes, Option<(Alg, usize)>);
+
+impl BlockCipher for Named {
+    const BLOCK_LEN: usize = 16;
+    type Block = <Aes as BlockCipher>::Block;
+
+    fn encrypt_blocks(&self, blocks: &mut [Self::Block]) {
+        BlockCipher::encrypt_blocks(&self.0, blocks);
+    }
+
+    fn decrypt_blocks(&self, blocks: &mut [Self::Block]) {
+        BlockCipher::decrypt_blocks(&self.0, blocks);
+    }
+
+    fn xts_identity(&self) -> Option<(Alg, usize)> {
+        self.1
+    }
+}
+
+fn named(identity: Option<(Alg, usize)>) -> Xts<Named> {
+    let half = |b: u8| Named(Aes::new(&[b; 16]).unwrap(), identity);
+    Xts::from_ciphers(half(1), half(2), false).unwrap()
+}
+
+/// A cipher that is not AES is held to its own algorithm, not to AES-XTS or the AES key sizes.
+#[test]
+fn a_cipher_other_than_aes_is_held_to_its_algorithm_in_the_policy_calls() {
+    let x = named(Some((Alg::Camellia, 16)));
+    let mut without = Policy::PERMISSIVE;
+    without.algs = AlgSet::ALL.without(Alg::Camellia);
+    assert!(units_refused(&x, &without));
+    let mut other = Policy::PERMISSIVE;
+    other.algs = AlgSet::ALL.without(Alg::AesXts);
+    other.aes_min_key_len = 32;
+    assert!(!units_refused(&x, &other));
+}
+
+/// A cipher that names no algorithm passes only a policy that allows every one.
+#[test]
+fn a_cipher_of_no_known_algorithm_needs_a_policy_that_allows_all() {
+    let x = named(None);
+    assert!(!units_refused(&x, &Policy::PERMISSIVE));
+    let mut narrowed = Policy::PERMISSIVE;
+    narrowed.algs = AlgSet::ALL.without(Alg::Camellia);
+    assert!(units_refused(&x, &narrowed));
 }

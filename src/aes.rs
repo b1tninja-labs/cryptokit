@@ -690,6 +690,10 @@ impl crate::blockcipher::BlockCipher for Aes {
         let _ = decrypt;
         Ok(())
     }
+
+    fn xts_identity(&self) -> Option<(crate::policy::Alg, usize)> {
+        Some((crate::policy::Alg::AesXts, self.key_len()))
+    }
 }
 
 #[cfg(test)]

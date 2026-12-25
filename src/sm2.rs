@@ -147,7 +147,8 @@ impl SecretKey {
         let d = Secret::new(limbs_from_be::<4>(b));
         // [1, n - 2]: nonzero, below n, and d + 1 below n or equal n is excluded by 1 + d != 0 mod n
         let f = &CURVE.fnn;
-        let one_plus_d = f.add(&f.to_mont(&[1, 0, 0, 0]), &f.to_mont(&d));
+        let dm = SecretLimbs::<4>::new(f.to_mont(&d));
+        let one_plus_d = SecretLimbs::<4>::new(f.add(&f.to_mont(&[1, 0, 0, 0]), &dm));
         if !in_range(&d) || is_zero_bit(&one_plus_d) == 1 {
             return Err(Error::Invalid("SM2 private key outside [1, n-2]"));
         }
@@ -207,16 +208,18 @@ impl SecretKey {
         let f = &CURVE.fnn;
         let x1 = CURVE.fp.from_mont(&x);
         let r = f.from_mont(&f.add(&f.to_mont(&e), &f.to_mont(&x1)));
-        let rk = f.from_mont(&f.add(&f.to_mont(&r), &f.to_mont(&k)));
-        if is_zero_bit(&r) == 1 || rk == *CURVE.order() || is_zero_bit(&rk) == 1 {
+        let rm = f.to_mont(&r);
+        let km = SecretLimbs::<4>::new(f.to_mont(&k));
+        // r + k in Montgomery form, which is zero exactly when r + k = 0 mod n; it gives k away, so it is wiped
+        let rk = SecretLimbs::<4>::new(f.add(&rm, &km));
+        if is_zero_bit(&r) == 1 || is_zero_bit(&rk) == 1 {
             return Err(Error::Invalid("SM2 nonce gives r = 0 or r + k = n"));
         }
-        let rm = f.to_mont(&r);
         let dm = SecretLimbs::<4>::new(f.to_mont(&d));
-        let km = SecretLimbs::<4>::new(f.to_mont(&k));
         let rd = SecretLimbs::<4>::new(f.mul(&rm, &dm));
         let num = SecretLimbs::<4>::new(f.sub(&km, &rd));
-        let inv = SecretLimbs::<4>::new(f.inv(&f.add(&f.to_mont(&[1, 0, 0, 0]), &dm)));
+        let one_plus_d = SecretLimbs::<4>::new(f.add(&f.to_mont(&[1, 0, 0, 0]), &dm));
+        let inv = SecretLimbs::<4>::new(f.inv(&one_plus_d));
         let sm = SecretLimbs::<4>::new(f.mul(&inv, &num));
         let s = f.from_mont(&sm);
         if is_zero_bit(&s) == 1 {
@@ -249,8 +252,8 @@ impl SecretKey {
     ///
     /// # Errors
     ///
-    /// [`Error::Truncated`] for a ciphertext under 97 octets; [`Error::Invalid`] for a `C1` that is not a point of the curve, a key
-    /// stream of zeros, or a check value that does not match; [`Error::Fips`] in the FIPS mode.
+    /// [`Error::Truncated`] for a ciphertext under 97 octets; [`Error::Invalid`] for a `C1` that is not a point of the curve, or
+    /// a check value that does not match (a key stream of zeros is reported as the same error); [`Error::Fips`] in the FIPS mode.
     pub fn decrypt(&self, ciphertext: &[u8], layout: CipherLayout) -> Result<Vec<u8>> {
         fips_gate()?;
         if ciphertext.len() < 65 + 32 {
@@ -275,19 +278,33 @@ impl SecretKey {
         limbs_to_be(&CURVE.fp.from_mont(&x), &mut xy[..32]);
         limbs_to_be(&CURVE.fp.from_mont(&y), &mut xy[32..]);
         let mut t = Secret::new(kdf(&*xy, c2.len()));
-        if !t.is_empty() && t.iter().all(|&b| b == 0) {
-            return Err(Error::Invalid("SM2 key stream is all zeros"));
-        }
+        // refused with the check value's error, after the same work: which of the two failed is not to be told
+        let zero_stream = !t.is_empty() & (t.iter().fold(0, |acc, &b| acc | b) == 0);
         let mut m = Secret::new(c2.to_vec());
         for (b, k) in m.iter_mut().zip(t.iter()) {
             *b ^= k;
         }
         let u = check_value(&xy[..32], &m, &xy[32..]);
         ct::zeroize(&mut t);
-        if !ct::eq(&u, c3) {
+        if !ct::eq(&u, c3) | zero_stream {
             return Err(Error::Invalid("SM2 check value does not match"));
         }
         Ok(core::mem::take(&mut *m))
+    }
+
+    /// [`SecretKey::decrypt`] after the rules of `policy` (`Alg::Sm2`).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] for a refusal; otherwise as [`SecretKey::decrypt`].
+    pub fn decrypt_under_policy(
+        &self,
+        ciphertext: &[u8],
+        layout: CipherLayout,
+        policy: &crate::policy::Policy,
+    ) -> Result<Vec<u8>> {
+        policy.check_alg(crate::policy::Alg::Sm2)?;
+        self.decrypt(ciphertext, layout)
     }
 }
 
@@ -296,9 +313,15 @@ impl SecretKey {
 ///
 /// # Errors
 ///
-/// [`Error::TooLong`] for an identity of 8192 octets or more (its bit length must fit in 16 bits).
+/// [`Error::TooLong`] for an identity of 8192 octets or more (its bit length must fit in 16 bits); [`Error::Fips`] in the
+/// FIPS mode.
 pub fn identity_hash(id: &[u8], public_key: &PublicKey) -> Result<[u8; 32]> {
-    let entl = u16::try_from(id.len() * 8).map_err(|_| Error::TooLong("SM2 identity"))?;
+    fips_gate()?;
+    let entl = id
+        .len()
+        .checked_mul(8)
+        .and_then(|bits| u16::try_from(bits).ok())
+        .ok_or(Error::TooLong("SM2 identity"))?;
     let mut h = Sm3::new();
     h.update(&entl.to_be_bytes());
     h.update(id);
@@ -630,5 +653,58 @@ mod tests {
                 assert_eq!(sk.decrypt(&c, layout).unwrap(), m);
             }
         }
+    }
+
+    /// A ciphertext whose check value is right for the plaintext that a key stream of zeros leaves (`M = C2`): only the
+    /// refusal of that stream keeps it from decrypting.
+    #[test]
+    fn a_zero_key_stream_is_refused_even_when_the_check_value_matches() {
+        let sk = SecretKey::from_bytes(&[3u8; 32]).unwrap();
+        let pk = sk.public_key();
+        let (xm, ym) = pk.affine_mont();
+        // x2 || y2 = k P
+        let shared = |k: &[u8; 32]| {
+            let kp = CURVE.mul(&limbs_from_be::<4>(k), &CURVE.from_affine(&xm, &ym));
+            let (x, y) = CURVE.to_affine(&kp).unwrap();
+            let mut xy = [0u8; 64];
+            limbs_to_be(&CURVE.fp.from_mont(&x), &mut xy[..32]);
+            limbs_to_be(&CURVE.fp.from_mont(&y), &mut xy[32..]);
+            xy
+        };
+        // one octet of key stream is zero for about one nonce in 256
+        let k = (1u32..10_000)
+            .map(|i| {
+                let mut k = [0u8; 32];
+                k[28..].copy_from_slice(&i.to_be_bytes());
+                k
+            })
+            .find(|k| kdf(&shared(k), 1) == [0])
+            .expect("a nonce whose first key stream octet is zero");
+        let xy = shared(&k);
+        // C1 || C3 of the empty message; its C3 shows that (x2, y2) are the ones encryption uses
+        let empty = pk
+            .encrypt_with_nonce(&[], &k, CipherLayout::C1C3C2)
+            .unwrap();
+        assert_eq!(empty[65..], check_value(&xy[..32], &[], &xy[32..]));
+        let mut forged = empty[..65].to_vec();
+        forged.extend_from_slice(&check_value(&xy[..32], b"m", &xy[32..]));
+        forged.push(b'm');
+        assert_eq!(
+            sk.decrypt(&forged, CipherLayout::C1C3C2),
+            Err(Error::Invalid("SM2 check value does not match"))
+        );
+    }
+
+    /// `1 + d` while the key is checked, and `1 + d` and `r + k` while signing, are wiped with the rest.
+    #[test]
+    fn the_key_check_and_signing_wipe_their_temporaries() {
+        let before = ct::observe::nonzero_drops();
+        let sk = SecretKey::from_bytes(&[7u8; 32]).unwrap();
+        let checking = ct::observe::nonzero_drops() - before;
+        let before = ct::observe::nonzero_drops();
+        sk.sign_with_nonce(DEFAULT_ID, b"message", &[9u8; 32])
+            .unwrap();
+        let signing = ct::observe::nonzero_drops() - before;
+        assert_eq!((checking, signing), (3, 37));
     }
 }

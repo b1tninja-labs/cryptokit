@@ -569,6 +569,12 @@ pub struct Policy {
     /// The most blocks of 128 bits one XTS data unit may have: SP 800-38E section 4 says `2^20`, IEEE 1619 section 5.1
     /// recommends it. `u64::MAX` is no limit.
     pub xts_max_data_unit_blocks: u64,
+    /// Refuses XTS-AES-192 (a 48-octet key): SP 800-38E section 4 names the 256-bit (XTS-AES-128) and 512-bit
+    /// (XTS-AES-256) keys only.
+    pub xts_refuse_aes_192: bool,
+    /// Refuses an AES-XTS pair whose two keys differ in size: XTS-AES-128 and XTS-AES-256 are two keys of one size each
+    /// (SP 800-38E section 4: 256 and 512 bits in all).
+    pub xts_equal_key_sizes: bool,
 }
 
 const SHA2_LONG: HashSet = HashSet::of(&[HashId::Sha384, HashId::Sha512]);
@@ -628,6 +634,8 @@ impl Policy {
         hkdf_prk_at_least_hash_len: false,
         xts_distinct_key_halves: false,
         xts_max_data_unit_blocks: u64::MAX,
+        xts_refuse_aes_192: false,
+        xts_equal_key_sizes: false,
     };
 
     /// The input limits that the `fips-mode` feature applies, as data. It mirrors, for the operations that take a
@@ -730,6 +738,8 @@ impl Policy {
         hkdf_prk_at_least_hash_len: true,
         xts_distinct_key_halves: true,
         xts_max_data_unit_blocks: 1 << 20,
+        xts_refuse_aes_192: true,
+        xts_equal_key_sizes: true,
     };
 
     /// The CNSA 2.0 algorithm set, **read second-hand and partial**.
@@ -792,6 +802,8 @@ impl Policy {
         hkdf_prk_at_least_hash_len: false,
         xts_distinct_key_halves: true,
         xts_max_data_unit_blocks: 1 << 20,
+        xts_refuse_aes_192: true,
+        xts_equal_key_sizes: true,
     };
 
     /// Whether the algorithm family is allowed at all.
@@ -1114,6 +1126,37 @@ impl Policy {
     pub const fn check_xts_keys(&self, halves_equal: bool) -> Result<()> {
         if halves_equal && self.xts_distinct_key_halves {
             Err(Error::Policy("xts key halves are equal"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether an AES-XTS key whose halves are `key_len` octets each may be used: [`Self::check_aes_key`] and
+    /// [`Self::xts_refuse_aes_192`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] naming the rule broken.
+    pub const fn check_xts_aes_key(&self, key_len: usize) -> Result<()> {
+        if let Err(e) = self.check_aes_key(key_len) {
+            return Err(e);
+        }
+        if key_len == 24 && self.xts_refuse_aes_192 {
+            Err(Error::Policy("XTS-AES-192 is not allowed"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether AES-XTS may take a data key of `data_len` octets with a tweak key of `tweak_len`
+    /// ([`Self::xts_equal_key_sizes`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Policy`] when the sizes differ and the policy refuses that.
+    pub const fn check_xts_key_sizes(&self, data_len: usize, tweak_len: usize) -> Result<()> {
+        if data_len != tweak_len && self.xts_equal_key_sizes {
+            Err(Error::Policy("XTS keys of two sizes are not allowed"))
         } else {
             Ok(())
         }

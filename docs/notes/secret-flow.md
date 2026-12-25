@@ -943,10 +943,10 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/ascon.rs` | secret | 32 | 1 |
 | `src/blake3.rs` | secret | 13 | 0 |
 | `src/xchacha.rs` | secret | 12 | 0 |
-| `src/xts.rs` | secret | 29 | 1 |
+| `src/xts.rs` | secret | 48 | 2 |
 | `src/sm3.rs` | secret | 2 | 0 |
 | `src/sm4.rs` | secret | 5 | 0 |
-| `src/sm2.rs` | secret | 68 | 1 |
+| `src/sm2.rs` | secret | 67 | 1 |
 | `src/ripemd.rs` | secret | 14 | 0 |
 | `src/whirlpool.rs` | secret | 10 | 0 |
 | `src/xaes.rs` | secret | 13 | 0 |
@@ -1336,12 +1336,15 @@ Each new branch site was read; none is on a secret.
   rounds are a loop counter). The sites are the `?` of the key and nonce length checks (public), the `#[cfg(feature = "fips-mode")]`
   `restrict` (a constant) and the `?` on the inner `ChaCha20Poly1305`. The tag comparison is the inner AEAD's `ct::eq`. The
   subkey and the intermediate state are wiped `ct::Secret` guards; the raw `hchacha20` return value is an array the caller wipes.
-* `xts.rs` (28 sites, 1 `ct::eq`): `double` (the multiplication by alpha) is a shift and a `0x87 & carry.wrapping_neg()` mask, not a
+* `xts.rs` (48 sites, 2 `ct::eq`): `double` (the multiplication by alpha) is a shift and a `0x87 & carry.wrapping_neg()` mask, not a
   branch on the top bit. The sites are the length checks (`buf.len() < 16`, `b == 0`, the ciphertext-stealing split: the data
   unit length is public by definition, it is the sector size), the `decrypt` flag (public), the `?` of `mode_gate` and of the
   checks. The one `ct::eq` compares the two key halves at construction to set `halves_equal`; its result is only
   the policy's input and is not secret-dependent control flow beyond that bit (an observer learning that the halves are equal
-  learns nothing a caller who built `K1 || K2` does not know). The masks `T_j` are wiped after each batch.
+  learns nothing a caller who built `K1 || K2` does not know). The masks `T_j` are wiped after each batch. The second
+  `ct::eq` (`from_ciphers`) compares what the two ciphers make of one zero block, in wiped buffers, and is OR-ed into the same
+  flag without a branch. The added branches are on that flag (refusing equal keys: the FIPS mode and the policy), on the
+  algorithm name and key length of a cipher (and whether the two AES lengths agree), on the policy's own fields and on the data-unit length, all public but the flag.
 * `sm3.rs` (2 sites): the rounds `j < 16` selector of `T`, FF and GG is a loop counter (public); the message
   words are never branched on. The 68-word expanded message and the state are wiped.
 * `sm4.rs` (5 sites): the `decrypt` flag selects the round-key order (public); the `?` of the key length check; no branch on a
@@ -1357,13 +1360,14 @@ Each new branch site was read; none is on a secret.
 
 What is not claimed: the compiler may turn a masked scan into an indexed load (the caveat of `sbox.rs`); nothing was measured.
 
-### SM2 (`sm2.rs`, 68 branch sites, 1 `ct::eq`)
+### SM2 (`sm2.rs`, 67 branch sites, 1 `ct::eq`)
 
 The sites are in four groups. (1) `?`, `ok_or` and length and range checks on **public** values: key, point, signature and ciphertext lengths, the identity length, coordinates below `p`, `r` and `s` in range (verification is
 variable time on public values). (2) Checks that reject a **secret** only in an event of probability about `2^-256` and that the standard says to answer by drawing another value: the nonce outside `[1, n - 1]`, `r = 0`,
-`r + k = n`, `s = 0`, a nonce whose `kG` is the point at infinity, and a key stream of all zeros in encryption and decryption (`2^-8 len`); an attacker who sees the refusal learns only that the draw was bad. (3) The private key range check
+`r + k = n`, `s = 0`, a nonce whose `kG` is the point at infinity, and a key stream of all zeros in encryption (`2^-8 len`; in decryption it is OR-ed without a branch into the check-value verdict and reported as that error); an attacker who sees the refusal learns only that the draw was bad. (3) The private key range check
 in `SecretKey::from_bytes` (`d` in `[1, n - 2]`): it runs once, on the caller's key, and reveals only that a key is invalid. (4) The ciphertext check value `C3` is compared with `ct::eq` and nothing is returned on a mismatch; the
-layout switch is on public data. No branch is on a bit of `d`, of a nonce or of a shared point; the scalar multiplications are the engine's constant-time `mul`, the signing products are Montgomery operations on guarded limbs.
+layout switch is on public data. The count takes in the unit-test module (an attribute separates its `#[cfg(test)]` from
+`mod`), whose search for a nonce with a zero key stream is on test values. No branch is on a bit of `d`, of a nonce or of a shared point; the scalar multiplications are the engine's constant-time `mul`, the signing products are Montgomery operations on guarded limbs.
 ## SSH ciphers (2026-12-19): `blowfish`, `twofish`, `serpent`, `idea`, `bcrypt_pbkdf`, `sshchacha`
 
 Read line by line against the questions above.

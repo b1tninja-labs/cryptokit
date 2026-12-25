@@ -401,7 +401,8 @@ blocks every service listed there, the new ones included.
 
 None of the algorithms added in round 13 has a known-answer self-test, because none is approved. `Policy::FIPS` and `fips-mode` refuse XChaCha20-Poly1305, SM2, SM3, SM4, RIPEMD (all widths) and
 Whirlpool (constructors return `Error::Fips`, the infallible functions panic through `fips::forbid`). AES-XTS is approved (SP 800-38E) and inherits the AES self-test; in the mode
-`Xts::aes` also refuses equal key halves, as FIPS 140-3 IG C.I requires. `selftest::TESTS` is unchanged.
+XTS also refuses equal key halves (FIPS 140-3 IG C.I, not read), XTS-AES-192 and a data unit over 2^20 blocks (SP 800-38E section 4), for `Xts::aes` and
+`Xts::from_ciphers` alike. `sm2::identity_hash` returns `Error::Fips`. `selftest::TESTS` is unchanged.
 ## SSH ciphers (2026-12-19)
 
 | Function | Decision | Reading |

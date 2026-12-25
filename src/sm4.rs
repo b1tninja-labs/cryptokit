@@ -191,6 +191,10 @@ impl BlockCipher for Sm4 {
         crate::fips::restrict(false, NOT_APPROVED)?;
         Ok(())
     }
+
+    fn xts_identity(&self) -> Option<(crate::policy::Alg, usize)> {
+        Some((crate::policy::Alg::Sm4, KEY_LEN))
+    }
 }
 
 #[cfg(test)]
