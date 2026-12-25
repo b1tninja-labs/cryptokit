@@ -45,13 +45,13 @@ not have; it is executed and the refusal asserted, whatever its verdict.
 | `aes_gcm_test.json` (316) | 229 / 87 | 0 / 0 | none since 2026-12-16: every IV size and `AES-192` are computed (`Aes192Gcm` is new) |
 | `aes_gmac_test.json` (414) | 90 / 324 | 0 / 0 | none since 2026-12-16 |
 | `chacha20_poly1305_test.json` (325) | 256 / 60 | 0 / 9 | nonce not 96 bits |
-| `chacha20_counter_test.json` (42) | 11 / 3 | 25 / 3 | `XChaCha20` |
+| `chacha20_counter_test.json` (42) | 36 / 6 | 0 / 0 | none with the `xchacha` feature; without it the 25 / 3 `XChaCha20` cases are refused |
 | `aes_cbc_pkcs5_test.json` (216) | 72 / 144 | 0 / 0 | |
 
 - **GMAC** is run as GCM with an empty plaintext and the message as additional data (SP 800-38D section 5.2).
-- **`XChaCha20`** (192-bit nonce, 64-bit counter) cannot be expressed to `chacha20_xor`, whose parameters are typed
-  `[u8; 12]` and `u32`. The refusal asserted is that the nonce does not convert and that the AEAD rejects it. No
-  `XChaCha20` keystream is tested.
+- **`XChaCha20`** (192-bit nonce, 64-bit counter) is computed with `xchacha::xchacha20_xor_counter64`: the carry past
+  `2^32` and the refusal to pass `2^64 - 1` (the buffer unchanged) are both cases of the file. The IETF AEAD is also
+  asserted to reject the 192-bit nonce.
 - **PKCS #5.** `cbc` is raw CBC, so the test pads and strips (RFC 8018 appendix B.2.5). A `valid` case must strip to
   `msg` and `pad(msg)` must encrypt to `ct`. An `invalid` case (bad or absent padding) must fail the strip, and its
   raw decryption must encrypt back to `ct`. The rejection of bad padding is therefore a property of the test's strip

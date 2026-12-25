@@ -4,9 +4,13 @@
 
 #[path = "common/public_key_wycheproof.rs"]
 mod wp;
+#[path = "common/wy_decode.rs"]
+mod wyd;
 
+use cryptokit::x25519;
 use cryptokit::x25519::{SecretKey, diffie_hellman, x25519};
 use wp::{Verdict, check};
+use wyd::Enc;
 
 fn run(file: &str) {
     wp::run(file, |c| {
@@ -34,4 +38,34 @@ fn run(file: &str) {
     });
 }
 
-wp::files!(run, prefixes ["x25519_"], x25519_raw => "x25519_test");
+/// The ASN.1, JWK and PEM files: the test unwraps the keys (`common/wy_decode.rs`) and pins how many non-valid cases
+/// it refuses before the crate sees them.
+fn wrapped(file: &str) {
+    let mut refused = 0;
+    wp::run(file, |c| {
+        wyd::wrapped_xdh_case!(x25519, file, c, refused, 32)
+    });
+    let want = match Enc::of(file) {
+        Enc::Asn => 19,
+        Enc::Jwk => 13,
+        Enc::Pem => 0,
+    };
+    assert_eq!(refused, want, "{file}: cases refused by the test's decoder");
+}
+
+fn either(file: &str) {
+    if file == "x25519_test" {
+        run(file);
+    } else {
+        wrapped(file);
+    }
+}
+
+wp::files!(
+    either,
+    prefixes ["x25519_"],
+    x25519_raw => "x25519_test",
+    x25519_asn => "x25519_asn_test",
+    x25519_jwk => "x25519_jwk_test",
+    x25519_pem => "x25519_pem_test",
+);

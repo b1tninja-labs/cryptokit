@@ -15,6 +15,9 @@
     clippy::format_collect
 )]
 
+#[path = "common/wy_sym.rs"]
+mod wy;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -662,3 +665,64 @@ fn secp256k1_generator_reproduces_the_rfc_9591_appendix_e_5_points() {
 #[test]
 #[ignore = "not implemented: pk.secp_small_curves: their parameters are in no served specification"]
 fn secp_small_koblitz_curves() {}
+
+/// Project Wycheproof's list of curve parameters, against every prime curve of the crate through its public interface:
+/// the file's base point is accepted, `1 G` is it, `(n - 1) G = -G` and `n` is refused as a scalar.
+#[cfg(all(
+    feature = "secp256k1",
+    feature = "ecc-p192",
+    feature = "brainpool",
+    feature = "bignum"
+))]
+#[test]
+fn wycheproof_ec_prime_order_curves() {
+    use cryptokit::bignum::Uint;
+    use cryptokit::{
+        bp224r1, bp256r1, bp320r1, bp384r1, bp512r1, p192, p224, p256, p384, p521, secp256k1,
+    };
+    macro_rules! curve {
+        ($curve:ident, $c:expr) => {{
+            let int = |k: &str| Uint::from_be_bytes(&$c.hex(k)).unwrap();
+            let (p, n, gx, gy) = (int("p"), int("n"), int("gx"), int("gy"));
+            let w = p.bits().div_ceil(8);
+            let mut point = vec![4];
+            point.extend(gx.to_be_bytes_padded(w).unwrap());
+            point.extend(gy.to_be_bytes_padded(w).unwrap());
+            let g = $curve::PublicKey::from_sec1_uncompressed(&point)
+                .map_err(|e| format!("the file's base point is refused: {e:?}"))?;
+            let sk = |v: &Uint| {
+                $curve::SecretKey::from_bytes(&v.to_be_bytes_padded($curve::SCALAR_LEN).unwrap())
+            };
+            wy::check(
+                sk(&Uint::one()).map(|k| k.public_key()) == Ok(g),
+                "1 G differs from the file's base point",
+            )?;
+            let neg =
+                sk(&n.sub(&Uint::one()).unwrap()).map(|k| k.public_key().to_sec1_uncompressed());
+            let mut want = g.to_sec1_uncompressed();
+            want[1 + w..].copy_from_slice(&p.sub(&gy).unwrap().to_be_bytes_padded(w).unwrap());
+            wy::check(neg == Ok(want) && sk(&n).is_err(), "group order differs")
+        }};
+    }
+    let mut not_built = 0;
+    wy::run("ec_prime_order_curves_test", |c| {
+        match c.test.field("name").str() {
+            "secp192r1" => curve!(p192, c),
+            "secp224r1" => curve!(p224, c),
+            "secp256r1" => curve!(p256, c),
+            "secp384r1" => curve!(p384, c),
+            "secp521r1" => curve!(p521, c),
+            "secp256k1" => curve!(secp256k1, c),
+            "brainpoolP224r1" => curve!(bp224r1, c),
+            "brainpoolP256r1" => curve!(bp256r1, c),
+            "brainpoolP320r1" => curve!(bp320r1, c),
+            "brainpoolP384r1" => curve!(bp384r1, c),
+            "brainpoolP512r1" => curve!(bp512r1, c),
+            _ => {
+                not_built += 1;
+                Ok(())
+            }
+        }
+    });
+    assert_eq!(not_built, 15, "curves of the file the crate does not build");
+}

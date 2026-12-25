@@ -108,7 +108,8 @@ const fn approved_digest_len(len: usize) -> bool {
 /// Generates the ECDSA API of one curve as a module of this one.
 macro_rules! ecdsa_curve {
     ($modname:ident, $curve:ident, $n:literal, $len:literal, $qbits:literal, $top:literal,
-     fips_sign: $fips_sign:expr, fips_verify: $fips_verify:expr, fips_needs: $fips_needs:expr) => {
+     fips_sign: $fips_sign:expr, fips_verify: $fips_verify:expr, fips_needs: $fips_needs:expr
+     $(, extra: { $($extra:item)* })?) => {
         /// ECDSA over the curve of the same name.
         pub mod $modname {
             use super::Hmac;
@@ -1002,6 +1003,8 @@ macro_rules! ecdsa_curve {
                 out.extend_from_slice(&body);
                 Ok(out)
             }
+
+            $($($extra)*)?
         }
     };
 }
@@ -1029,7 +1032,37 @@ ecdsa_curve!(bp512r1, bp512r1, 8, 64, 512, 0xff, fips_sign: false, fips_verify: 
 
 // secp256k1: SP 800-186 appendix H.2 allows it for blockchain-related applications only, so the FIPS mode refuses it.
 #[cfg(feature = "secp256k1")]
-ecdsa_curve!(secp256k1, secp256k1, 4, 32, 256, 0xff, fips_sign: false, fips_verify: false, fips_needs: &[]);
+ecdsa_curve!(secp256k1, secp256k1, 4, 32, 256, 0xff, fips_sign: false, fips_verify: false, fips_needs: &[], extra: {
+    /// [`verify`] that also refuses a high `s`, one above `n / 2`: the "low-s" rule of Bitcoin and Ethereum against
+    /// signature malleability, since `(r, n - s)` verifies wherever `(r, s)` does. It is not part of ECDSA, so
+    /// [`verify`] accepts both; choose this one where the protocol has the rule. The signing functions of this module
+    /// do not normalise `s`, so a signature they make may be refused here.
+    ///
+    /// # Errors
+    ///
+    /// Everything [`verify`] returns, and [`Error::Invalid`] for a signature that verifies but has a high `s`.
+    pub fn verify_low_s(key: &PublicKey, digest: &[u8], signature: &[u8]) -> Result<(), Error> {
+        verify(key, digest, signature)?;
+        // floor(n / 2), little-endian limbs; n is odd, so `s <= half` or `n - s <= half`, never both
+        let n = CURVE.order();
+        let half: [u64; 4] =
+            core::array::from_fn(|i| (n[i] >> 1) | n.get(i + 1).map_or(0, |next| next << 63));
+        // `s` of a verified signature is public
+        if lt(&half, &limbs_from_be::<4>(&signature[SCALAR_LEN..])) {
+            return Err(Error::Invalid("signature has a high s"));
+        }
+        Ok(())
+    }
+
+    /// [`verify_low_s`] for a DER `ECDSA-Sig-Value`; see [`parse_der`] for the strictness applied.
+    ///
+    /// # Errors
+    ///
+    /// Everything [`parse_der`] and [`verify_low_s`] return.
+    pub fn verify_der_low_s(key: &PublicKey, digest: &[u8], der: &[u8]) -> Result<(), Error> {
+        verify_low_s(key, digest, &parse_der(der)?)
+    }
+});
 // The binary-field curves (feature ecc-binary): src/ecdsa_binary.rs.
 #[cfg(feature = "ecc-binary")]
 pub use crate::ecdsa_binary::{

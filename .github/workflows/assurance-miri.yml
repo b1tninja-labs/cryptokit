@@ -414,6 +414,15 @@ jobs:
               cargo +nightly miri test --all-features --test wycheproof_ed448 -- --exact every_run_file_of_the_manifest_has_a_test
               cargo +nightly miri test --all-features --test wycheproof_rsa -- --exact every_run_file_of_the_manifest_has_a_test
               cargo +nightly miri test --all-features --test wycheproof_x25519 -- --exact every_run_file_of_the_manifest_has_a_test
+          # Added with the Wycheproof files of 2026-12-25: the cheap tests of the three new targets (the secp256k1 manifest
+          # check, HMAC-SM3, one CBC-HMAC file), each under 7 minutes on a loaded machine. `seed_wrap` of the same target did
+          # not finish in 25 minutes and is left out.
+          - shard: files-gap
+            miriflags: -Zmiri-strict-provenance -Zmiri-disable-isolation
+            run: |
+              cargo +nightly miri test --all-features --test wycheproof_national -- --exact hmac_sm3
+              cargo +nightly miri test --all-features --test wycheproof_pbes2 -- --exact a128cbc_hs256
+              cargo +nightly miri test --all-features --test wycheproof_secp256k1 -- --exact every_run_file_of_the_manifest_has_a_test
           # Slow tests that read the repository's files.
           - shard: files-slow
             miriflags: -Zmiri-strict-provenance -Zmiri-disable-isolation

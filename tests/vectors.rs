@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+/// How many files are run; a file that stops being run must lower this on purpose.
+const RUN_FILES: usize = 284;
 const PIN: &str = "c0cfeee0654850a5f407628a00381e6e685227cd";
 
 fn root() -> &'static Path {
@@ -118,7 +120,7 @@ fn wycheproof_no_case_dropped() {
         }
     }
     let run = run_files();
-    assert!(run.len() >= 102, "only {} files are run", run.len());
+    assert!(run.len() >= RUN_FILES, "only {} files are run", run.len());
     for file in run {
         let doc = json::parse(&text(&data().join("wycheproof").join(&file)));
         let cases: usize = doc

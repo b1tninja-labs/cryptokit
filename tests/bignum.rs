@@ -6,6 +6,8 @@
 
 #[path = "common/public_key_support.rs"]
 mod common;
+#[path = "common/wy_sym.rs"]
+mod wy;
 
 use common::{Rng, uint_hex};
 use cryptokit::bignum::{MAX_BITS, Uint};
@@ -356,4 +358,44 @@ fn secret_operations_are_constant_time() {
         seen_ok > 100 && seen_err > 100,
         "{seen_ok} accepted, {seen_err} refused"
     );
+}
+
+/// The bases of the random-base test, from the seeded test generator.
+struct Witnesses(Rng);
+
+impl cryptokit::random::Random for Witnesses {
+    fn fill(&mut self, out: &mut [u8]) -> Result<(), cryptokit::random::RandomError> {
+        out.copy_from_slice(&self.0.bytes(out.len()));
+        Ok(())
+    }
+}
+
+/// Every case of Wycheproof's primality list, through the fixed-base test and the random-base one. The negative integers
+/// are not representable in `Uint`.
+#[test]
+fn wycheproof_primality() {
+    let mut rng = Witnesses(Rng(0x7779_6368_6570_726f));
+    for random in [false, true] {
+        let mut negative = 0;
+        wy::run("primality_test", |c| {
+            let v = c.hex("value");
+            if v.first().is_some_and(|&b| b >= 0x80) {
+                negative += 1;
+                return Ok(());
+            }
+            let n = Uint::from_be_bytes(&v).map_err(|e| format!("{e:?}"))?;
+            let got = if random {
+                n.is_probable_prime_random(40, &mut rng)
+                    .map_err(|e| format!("{e:?}"))?
+            } else {
+                n.is_probable_prime(64)
+            };
+            match c.verdict {
+                wy::Verdict::Valid => wy::check(got, "prime reported composite"),
+                wy::Verdict::Invalid => wy::check(!got, "composite reported prime"),
+                wy::Verdict::Acceptable => Ok(()),
+            }
+        });
+        assert_eq!(negative, 14, "negative integers of the file");
+    }
 }

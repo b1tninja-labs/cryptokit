@@ -40,13 +40,9 @@ Mutation: `log2(h) - 1` doublings fails all eight curves. The prime curves have 
 * **sect193r1, sect193r2, sect239k1.** Not in SP 800-186; their SEC 2 definitions are not served.
 * **secp160r1, secp160r2, secp160k1, secp192k1, secp224k1.** No served text prints the parameters; searched again on
   2026-12-19 through the RFC, draft, C2SP, W3C, NIST and ISO tools (`rfc_*`, `draft_*`, `c2sp_*`, `w3c_*`, `nist_*`, `iso_*`).
-* **Project Wycheproof for these curves.** `UPSTREAM.tsv` pins `ecdh_secp256k1_test`, `ecdh_secp256k1_webcrypto_test`, the
-  eleven `ecdsa_secp256k1_*` files and `ecdh_sect283k1`, `283r1`, `409k1`, `409r1`, `571k1`, `571r1`. It lists no `ecdsa_sect*`
-  file and no `ecdh_sect163` or `ecdh_sect233` file. None of them is vendored and no local copy exists (searched
-  `D:\code` and `D:\reference`). Fetching them is a download that needs the owner's permission, which this task did not have, so
-  they are **not run**; `manifest/*.tsv` keeps them `excluded`. The evidence below is therefore an own oracle plus RFC vectors
-  (and, since 2026-12-19, a cross-check against OpenSSL 3.5.6: `docs/notes/crosscheck-pk.md`)
-  and not the Wycheproof edge cases (invalid points of the sect curves, malformed signatures for secp256k1).
+* **Project Wycheproof for these curves.** Vendored and run: the two secp256k1 and six sect ECDH files
+  (`tests/binary_curves.rs::wycheproof_secp256k1_and_sect_files`) and the eleven `ecdsa_secp256k1_*` files
+  (`tests/wycheproof_secp256k1.rs`). Upstream has no `ecdsa_sect*` file and no `ecdh_sect163` or `ecdh_sect233` file.
 
 ## secp256k1: where `G` comes from
 
@@ -211,8 +207,8 @@ masked shifts of an `N`-limb value.
 
 ## Not verified
 
-* Project Wycheproof's secp256k1 and sect files: not vendored, **not run** (download needs permission). The oracle and RFC 6979
-  vectors stand in. Wycheproof's invalid-point and signature-malleability cases for these curves have not been exercised.
+* secp256k1 `verify` accepts a high `s`, as ECDSA does; `verify_low_s` and `verify_der_low_s` are the opt-in rule that
+  refuses it. Binary-curve ECDSA has no Wycheproof file.
 * SEC 1 is not served: the `02`/`03` compressed-point octet for binary curves (`2 + t`) is SEC 1's convention, not SP 800-186's;
   SP 800-186 D.2.2 defines only the bit `t`. The oracle's compressed forms use the same convention, so they do not check it
   independently; RFC 5480 2.2 names the octets `02` and `03` without defining the mapping for binary curves.

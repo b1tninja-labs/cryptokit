@@ -127,8 +127,7 @@ order `n` from RFC 9591 section 6.5, and the base point `G` **derived** by `test
 identity, and the result begins with the words the previous version of this note searched for (79BE667E F9DCBBAC). Because the derivation uses a protocol's examples rather
 than a curve specification, the evidence is stated as it is: the RFC computed its points with the real `G`, and a wrong `G`
 would not reproduce five unrelated points. It is refused by the FIPS mode (SP 800-186 H.2: blockchain applications only) and by
-`Policy::FIPS`. Project Wycheproof's secp256k1 files are in the pin and are not vendored (see `docs/notes/ec-binary.md`
-"Not verified").
+`Policy::FIPS`. Project Wycheproof's secp256k1 files are run (`docs/notes/ec-binary.md`).
 
 **GOST and SM2 curves**: not part of this request. The binary-field curves are in `docs/notes/ec-binary.md`.
 

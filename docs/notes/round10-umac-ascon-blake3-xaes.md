@@ -47,9 +47,9 @@ intact; the mathematical symbols are garbled, so equation structure was cross-re
   Table 14, the round constants of Table 5, the rotations and the byte order); the IV construction of Appendix B;
   and hash, XOFs and the AEAD against an independent **bit-string transcription of the pseudocode** that shares no code with
   the module. Table 12 does not cover the AEAD's initial state (a different layout), the padding of the last block or
-  the finalization; those rest on the transcription, which is the same reading of the same text. **The AEAD therefore has
-  no published vector here.** The Wycheproof file `ascon_sp800_232_aead128_test.json` (252 cases) is in `UPSTREAM.tsv` and
-  not on disk; `tests/ascon.rs::wycheproof_ascon_sp800_232_aead128` is the `#[ignore]` stub that keeps the row open.
+  the finalization; those rest on the transcription, which is the same reading of the same text. The AEAD also
+  runs Wycheproof's `ascon_sp800_232_aead128_test.json` (252 cases, vendored since):
+  `tests/ascon.rs::wycheproof_ascon_sp800_232_aead128`.
 * **Side channels.** Only XOR, AND, NOT and rotation on the state; the S-box is the formula (no table). A failed open
   re-encrypts the buffer to put the ciphertext back (the verdict is public to the caller). Tag compare is `ct::eq`.
 * **Wiping.** State, key words, masked nonce, rate bytes, tag and the sponge's buffer are guards.
@@ -111,7 +111,6 @@ and the conversions between byte strings and words other than the ones above.
 ## What was not verified
 
 * No disassembly or `cargo asm`: every constant-time statement is about the source. The NH multiplication limit above stands.
-* The Ascon AEAD against any published vector (none served, Wycheproof not vendored).
 * The XAES CMAC subkey step against SP 800-38B; the BLAKE3 oracle against anything but the python package.
 * Miri was not run. Miri-too-slow tests: `tests/umac.rs::rfc_4418_appendix_row_32_mebibytes_reaches_the_128_bit_poly`
   and `tests/xaes.rs::accumulated_randomized_test_1_000_000` (also `accumulated_randomized_test_10_000` is slow under Miri).

@@ -4,7 +4,12 @@
 //! Every case of a run file is executed; the number of `valid`, `invalid` and `acceptable` cases executed is asserted
 //! against [`RUN`], which is the file's own totals. A missing file panics. A panic inside the code under test is a
 //! failure of that case. The files run and left out are listed in `tests/data/wycheproof/manifest/public-key.tsv`.
-#![allow(dead_code, reason = "each test crate uses a different subset")]
+#![allow(
+    dead_code,
+    unused_imports,
+    unused_macros,
+    reason = "each test crate uses a different subset"
+)]
 
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -181,6 +186,41 @@ pub const RUN: &[(&str, usize, usize, usize)] = &[
     ),
     ("x25519_test", 264, 0, 254),
     ("x448_test", 253, 12, 245),
+    ("ecdh_secp224r1_pem_test", 439, 45, 230),
+    ("ecdh_secp256k1_test", 473, 49, 230),
+    ("ecdh_secp256k1_webcrypto_test", 473, 23, 0),
+    ("ecdh_secp256r1_pem_test", 330, 52, 230),
+    ("ecdh_secp256r1_test", 330, 52, 230),
+    ("ecdh_secp256r1_webcrypto_test", 330, 23, 0),
+    ("ecdh_secp384r1_pem_test", 771, 46, 230),
+    ("ecdh_secp384r1_test", 771, 46, 230),
+    ("ecdh_secp384r1_webcrypto_test", 771, 23, 0),
+    ("ecdh_secp521r1_pem_test", 632, 56, 228),
+    ("ecdh_secp521r1_test", 632, 56, 228),
+    ("ecdh_secp521r1_webcrypto_test", 632, 23, 0),
+    ("ecdh_sect283k1_test", 16, 22, 229),
+    ("ecdh_sect283r1_test", 16, 20, 224),
+    ("ecdh_sect409k1_test", 14, 22, 229),
+    ("ecdh_sect409r1_test", 14, 20, 224),
+    ("ecdh_sect571k1_test", 18, 22, 227),
+    ("ecdh_sect571r1_test", 15, 20, 222),
+    ("ecdsa_secp256k1_sha256_bitcoin_test", 162, 302, 0),
+    ("ecdsa_secp256k1_sha256_p1363_test", 167, 85, 0),
+    ("ecdsa_secp256k1_sha256_test", 168, 308, 0),
+    ("ecdsa_secp256k1_sha3_256_test", 172, 302, 0),
+    ("ecdsa_secp256k1_sha3_512_test", 237, 303, 0),
+    ("ecdsa_secp256k1_sha512_p1363_test", 236, 86, 0),
+    ("ecdsa_secp256k1_sha512_test", 237, 309, 0),
+    ("ecdsa_secp256k1_shake128_p1363_test", 169, 79, 0),
+    ("ecdsa_secp256k1_shake128_test", 170, 302, 0),
+    ("ecdsa_secp256k1_shake256_p1363_test", 238, 80, 0),
+    ("ecdsa_secp256k1_shake256_test", 239, 303, 0),
+    ("x25519_asn_test", 265, 19, 253),
+    ("x25519_jwk_test", 264, 13, 254),
+    ("x25519_pem_test", 264, 0, 254),
+    ("x448_asn_test", 253, 31, 245),
+    ("x448_jwk_test", 253, 25, 245),
+    ("x448_pem_test", 253, 12, 245),
 ];
 
 /// The expected verdict of a case.
@@ -253,8 +293,17 @@ fn counts(file: &str) -> (usize, usize, usize) {
     (e.1, e.2, e.3)
 }
 
-/// Runs `f` on every case of `file` and checks the totals.
-pub fn run(file: &str, mut f: impl FnMut(&Case<'_>) -> Result<(), String>) {
+/// Runs `f` on every case of `file` and checks the totals against [`RUN`].
+pub fn run(file: &str, f: impl FnMut(&Case<'_>) -> Result<(), String>) {
+    run_counted(file, counts(file), f);
+}
+
+/// Runs `f` on every case of `file` and checks that `(valid, invalid, acceptable)` cases ran.
+pub fn run_counted(
+    file: &str,
+    expected: (usize, usize, usize),
+    mut f: impl FnMut(&Case<'_>) -> Result<(), String>,
+) {
     let data = json::parse_file(&format!("tests/data/wycheproof/{file}.json"));
     let (mut valid, mut invalid, mut acceptable) = (0, 0, 0);
     let mut bad = Vec::new();
@@ -300,7 +349,7 @@ pub fn run(file: &str, mut f: impl FnMut(&Case<'_>) -> Result<(), String>) {
     );
     assert_eq!(
         (valid, invalid, acceptable),
-        counts(file),
+        expected,
         "{file}: cases executed (valid, invalid, acceptable)"
     );
     assert_eq!(

@@ -35,6 +35,15 @@
   times and `mod_inverse` about 7 times faster. They remain variable time, for public values only. RSA key generation and
   import keep the previous bit-serial division for their secret values, so their timing and cost are unchanged.
 
+### Added with the wider Wycheproof coverage
+
+- **`xchacha::xchacha20_xor_counter64`**: the `XChaCha20` keystream with a 64-bit block counter. `xchacha20_xor` is unchanged and
+  agrees with it below `2^32`; neither wraps.
+- **`ecdsa::secp256k1::verify_low_s` and `verify_der_low_s`**: opt-in verification that refuses a high `s`. `verify` and `verify_der`
+  are unchanged.
+- **Tests**: 74 more Project Wycheproof files (18 MB, not in the published package) for algorithms the crate already had, among them
+  the secp256k1, binary-curve and wrapped-key ECDH and XDH files (`docs/vectors.md`).
+
 ## 0.2.0 - 2026-12-21
 
 Draft of 0.2.0: grouped by area, nothing has been tagged or published and the version in `Cargo.toml` is still 0.1.0. Within an

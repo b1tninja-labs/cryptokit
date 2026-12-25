@@ -855,7 +855,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/des.rs` | secret | 14 | 0 |
 | `src/dh.rs` | secret | 106 | 3 |
 | `src/dsa.rs` | secret | 208 | 0 |
-| `src/ecdsa.rs` | secret | 65 | 0 |
+| `src/ecdsa.rs` | secret | 66 | 0 |
 | `src/ecdsa_binary.rs` | secret | 102 | 0 |
 | `src/gf2m.rs` | secret | 70 | 0 |
 | `src/secp256k1.rs` | public | - | 0 |
@@ -942,7 +942,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/umac.rs` | secret | 30 | 1 |
 | `src/ascon.rs` | secret | 32 | 1 |
 | `src/blake3.rs` | secret | 13 | 0 |
-| `src/xchacha.rs` | secret | 12 | 0 |
+| `src/xchacha.rs` | secret | 19 | 0 |
 | `src/xts.rs` | secret | 48 | 2 |
 | `src/sm3.rs` | secret | 2 | 0 |
 | `src/sm4.rs` | secret | 5 | 0 |
@@ -1424,3 +1424,9 @@ Read line by line against the questions above.
 * `sshchacha.rs` (18 branch sites, 1 `ct::eq`): the branches are on lengths (`aad_len` against the buffer, the key length) and
   the `fips-mode` gates; the one `ct::eq` is the tag comparison in `open`, which runs before any plaintext is produced. The
   Poly1305 one-time key is a `ct::Secret` wiped before the tag is finished.
+
+## The 64-bit `XChaCha20` counter and the low-`s` rule (2026-12-25)
+
+`xchacha.rs` (+7, 19): `xchacha20_xor_counter64` branches on the buffer length and the block counter only (the wrap check, the
+run of one value of the counter's high word, the loop), both public; the key goes to `derive` and `chacha20_xor` as before.
+`ecdsa.rs` (+1, 66): `verify_low_s` compares the `s` of an already verified signature with `n / 2`; verification holds no secret.

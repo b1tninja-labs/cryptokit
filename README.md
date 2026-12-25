@@ -47,7 +47,7 @@ read, so it is held to the RFC 6229 vectors and to OpenSSL (`docs/notes/round12-
 
 Round 10 adds `umac` (UMAC-32/64/96/128, RFC 4418, over AES), `ascon` (Ascon-Hash256, XOF128, CXOF128 and AEAD128, SP 800-232),
 `blake3` (hash, keyed hash, derive-key, XOF) and `xaes` (XAES-256-GCM, C2SP): each its own feature, in `default` and `full`,
-refused by the FIPS mode (`docs/notes/round10-umac-ascon-blake3-xaes.md`). The Ascon AEAD has no published vector in this tree.
+refused by the FIPS mode (`docs/notes/round10-umac-ascon-blake3-xaes.md`). The Ascon AEAD runs Project Wycheproof's file.
 
 Finite-field Diffie-Hellman (feature `ffdh`): `ffdhe` is the five groups of RFC 7919; `dh` is any `(p, g, q)` with the peer-value
 rules of RFC 9846, RFC 8268, RFC 4419 and RFC 6989; `modp` names the Oakley, RFC 3526 and RFC 5114 groups. DSA (feature `dsa`, legacy,
@@ -118,12 +118,12 @@ nothing else. The per-file account is `docs/vectors.md`; what is not built is `d
 | MAC, KDF | `hmac` `hkdf` `pbkdf2` `prf` `kbkdf` `ikeprf` `tlsprf` `sshkdf` `sp80056c` `scrypt` `argon2` | RFC 4231, 5869, 7914, 8009, 9106 | HMAC, HKDF, PBKDF2 | Argon2id table | |
 | Password formats | `pbes` `pkcs12` `crc32` | RFC 9879 appendix A.1 | | PKCS #12 derivation and PBES1 files (OpenSSL) | PKCS #12 derivation has no published vector |
 | Block ciphers | `aes` `des` `camellia` `aria` `seed` `kuznyechik` `magma` `rc2` `cast128` `rc5` `blowfish` `twofish` `serpent` `idea` | FIPS 197, RFC appendices | | DES and mode tables | RC5-64 and RC5-16 not built (no vectors); RC4 not built; Blowfish, Twofish, Serpent, IDEA: oracle data only |
-| Modes and AEAD | `ctr` `cmac` `ccm` `kw` `cts` `gcm` `ecb` `cfb` `ofb` `xcbc` `ocb` `siv` `gcm-siv` `mgm` `chacha` | SP 800-38A to F, RFC 3394, 3610, 4493, 5297, 7253, 8439, 8452, 9058 | GCM, CCM, CMAC, key wrap, SIV, GCM-SIV, ChaCha20-Poly1305 | mode tables | AES-XTS, XChaCha20 not built |
+| Modes and AEAD | `ctr` `cmac` `ccm` `kw` `cts` `gcm` `ecb` `cfb` `ofb` `xcbc` `ocb` `siv` `gcm-siv` `mgm` `chacha` | SP 800-38A to F, RFC 3394, 3610, 4493, 5297, 7253, 8439, 8452, 9058 | GCM, CCM, CMAC, key wrap, SIV, GCM-SIV, ChaCha20-Poly1305 | mode tables | Wycheproof also covers ARIA, Camellia, SEED, SM4, AES-XTS and XChaCha20-Poly1305 |
 | RSA | `rsa` | RFC 8448 signatures | 83 `rsa_*` files | OAEP, PSS and PKCS #1 tables (OpenSSL) | key generation: structural tests only |
 | Finite-field DH, DSA | `ffdh` `dsa` | RFC 5114 appendix A, RFC 6979 A.2.1, A.2.2, RFC 6955 | DSA files | DSA nonce table | DSA parameter generation not built |
 | Elliptic curves | `ecc` `ecc-p192` `brainpool` `x25519` `x448` | RFC 6979, 6605, 7748, 5903 | 35 ECDH and ECDSA files, X25519, X448 | Python model (349 rows) | |
 | EdDSA | `ed25519` `ed448` | RFC 8032 | `ed25519_test`, `ed448_test` | Ed448 differential table | |
-| Other curves | `secp256k1` `ecc-binary` | RFC 6979 appendix A.2 (binary curves), RFC 9591 (five secp256k1 points) | **not vendored, not run** | own big-integer oracles | the secp256k1 base point is derived, not read from SEC 2 |
+| Other curves | `secp256k1` `ecc-binary` | RFC 6979 appendix A.2 (binary curves), RFC 9591 (five secp256k1 points) | secp256k1 ECDSA and ECDH, and the `sect283` to `sect571` ECDH files | own big-integer oracles | the secp256k1 base point is derived, not read from SEC 2 |
 | Post-quantum | `mlkem` `mldsa` `lms` `xmss` `slhdsa` | RFC 8554, 9802, 9909 | ML-KEM, ML-DSA, LMS | SLH-DSA oracle (all twelve sets) | no NIST SLH-DSA vector; XMSS parameter sets other than the two RFC 9802 certificates are checked against this crate's own signer |
 | Hybrid, composite | `hybrid` `composite` | RFC 9980 appendices (OpenPGP) | | | TLS and SSH hybrids: self only |
 | GOST | `streebog` `gost3410` `gost28147` `gost341194` `gostsym` | RFC 6986, 7091, 7836, 5831, 5933, 8645, 9189, 9227, 9367, 9385, 9558 | | 48 signatures and 15 agreements from a Python implementation | `CPDiversify` and the parts of RFC 9189 and 9367 the RFC prints only in part |

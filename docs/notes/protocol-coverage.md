@@ -360,8 +360,7 @@ SP 800-38E (XTS) is served and defers the algorithm to IEEE 1619.
 | sntrup761 (the KEM itself) | "sntrup761", "NTRU Prime", "Streamlined NTRU Prime" | rfc, draft, iana, nist, c2sp | the SSH hybrid RFCs (RFC 9941, 9958, 10042) cite it without restating it |
 
 The corpus column lists the corpora searched for that group of algorithms in this round; the searches were run per group of related names, not every query against every corpus (the transcript of the round is not kept in the repository). The rows above stay `NONE`. Built from this round: UMAC, Ascon, BLAKE3, XAES-256-GCM. The Wycheproof files for Ascon,
-XTS, XChaCha20, HMAC-SM3 and SM4 are listed in the pin and **not vendored**; fetching them needs the owner's permission and
-was not attempted.
+XTS, XChaCha20-Poly1305, HMAC-SM3 and SM4, listed there as not vendored at the time, have since been vendored and are run.
 
 ## Round 12 (2026-12-19): RC4, X9.63, X9.42, HKDF
 

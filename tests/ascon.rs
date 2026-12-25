@@ -6,6 +6,9 @@
 
 #![cfg(feature = "ascon")]
 
+#[path = "common/wy_sym.rs"]
+mod wy;
+
 use cryptokit::Error;
 use cryptokit::aead::Aead;
 use cryptokit::ascon::{AsconAead128, AsconCxof128, AsconHash256, AsconXof128};
@@ -152,11 +155,41 @@ fn policy() {
     ));
 }
 
-/// The Wycheproof file `ascon_sp800_232_aead128_test.json` is listed in `tests/data/wycheproof/UPSTREAM.tsv` (252 cases)
-/// but is not vendored in this tree, and nothing else served has an Ascon vector. When the file is vendored, run it here
-/// (the layout of the other AEAD files applies); until then this stub keeps the row open and cannot pass.
+/// Every case of Wycheproof's Ascon-AEAD128 file: valid cases open and reseal to the file's octets, invalid ones are
+/// refused without releasing plaintext.
 #[test]
-#[ignore = "ascon_sp800_232_aead128_test.json is not vendored; the CAVP vectors are not served"]
 fn wycheproof_ascon_sp800_232_aead128() {
-    panic!("vector file not present");
+    wy::run("ascon_sp800_232_aead128_test", |c| {
+        let (iv, aad, msg, ct, tag) = (
+            c.hex("iv"),
+            c.hex("aad"),
+            c.hex("msg"),
+            c.hex("ct"),
+            c.hex("tag"),
+        );
+        let a = match AsconAead128::new(&c.hex("key"), tag.len()) {
+            Ok(a) => a,
+            Err(e) => {
+                return wy::check(
+                    c.verdict != wy::Verdict::Valid,
+                    &format!("key or tag length refused: {e:?}"),
+                );
+            }
+        };
+        let mut data = ct.clone();
+        let opened = a.open_detached(&iv, &aad, &mut data, &tag);
+        if c.verdict != wy::Verdict::Valid {
+            wy::check(opened.is_err(), "forgery accepted")?;
+            return wy::check(
+                data == ct || data.iter().all(|&b| b == 0),
+                "plaintext released",
+            );
+        }
+        opened.map_err(|e| format!("valid refused: {e:?}"))?;
+        wy::check(data == msg, "wrong plaintext")?;
+        let mut out = vec![0; tag.len()];
+        a.seal_detached(&iv, &aad, &mut data, &mut out)
+            .map_err(|e| format!("seal: {e:?}"))?;
+        wy::check(data == ct && out == tag, "wrong seal")
+    });
 }

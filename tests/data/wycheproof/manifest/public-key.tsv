@@ -2,17 +2,17 @@ file	status	reason
 ed25519_test.json	run	Ed25519 signature verification
 ed448_test.json	run	Ed448 signature verification
 ecdh_secp256r1_ecpoint_test.json	run	ECDH with raw SEC1 points
-ecdh_secp256r1_pem_test.json	excluded	keys only as PEM strings; the crate parses no PEM and the file has no raw point field
-ecdh_secp256r1_test.json	excluded	public keys only as ASN.1 SubjectPublicKeyInfo DER; the crate parses no SPKI and the file has no raw point field
-ecdh_secp256r1_webcrypto_test.json	excluded	public and private keys only as JWK objects; the crate parses no JWK and the file has no raw point field
+ecdh_secp256r1_pem_test.json	run	every case, tests/wycheproof_ecdh.rs::ecdh_p256_pem; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 249 non-valid cases before the crate sees them (count pinned)
+ecdh_secp256r1_test.json	run	every case, tests/wycheproof_ecdh.rs::ecdh_p256_spki; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 249 non-valid cases before the crate sees them (count pinned)
+ecdh_secp256r1_webcrypto_test.json	run	every case, tests/wycheproof_ecdh.rs::ecdh_p256_jwk; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 5 non-valid cases before the crate sees them (count pinned)
 ecdh_secp384r1_ecpoint_test.json	run	ECDH with raw SEC1 points
-ecdh_secp384r1_pem_test.json	excluded	keys only as PEM strings; the crate parses no PEM and the file has no raw point field
-ecdh_secp384r1_test.json	excluded	public keys only as ASN.1 SubjectPublicKeyInfo DER; the crate parses no SPKI and the file has no raw point field
-ecdh_secp384r1_webcrypto_test.json	excluded	public and private keys only as JWK objects; the crate parses no JWK and the file has no raw point field
+ecdh_secp384r1_pem_test.json	run	every case, tests/wycheproof_ecdh.rs::ecdh_p384_pem; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 249 non-valid cases before the crate sees them (count pinned)
+ecdh_secp384r1_test.json	run	every case, tests/wycheproof_ecdh.rs::ecdh_p384_spki; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 249 non-valid cases before the crate sees them (count pinned)
+ecdh_secp384r1_webcrypto_test.json	run	every case, tests/wycheproof_ecdh.rs::ecdh_p384_jwk; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 5 non-valid cases before the crate sees them (count pinned)
 ecdh_secp521r1_ecpoint_test.json	run	ECDH with raw SEC1 points
-ecdh_secp521r1_pem_test.json	excluded	keys only as PEM strings; the crate parses no PEM and the file has no raw point field
-ecdh_secp521r1_test.json	excluded	public keys only as ASN.1 SubjectPublicKeyInfo DER; the crate parses no SPKI and the file has no raw point field
-ecdh_secp521r1_webcrypto_test.json	excluded	public and private keys only as JWK objects; the crate parses no JWK and the file has no raw point field
+ecdh_secp521r1_pem_test.json	run	every case, tests/wycheproof_ecdh.rs::ecdh_p521_pem; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 247 non-valid cases before the crate sees them (count pinned)
+ecdh_secp521r1_test.json	run	every case, tests/wycheproof_ecdh.rs::ecdh_p521_spki; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 247 non-valid cases before the crate sees them (count pinned)
+ecdh_secp521r1_webcrypto_test.json	run	every case, tests/wycheproof_ecdh.rs::ecdh_p521_jwk; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 5 non-valid cases before the crate sees them (count pinned)
 ecdsa_secp256r1_sha256_p1363_test.json	run	ECDSA signature verification
 ecdsa_secp256r1_sha256_test.json	run	ECDSA signature verification
 ecdsa_secp256r1_sha3_256_test.json	run	ECDSA signature verification
@@ -118,9 +118,9 @@ rsa_signature_8192_sha512_test.json	run	RSASSA-PKCS1-v1_5 verify (strict and mis
 rsa_three_primes_oaep_2048_sha1_mgf1sha1_test.json	run	RSAES-OAEP decrypt (and encrypt of the file's message under the key's public part)
 rsa_three_primes_oaep_3072_sha224_mgf1sha224_test.json	run	RSAES-OAEP decrypt (and encrypt of the file's message under the key's public part)
 rsa_three_primes_oaep_4096_sha256_mgf1sha256_test.json	run	RSAES-OAEP decrypt (and encrypt of the file's message under the key's public part)
-x25519_asn_test.json	excluded	keys only as ASN.1 DER; the crate parses no SPKI/PKCS#8 and the file has no raw key field
-x25519_jwk_test.json	excluded	keys only as JWK objects; the crate parses no JWK and the file has no raw key field
-x25519_pem_test.json	excluded	keys only as PEM strings; the crate parses no PEM and the file has no raw key field
+x25519_asn_test.json	run	every case, tests/wycheproof_x25519.rs::x25519_asn; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 19 non-valid cases before the crate sees them (count pinned)
+x25519_jwk_test.json	run	every case, tests/wycheproof_x25519.rs::x25519_jwk; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 13 non-valid cases before the crate sees them (count pinned)
+x25519_pem_test.json	run	every case, tests/wycheproof_x25519.rs::x25519_pem; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK)
 x25519_test.json	run	X25519 with raw keys
 ecdh_brainpoolP224r1_test.json	run	ECDH; the public key is an SPKI that the test unwraps with its own parser (a wrong curve or encoding is refused)
 ecdh_brainpoolP256r1_test.json	run	ECDH; the public key is an SPKI that the test unwraps with its own parser (a wrong curve or encoding is refused)
@@ -157,9 +157,9 @@ ecdsa_secp224r1_sha512_p1363_test.json	run	ECDSA signature verification
 ecdsa_secp224r1_sha512_test.json	run	ECDSA signature verification
 ecdsa_secp224r1_shake128_p1363_test.json	run	ECDSA signature verification
 ecdsa_secp224r1_shake128_test.json	run	ECDSA signature verification
-x448_asn_test.json	excluded	keys only as ASN.1 DER; the crate parses no SPKI/PKCS#8 and the file has no raw key field
-x448_jwk_test.json	excluded	keys only as JWK objects; the crate parses no JWK and the file has no raw key field
-x448_pem_test.json	excluded	keys only as PEM strings; the crate parses no PEM and the file has no raw key field
+x448_asn_test.json	run	every case, tests/wycheproof_x448.rs::x448_asn; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 31 non-valid cases before the crate sees them (count pinned)
+x448_jwk_test.json	run	every case, tests/wycheproof_x448.rs::x448_jwk; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 25 non-valid cases before the crate sees them (count pinned)
+x448_pem_test.json	run	every case, tests/wycheproof_x448.rs::x448_pem; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 12 non-valid cases before the crate sees them (count pinned)
 x448_test.json	run	X448 with raw keys
 dsa_2048_224_sha224_p1363_test.json	run	DSA signature verification, with the group and key of the file; DER and P1363
 dsa_2048_224_sha224_test.json	run	DSA signature verification, with the group and key of the file; DER and P1363
@@ -169,3 +169,23 @@ dsa_2048_256_sha256_p1363_test.json	run	DSA signature verification, with the gro
 dsa_2048_256_sha256_test.json	run	DSA signature verification, with the group and key of the file; DER and P1363
 dsa_3072_256_sha256_p1363_test.json	run	DSA signature verification, with the group and key of the file; DER and P1363
 dsa_3072_256_sha256_test.json	run	DSA signature verification, with the group and key of the file; DER and P1363
+ecdh_secp224r1_pem_test.json	run	every case, tests/wycheproof_p224.rs::ecdh_p224_pem; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 248 non-valid cases before the crate sees them (count pinned)
+ecdh_secp256k1_test.json	run	every case, tests/binary_curves.rs::wycheproof_secp256k1_and_sect_files; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 250 non-valid cases before the crate sees them (count pinned)
+ecdh_secp256k1_webcrypto_test.json	run	every case, tests/binary_curves.rs::wycheproof_secp256k1_and_sect_files; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 5 non-valid cases before the crate sees them (count pinned)
+ecdh_sect283k1_test.json	run	every case, tests/binary_curves.rs::wycheproof_secp256k1_and_sect_files; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 233 non-valid cases before the crate sees them (count pinned)
+ecdh_sect283r1_test.json	run	every case, tests/binary_curves.rs::wycheproof_secp256k1_and_sect_files; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 233 non-valid cases before the crate sees them (count pinned)
+ecdh_sect409k1_test.json	run	every case, tests/binary_curves.rs::wycheproof_secp256k1_and_sect_files; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 233 non-valid cases before the crate sees them (count pinned)
+ecdh_sect409r1_test.json	run	every case, tests/binary_curves.rs::wycheproof_secp256k1_and_sect_files; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 233 non-valid cases before the crate sees them (count pinned)
+ecdh_sect571k1_test.json	run	every case, tests/binary_curves.rs::wycheproof_secp256k1_and_sect_files; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 231 non-valid cases before the crate sees them (count pinned)
+ecdh_sect571r1_test.json	run	every case, tests/binary_curves.rs::wycheproof_secp256k1_and_sect_files; the keys are unwrapped by the test's strict decoder (tests/common/wy_decode.rs, the crate parses no SPKI, PKCS#8, PEM or JWK), which refuses 231 non-valid cases before the crate sees them (count pinned)
+ecdsa_secp256k1_sha256_bitcoin_test.json	run	every case, tests/wycheproof_secp256k1.rs::k1_sha256_bitcoin; verified with the opt-in low-s rule (verify_der_low_s); the default verification is asserted to accept the high-s cases
+ecdsa_secp256k1_sha256_p1363_test.json	run	every case, tests/wycheproof_secp256k1.rs::k1_sha256_p1363
+ecdsa_secp256k1_sha256_test.json	run	every case, tests/wycheproof_secp256k1.rs::k1_sha256
+ecdsa_secp256k1_sha3_256_test.json	run	every case, tests/wycheproof_secp256k1.rs::k1_sha3_256
+ecdsa_secp256k1_sha3_512_test.json	run	every case, tests/wycheproof_secp256k1.rs::k1_sha3_512
+ecdsa_secp256k1_sha512_p1363_test.json	run	every case, tests/wycheproof_secp256k1.rs::k1_sha512_p1363
+ecdsa_secp256k1_sha512_test.json	run	every case, tests/wycheproof_secp256k1.rs::k1_sha512
+ecdsa_secp256k1_shake128_p1363_test.json	run	every case, tests/wycheproof_secp256k1.rs::k1_shake128_p1363
+ecdsa_secp256k1_shake128_test.json	run	every case, tests/wycheproof_secp256k1.rs::k1_shake128
+ecdsa_secp256k1_shake256_p1363_test.json	run	every case, tests/wycheproof_secp256k1.rs::k1_shake256_p1363
+ecdsa_secp256k1_shake256_test.json	run	every case, tests/wycheproof_secp256k1.rs::k1_shake256

@@ -3,12 +3,15 @@
 //! kind of `acceptable` case (a compressed point) is refused by the uncompressed parser and accepted by `from_sec1`
 //! with the file's shared secret (P-224 has `p = 1 mod 4`, so this runs the Tonelli-Shanks root); and the SPKI file,
 //! read through a small DER reader of the test.
+//! The PEM file is unwrapped by `common/wy_decode.rs`.
 #![cfg(all(feature = "ecc", feature = "sha2", feature = "sha3"))]
 
 #[path = "common/ec_wycheproof.rs"]
 mod support;
 #[path = "common/public_key_wycheproof.rs"]
 mod wp;
+#[path = "common/wy_decode.rs"]
+mod wyd;
 
 use cryptokit::ecdsa::p224 as ecdsa;
 use cryptokit::p224;
@@ -148,5 +151,21 @@ mod spki {
         ecdh_spki,
         prefixes ["ecdh_secp224r1_test"],
         ecdh_p224_spki => "ecdh_secp224r1_test",
+    );
+}
+
+mod pem {
+    use super::*;
+
+    fn ecdh_pem(file: &str) {
+        let mut refused = 0;
+        wp::run(file, |c| wyd::wrapped_ecdh_case!(p224, file, c, refused));
+        assert_eq!(refused, 248, "{file}: cases refused by the test's decoder");
+    }
+
+    wp::files!(
+        ecdh_pem,
+        prefixes ["ecdh_secp224r1_pem"],
+        ecdh_p224_pem => "ecdh_secp224r1_pem_test",
     );
 }

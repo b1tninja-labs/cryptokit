@@ -1,5 +1,5 @@
-//! Project Wycheproof (C2SP, Apache-2.0) vectors for the modes built over `BlockCipher`: AES-CCM, AES-CMAC, AES key wrap
-//! and key wrap with padding, read verbatim from `tests/data/wycheproof/` (commit
+//! Project Wycheproof (C2SP, Apache-2.0) vectors for the modes built over `BlockCipher`: AES-CCM, AES-CMAC, AES key wrap,
+//! key wrap with padding and (feature `xts`) AES-XTS, read verbatim from `tests/data/wycheproof/` (commit
 //! `c0cfeee0654850a5f407628a00381e6e685227cd`). Every case of every file is executed. A case that asks for something the
 //! modes do not define (a CCM nonce of 6 or 14 octets, a tag of 2 or 5 octets, a CMAC key of 5 octets, a key of 8 octets
 //! to wrap) must be refused, and each test pins how many cases were computed and how many refused, by verdict. The
@@ -293,3 +293,30 @@ const EXPECT_WRAP: Tally = Tally {
     refused_invalid: 0,
     acceptable_refused: 3,
 };
+
+#[cfg(feature = "xts")]
+#[test]
+fn aes_xts() {
+    let tally = each_case("aes_xts_test.json", |_, case, id, verdict| {
+        assert_eq!(verdict, "valid", "{id}");
+        let xts = cryptokit::xts::Xts::aes(&case.hex("key"))
+            .unwrap_or_else(|e| panic!("{id}: key refused: {e:?}"));
+        let iv = case.hex("iv");
+        let mut tweak = [0u8; 16];
+        tweak[..iv.len()].copy_from_slice(&iv);
+        let (msg, ct) = (case.hex("msg"), case.hex("ct"));
+        let mut data = msg.clone();
+        xts.encrypt_data_unit(&tweak, &mut data).unwrap();
+        assert_eq!(data, ct, "{id}: encrypt");
+        xts.decrypt_data_unit(&tweak, &mut data).unwrap();
+        assert_eq!(data, msg, "{id}: decrypt");
+        Outcome::Computed
+    });
+    assert_eq!(
+        tally,
+        Tally {
+            computed_valid: 123,
+            ..Tally::default()
+        }
+    );
+}

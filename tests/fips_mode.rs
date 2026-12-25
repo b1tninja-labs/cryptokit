@@ -1831,7 +1831,9 @@ fn round_13_algorithms_in_the_mode() {
     use cryptokit::sm3::Sm3;
     use cryptokit::sm4::Sm4;
     use cryptokit::whirlpool::Whirlpool;
-    use cryptokit::xchacha::{XChaCha20Poly1305, hchacha20, xchacha20_xor};
+    use cryptokit::xchacha::{
+        XChaCha20Poly1305, hchacha20, xchacha20_xor, xchacha20_xor_counter64,
+    };
     use cryptokit::xts::Xts;
 
     let _ = enter();
@@ -1839,6 +1841,12 @@ fn round_13_algorithms_in_the_mode() {
     refused(Sm4::new(&KEY[..16]).map(|_| ()));
     panics("hchacha20", || hchacha20(&[1u8; 32], &[2u8; 16]));
     refused(xchacha20_xor(&[1u8; 32], 0, &[2u8; 24], &mut [0u8; 8]));
+    refused(xchacha20_xor_counter64(
+        &[1u8; 32],
+        0,
+        &[2u8; 24],
+        &mut [0u8; 8],
+    ));
     panics("sm3", || Sm3::digest(b"abc"));
     panics("ripemd160", || Ripemd160::digest(b"abc"));
     panics("ripemd128", || Ripemd128::digest(b"abc"));

@@ -92,6 +92,7 @@ fn derive(key: &[u8; 32], nonce: &[u8; 24]) -> (Secret<[u8; 32]>, [u8; 12]) {
 /// # Errors
 ///
 /// [`Error::TooLong`] if the keystream would need a block counter beyond `2^32 - 1`; `buf` is then unchanged.
+/// [`xchacha20_xor_counter64`] has the wider counter.
 pub fn xchacha20_xor(
     key: &[u8; 32],
     counter: u32,
@@ -102,6 +103,45 @@ pub fn xchacha20_xor(
     crate::fips::restrict(false, NOT_APPROVED)?;
     let (sub, n) = derive(key, nonce);
     chacha::chacha20_xor(&sub, counter, &n, buf)
+}
+
+/// [`xchacha20_xor`] with a 64-bit block counter, as libsodium's `crypto_stream_xchacha20_xor_ic` and the Wycheproof
+/// vectors count: state words 12 and 13 are the counter and words 14 and 15 the last 8 octets of the nonce. Below
+/// `2^32` the keystream is that of [`xchacha20_xor`], whose word 13 is the draft's zero octets. So do not treat the two
+/// as separate streams: under one key and nonce, a counter means the same block in both.
+///
+/// # Errors
+///
+/// [`Error::TooLong`] if the keystream would need a block counter beyond `2^64 - 1`; `buf` is then unchanged.
+pub fn xchacha20_xor_counter64(
+    key: &[u8; 32],
+    counter: u64,
+    nonce: &[u8; 24],
+    buf: &mut [u8],
+) -> Result<(), Error> {
+    #[cfg(feature = "fips-mode")]
+    crate::fips::restrict(false, NOT_APPROVED)?;
+    let blocks = buf.len().div_ceil(64) as u64;
+    if blocks > 0 && counter.checked_add(blocks - 1).is_none() {
+        return Err(Error::TooLong("XChaCha20 block counter would wrap"));
+    }
+    let (sub, mut n) = derive(key, nonce);
+    let mut counter = counter;
+    let mut rest = buf;
+    // one run per value of the high word, which is the first word of the 96-bit nonce `chacha20_xor` takes
+    while !rest.is_empty() {
+        let [c0, c1, c2, c3, c4, c5, c6, c7] = counter.to_le_bytes();
+        let low = u32::from_le_bytes([c0, c1, c2, c3]);
+        n[..4].copy_from_slice(&[c4, c5, c6, c7]);
+        let room = (u64::from(u32::MAX - low) + 1) * 64;
+        let take = usize::try_from(room).map_or(rest.len(), |room| room.min(rest.len()));
+        let (chunk, tail) = rest.split_at_mut(take);
+        chacha::chacha20_xor(&sub, low, &n, chunk)?;
+        // wraps only after the last block, when `tail` is empty
+        counter = counter.wrapping_add(take.div_ceil(64) as u64);
+        rest = tail;
+    }
+    Ok(())
 }
 
 /// `XChaCha20-Poly1305`: `AEAD_XCHACHA20_POLY1305`, a 24-octet nonce and a 16-octet tag.

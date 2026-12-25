@@ -115,7 +115,7 @@ The SPKI ECDH files carry keys only as DER. The runners unwrap them with a stric
 (`tests/common/ec_wycheproof.rs`: one SEQUENCE, `id-ecPublicKey`, exactly the curve's OID, a BIT STRING with no unused
 bits); a key that does not unwrap is a refusal, so `invalid` cases must fail to unwrap or fail the point checks, `valid` ones
 must unwrap and agree on the file's secret, and an `acceptable` one (explicit parameters and the like) is refused or, if
-accepted, must agree. The PEM and JWK files stay excluded. The secp256k1, secp160, secp192k1 and secp224k1 files stay
+accepted, must agree. The PEM, JWK and secp256k1 files were run later (below). The secp160, secp192k1 and secp224k1 files stay
 excluded with the reason in `manifest/other.tsv` (`docs/notes/ec-curves.md`).
 
 ## Finite-field DH and DSA (2026-12-18)
@@ -266,7 +266,7 @@ Wycheproof has no GOST or Camellia-Kerberos file.
 | `tests/data/binary_curves_oracle.tsv` | per curve: 1 `param` row, 14 scalar multiples (both SEC1 forms), 3 low-order points (`lowpoint`), 4 ECDH, 4 ECDSA with a given nonce | **our own oracle** (also cross-checked against OpenSSL 3.5.6 since 2026-12-19, `tests/crosscheck_ec.rs`, including the `02`/`03` octet), not a published vector: `binary_oracle.py` is a big-integer GF(2^m) and curve implementation written from the definition (SP 800-186 3.3 and A.2.1), with the parameters transcribed from SP 800-186 |
 | `tests/data/secp256k1_oracle.tsv` | `param`, 28 scalar multiples, 35 ECDH and 35 ECDSA signatures with a given nonce | **our own oracle** (also cross-checked against OpenSSL 3.5.6, `tests/crosscheck_ec.rs`) (`secp256k1_oracle.py`, same layout as `ec_curves_oracle.tsv`); `G` from `secp256k1_derive_g.py` (RFC 9380, RFC 9591) |
 | RFC 9591 appendix E.5 | five (scalar, compressed point) pairs, held in `tests/ec_curves.rs` | the independent check of `G`: the crate's public key of each scalar is the RFC's point |
-| Project Wycheproof `ecdh_secp256k1*`, `ecdsa_secp256k1_*`, `ecdh_sect283k1` to `ecdh_sect571r1` | **not vendored, not run**: they are in the pin (`UPSTREAM.tsv`) but no copy was available offline, and fetching needs the owner's permission. `manifest/*.tsv` keeps them `excluded` | C2SP/wycheproof `c0cfeee` |
+| Project Wycheproof `ecdh_secp256k1*`, `ecdsa_secp256k1_*`, `ecdh_sect283k1` to `ecdh_sect571r1` | 19 files, every case (see "Wycheproof files for what was already built") | C2SP/wycheproof `c0cfeee` |
 
 ## Round 10 CAST vectors (2026-12-19)
 
@@ -285,7 +285,7 @@ Wycheproof has no GOST or Camellia-Kerberos file.
 | `tests/umac.rs` | RFC 4418 appendix: the eight messages (empty, `abc` x 1, 3, 500, 1000, 32768, 1 MiB, and `a` x 2^25) for UMAC-32, UMAC-64 and UMAC-96, with the `a` x 2^25 row after errata 3507 (85EE5CAE, FACA46F856E9B45F, A621C2457C0012E64F3FDAE9) | RFC 4418 appendix, copied by hand; the corrected row from `rfc_errata` |
 | `src/umac.rs` unit tests | the appendix's derived keys (K_1 to K_5, K_256, k64, the L3 keys, K2) and the layer outputs of `abc` x 500 (L1, L2, L3 per iteration, UHASH `05F86309DF9AD858`, pad `D13745D4304F1842`); POLY at and around `maxwordrange` and L2 over every tail length past 2^17 octets against a transcription | RFC 4418 appendix; the transcriptions are our own code, written from the RFC's text with `%` and double-and-add |
 | `src/ascon.rs` unit tests | the S-box formula against Table 6 (all 32 inputs); `Ascon-p[12](IV || 0)` against Table 12 for Hash256, XOF128 and CXOF128; the IVs against the Appendix B byte construction; hash, XOF, CXOF and AEAD against a bit-string transcription of the pseudocode over many lengths | SP 800-232 tables 6, 12, 14, appendix B; the transcription is our own. **Not a published vector for the AEAD or a digest** |
-| `tests/ascon.rs` | interface checks: tag lengths 1 to 16, truncation as a prefix, nonce masking as the plain mode with a masked nonce, tamper and length refusals, policy; one `#[ignore]` stub for the Wycheproof file | the stub names `ascon_sp800_232_aead128_test.json`, in `UPSTREAM.tsv`, not vendored |
+| `tests/ascon.rs` | interface checks: tag lengths 1 to 16, truncation as a prefix, nonce masking as the plain mode with a masked nonce, tamper and length refusals, policy; every case of the Wycheproof AEAD file | `ascon_sp800_232_aead128_test.json`, 252 cases |
 | `src/blake3.rs` unit tests | the single-block trace ("IETF": the compression output and the hash) and the keyed two-chunk trace (block chaining values, the root parent output, the final hash 34afab3d...) | C2SP BLAKE3 appendix traces |
 | `tests/data/blake3_oracle.tsv`, `tests/blake3.rs` | 28 lengths x {hash, keyed, derive-key} x 131 output octets (84 rows); the input is `i % 251`, the key `cryptokit BLAKE3 oracle key 0123`, the context `cryptokit BLAKE3 oracle context 2026` | **our own oracle**: python `blake3` 1.0.8 (the reference library); not a published vector |
 | `tests/xaes.rs` | the two single vectors of the C2SP text (K = 0x01..., K = 0x03... with the AAD `c2sp.org/XAES-256-GCM`), the accumulated hash after 10 000 iterations (e6b9edf2...1939) and after 1 000 000 (2163ae14...ab15), with SHAKE-128 as the random generator | C2SP XAES-256-GCM test vectors |
@@ -380,3 +380,19 @@ All generated by `tests/data/new_algos_oracle.py` (and `tests/data/sm2_oracle.py
 | zero-key KATs | 2 | the all-zero key and block: Blowfish `4ef997456198dd78` and Twofish-128 `9f589f5cf6122c32b6bfec2f2ae8c35a`, recalled by the author and confirmed by the oracles | the same file |
 
 The four key files are throwaway keys made for this test; none is used anywhere. Python `bcrypt.kdf` refuses outputs above 512 octets, so the crate's 1024 octet limit above 512 is **untested against an oracle**.
+
+## Wycheproof files for what was already built (2026-12-25)
+
+74 files (18,107,030 octets) whose algorithms the crate had and no test ran, vendored like the others: C2SP/wycheproof
+`c0cfeee`, CRLF form, SHA-256 equal to the pins of `UPSTREAM.tsv` (`tests/vectors.rs`). The upstream copy they were taken
+from was commit `cb2308f`; the pins are what each file was compared with. 284 files are now run.
+
+| Files | Test | What the test does itself, or leaves out |
+|---|---|---|
+| ARIA, Camellia, SEED, SM4 (CBC, CCM, GCM, CMAC, key wrap), HMAC-SM3 | `tests/wycheproof_national.rs` | PKCS #5 padding of the CBC files |
+| PBES2 (15), JOSE AES-CBC-HMAC (3) | `tests/wycheproof_pbes2.rs` | PKCS #5 padding; the RFC 7518 5.2 composition |
+| AES-XTS, XChaCha20-Poly1305, Ascon-AEAD128 | `tests/wycheproof_modes.rs`, `tests/wycheproof_cipher.rs`, `tests/ascon.rs` | nothing |
+| ECDH as SPKI, PEM and JWK (P-224 to P-521, secp256k1), sect ECDH, X25519 and X448 as ASN.1, JWK and PEM | `tests/wycheproof_ecdh.rs`, `wycheproof_p224.rs`, `binary_curves.rs`, `wycheproof_x25519.rs`, `wycheproof_x448.rs` | unwraps the keys (`tests/common/wy_decode.rs`); the non-valid cases it refuses never reach the crate, and their number is pinned per file |
+| secp256k1 ECDSA (11) | `tests/wycheproof_secp256k1.rs` | the `bitcoin` file through `verify_der_low_s` |
+| curve parameters | `tests/ec_curves.rs` | 15 of 26 name curves that are not built (pinned) |
+| primality | `tests/bignum.rs` | 14 negative integers are not representable (pinned) |

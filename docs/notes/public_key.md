@@ -58,14 +58,15 @@ files), secp192r1 (2, feature `ecc-p192`), brainpoolP224r1 to P512r1 (15, featur
 `from_sec1_uncompressed` (refused) and, new, accepted by `from_sec1` with the file's secret. In the SPKI ECDH files,
 `acceptable` means keys with explicit parameters or loose encodings: the test's reader refuses them, or, if the point is
 accepted, the secret must be the file's. The existing runners for P-256, P-384 and P-521 now name their curves in
-`prefixes`, since `ecdsa_` and `ecdh_` matched the new files too. The 25 files for secp256k1, secp160, secp192k1 and
-secp224k1 stay excluded, with the reason that SEC 2 is not served.
+`prefixes`, since `ecdsa_` and `ecdh_` matched the new files too. The files for secp160, secp192k1 and secp224k1
+stay excluded, with the reason that SEC 2 is not served; the secp256k1 files are run since (`docs/vectors.md`).
 
 ### Cases for a feature the crate does not have
 
 Executed and asserted refused under every `HashAlg` the crate has: 54 cases in each of `rsa_pss_misc_test` and
 `rsa_pss_misc_params_test` (SHA-224 as hash or MGF1 hash), and the 8 SHA-224 cases in each of the 1024, 1536 and 2048
-bit `sig_gen` files. Keys carried only as DER, PEM or JWK are excluded. (Until 2026-12-19 the whole files for hashes
+bit `sig_gen` files. The ECDH and XDH files that carry keys only as DER, PEM or JWK are run through
+`tests/common/wy_decode.rs` (`docs/vectors.md`). (Until 2026-12-19 the whole files for hashes
 `rsa::HashAlg` lacked, and RSAES-OAEP, were excluded as well; the 44 files are now run, see `docs/notes/rsa-ext.md`.)
 
 ## Mutations

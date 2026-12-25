@@ -9,7 +9,7 @@
 
 use cryptokit::aead::Aead;
 use cryptokit::policy::Policy;
-use cryptokit::xchacha::{XChaCha20Poly1305, hchacha20, xchacha20_xor};
+use cryptokit::xchacha::{XChaCha20Poly1305, hchacha20, xchacha20_xor, xchacha20_xor_counter64};
 
 fn unhex(s: &str) -> Vec<u8> {
     if s == "-" {
@@ -113,4 +113,28 @@ fn lengths_are_checked_and_the_policy_refuses_it_in_fips() {
     let mut buf = [0u8; 4];
     assert!(xchacha20_xor(&[0u8; 32], u32::MAX, &[0u8; 24], &mut [0u8; 65]).is_err());
     xchacha20_xor(&[0u8; 32], u32::MAX, &[0u8; 24], &mut buf).unwrap();
+}
+
+/// Below `2^32` the 64-bit counter names the same blocks as the 32-bit one; it carries into the next word there, and a
+/// call that would pass `2^64 - 1` changes nothing.
+#[test]
+fn the_64_bit_counter_extends_the_32_bit_one_and_never_wraps() {
+    let (key, nonce) = ([7u8; 32], [9u8; 24]);
+    let stream = |counter: u64, len: usize| {
+        let mut buf = vec![0u8; len];
+        xchacha20_xor_counter64(&key, counter, &nonce, &mut buf).map(|()| buf)
+    };
+    let mut narrow = vec![0u8; 320];
+    xchacha20_xor(&key, 3, &nonce, &mut narrow).unwrap();
+    assert_eq!(stream(3, 320).unwrap(), narrow);
+    // one call across the carry is the calls on each side of it, and the block after it is not block 0 again
+    let across = stream(u64::from(u32::MAX) - 1, 320).unwrap();
+    assert_eq!(across[..128], stream(u64::from(u32::MAX) - 1, 128).unwrap());
+    assert_eq!(across[128..], stream(1 << 32, 192).unwrap());
+    assert_ne!(across[128..192], stream(0, 64).unwrap());
+
+    assert!(stream(u64::MAX, 64).is_ok());
+    let mut buf = [0x5au8; 65];
+    assert!(xchacha20_xor_counter64(&key, u64::MAX, &nonce, &mut buf).is_err());
+    assert_eq!(buf, [0x5a; 65]);
 }

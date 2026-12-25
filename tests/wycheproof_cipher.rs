@@ -1,6 +1,7 @@
 //! Project Wycheproof (C2SP, Apache-2.0) vectors for the cipher family, read verbatim from `tests/data/wycheproof/`
 //! (commit `c0cfeee0654850a5f407628a00381e6e685227cd`). Every case of every file is executed. A case that asks for
-//! something the crate does not have (a ChaCha20-Poly1305 nonce that is not 96 bits, `XChaCha20`) must be refused; each test
+//! something the crate does not have (a ChaCha20-Poly1305 nonce that is not 96 bits; `XChaCha20` without the `xchacha`
+//! feature) must be refused; each test
 //! pins how many cases were computed and how many refused, by verdict. The decisions are in `docs/notes/cipher.md`.
 
 #![cfg(all(feature = "aes", feature = "gcm", feature = "chacha"))]
@@ -250,9 +251,8 @@ fn chacha20_poly1305() {
 }
 
 /// The raw `ChaCha20` stream at the top of its block counter. `initialCounter` is the counter as little-endian octets.
-/// The `XChaCha20` groups (192-bit nonce, 64-bit counter) cannot be asked of `chacha20_xor`, whose parameter types
-/// are a 96-bit nonce and a 32-bit counter; what can be checked at run time is that the nonce does not convert and
-/// that the AEAD refuses it. Nothing of the `XChaCha20` keystream is tested.
+/// The `XChaCha20` groups (192-bit nonce, 64-bit counter) are computed with `xchacha20_xor_counter64` (feature
+/// `xchacha`); the IETF AEAD must refuse their nonce.
 #[test]
 fn chacha20_counter() {
     let tally = each_case("chacha20_counter_test.json", |group, case, id, valid| {
@@ -272,7 +272,32 @@ fn chacha20_counter() {
                     "{id}: a 192-bit nonce was accepted"
                 );
                 assert_eq!(data, msg, "{id}");
-                Outcome::Refused
+                #[cfg(not(feature = "xchacha"))]
+                {
+                    Outcome::Refused
+                }
+                #[cfg(feature = "xchacha")]
+                {
+                    let nonce: [u8; 24] = iv.try_into().unwrap();
+                    let counter = u64::from_le_bytes(counter.try_into().unwrap());
+                    let xor = |buf: &mut [u8]| {
+                        cryptokit::xchacha::xchacha20_xor_counter64(&key, counter, &nonce, buf)
+                    };
+                    let r = xor(&mut data);
+                    if valid {
+                        r.unwrap_or_else(|e| panic!("{id}: valid case refused: {e:?}"));
+                        assert_eq!(data, case.hex("ct"), "{id}: wrong ciphertext");
+                        xor(&mut data).unwrap();
+                        assert_eq!(data, msg, "{id}: wrong plaintext");
+                    } else {
+                        assert!(
+                            matches!(r, Err(Error::TooLong(_))),
+                            "{id}: the counter was allowed to wrap: {r:?}"
+                        );
+                        assert_eq!(data, msg, "{id}: refused call modified the buffer");
+                    }
+                    Outcome::Computed
+                }
             }
             "ChaCha20-IETF" => {
                 let nonce: [u8; 12] = iv.try_into().unwrap();
@@ -296,13 +321,13 @@ fn chacha20_counter() {
             other => panic!("{id}: unknown algorithm {other}"),
         }
     });
-    assert_eq!(
-        tally,
-        Tally {
-            computed: count(11, 3),
-            refused: count(25, 3),
-        }
-    );
+    // with `xchacha`, the 28 XChaCha20 cases are computed; without it, refused
+    let (computed, refused) = if cfg!(feature = "xchacha") {
+        (count(36, 6), count(0, 0))
+    } else {
+        (count(11, 3), count(25, 3))
+    };
+    assert_eq!(tally, Tally { computed, refused });
 }
 
 /// PKCS #5 padding for a 16-octet block (RFC 8018 appendix B.2.5). The crate's CBC is raw, so this is the test's own.
@@ -350,6 +375,46 @@ fn aes_cbc_pkcs5() {
         tally,
         Tally {
             computed: count(72, 144),
+            refused: count(0, 0),
+        }
+    );
+}
+
+#[cfg(feature = "xchacha")]
+#[test]
+fn xchacha20_poly1305() {
+    let tally = each_case("xchacha20_poly1305_test.json", |_, case, id, valid| {
+        let cipher = cryptokit::xchacha::XChaCha20Poly1305::new(&case.hex("key")).unwrap();
+        let (iv, aad, msg, ct, tag) = (
+            case.hex("iv"),
+            case.hex("aad"),
+            case.hex("msg"),
+            case.hex("ct"),
+            case.hex("tag"),
+        );
+        let mut data = ct.clone();
+        let opened = cipher.open_detached(&iv, &aad, &mut data, &tag);
+        if valid {
+            opened.unwrap_or_else(|e| panic!("{id}: valid case refused: {e:?}"));
+            assert_eq!(data, msg, "{id}: wrong plaintext");
+            let mut out = vec![0; tag.len()];
+            cipher
+                .seal_detached(&iv, &aad, &mut data, &mut out)
+                .unwrap();
+            assert_eq!((data, out), (ct, tag), "{id}: wrong seal");
+        } else {
+            assert!(opened.is_err(), "{id}: forgery accepted");
+            assert!(
+                data == ct || data.iter().all(|&b| b == 0),
+                "{id}: plaintext released"
+            );
+        }
+        Outcome::Computed
+    });
+    assert_eq!(
+        tally,
+        Tally {
+            computed: count(246, 69),
             refused: count(0, 0),
         }
     );
