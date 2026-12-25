@@ -29,6 +29,12 @@
 - `chacha20-poly1305@openssh.com`: the expected tag is wiped.
 - `clippy --no-default-features --features full` is clean again, and so are `lms` alone and `xmss` alone. The SM4 tests moved from `tests/sm.rs` to `tests/sm4.rs`.
 
+### Word-level division
+
+- `Uint::divrem`, and so `rem`, `mod_mul` and `mod_inverse`, divide a limb at a time: at 1024 bits `mod_mul` is about 12
+  times and `mod_inverse` about 7 times faster. They remain variable time, for public values only. RSA key generation and
+  import keep the previous bit-serial division for their secret values, so their timing and cost are unchanged.
+
 ## 0.2.0 - 2026-12-21
 
 Draft of 0.2.0: grouped by area, nothing has been tagged or published and the version in `Cargo.toml` is still 0.1.0. Within an

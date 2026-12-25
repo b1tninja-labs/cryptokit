@@ -717,7 +717,7 @@ exponent 1.87 (`SSH KDF SHA-256 (out octets)`, 1024 to 8192 octets: 67.5 us, 283
 cell of the throughput table was 0.23 MB/s. Real SSH asks for under 200 octets, so nothing was ever hit, but the
 function is public and takes any length. Fix in "Fixes made".
 
-### 2. `Uint::divrem` is a bit-serial long division, so `rem`, `divrem` and `mod_inverse` are slow, and `mod_inverse` is cubic (not changed)
+### 2. `Uint::divrem` is a bit-serial long division, so `rem`, `divrem` and `mod_inverse` are slow, and `mod_inverse` is cubic (changed later, see the end of this item)
 
 `bignum.rs` divides one bit at a time: `O(bits(dividend) x limbs(divisor))`, about 30 to 60 times slower than Knuth
 algorithm D at these sizes. Measured: `rem` of a 2n-bit value by an n-bit one is 17.5 us at n = 1024; `mod_inverse`
@@ -729,6 +729,25 @@ It is not changed because the fix (Knuth D, or a faster Euclid) branches on the 
 p`), which the code already documents as variable-time on those paths. Making them faster is allowed by that
 documentation but it is not "a small local change that stays constant-time in the value", which is the bar for this
 pass. See "Ideas not done".
+
+**Changed (after 0.2.0).** `divrem` now divides a limb at a time (Knuth's algorithm D, one pass for a one-limb divisor).
+The secret divisions of RSA key construction keep the bit-serial loop, so this item's concern does not apply to them and
+they are not faster (`secret-flow.md`, "Word-level division"). Release build, Windows, x86-64, a shared and loaded
+machine, median of 7 batches of at least 40 ms, random operands of the stated bit widths:
+
+| Operation | Before | After |
+|---|---|---|
+| `divrem` 2048 by 1024 bits | 18.3 us | 1.33 us |
+| `divrem` 8192 by 4096 | 252 us | 7.3 us |
+| `divrem` 16384 by 8192 | 1.27 ms | 21.6 us |
+| `rem` 2048 bits by one limb | 31.9 us | 2.2 us |
+| `mod_mul` 1024 | 18.8 us | 1.57 us |
+| `mod_mul` 8192 | 1.13 ms | 39 us |
+| `mod_inverse` 256 | 146 us | 98 us |
+| `mod_inverse` 1024 | 4.5 ms | 0.67 ms |
+| `mod_inverse` 8192 | 1.46 s | 8.5 ms |
+
+The tables above this item were measured before the change.
 
 ### 3. RSA key generation is dominated by Miller-Rabin and is a random search
 
@@ -888,10 +907,8 @@ bits); the 2048-bit change is inside the noise and is not claimed. Mutation chec
 
 ## Ideas not done
 
-- Knuth algorithm D `divrem` (and a Montgomery-based or binary-GCD `mod_inverse`): removes the cubic `mod_inverse`
-  and the 30 to 60x `rem`. `bignum.rs` documents `divrem` and `mod_inverse` as branching on their operands, so
-  the variable-time use on secret values in RSA key generation and import (`crt_key.rs`, `keygen.rs`) is already a
-  known cost of those paths, and a faster one is a decision about it, not a speed fix.
+- A constant-time division and inverse for RSA key generation and import (`crt_key.rs`, `keygen.rs`), which stay on
+  the bit-serial, variable-time loop.
 - Public-path sliding-window `mod_exp`: 5 to 10%, public exponents only.
 - `Mont::new` computes `R mod n` with k*64 masked doublings and a `Vec` allocation per doubling: minor, only
   visible in key import.

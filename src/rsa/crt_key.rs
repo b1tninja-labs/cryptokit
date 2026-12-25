@@ -1,10 +1,11 @@
 //! Private keys from the Chinese-remainder components of RFC 8017 section 3.2, and the recovery of those components from
 //! `(n, e, d)` (NIST SP 800-56B Rev. 2 appendix C.1).
 //!
-//! Importing a key checks its arithmetic with the variable-time [`Uint`] operations: the checks run once, on a key the
-//! caller already holds, and are not part of the private operation, whose constant-time discipline is in
-//! `bignum::crt`. Primality of `p` and `q` is **not** tested here (it costs a full key generation): a composite
-//! "prime" makes the re-check of the private operation fail (in all but contrived cases), and a failed re-check releases nothing.
+//! Importing a key checks its arithmetic with the variable-time [`Uint`] operations, every division being the bit-serial one
+//! and not [`Uint::divrem`]: the checks run once, on a key the caller already holds, and are not part of the private
+//! operation, whose constant-time discipline is in `bignum::crt`. Primality of `p` and `q` is **not** tested here (it costs a
+//! full key generation): a composite "prime"
+//! makes the re-check of the private operation fail (in all but contrived cases), and a failed re-check releases nothing.
 
 // RSA notation: `n`, `e`, `d`, `p`, `q` are the names of RFC 8017.
 #![allow(clippy::many_single_char_names)]
@@ -19,7 +20,7 @@ const BAD: Error = Error::Invalid("rsa crt components are inconsistent");
 fn gcd(a: &Uint, b: &Uint) -> Result<Uint> {
     let (mut a, mut b) = (a.clone(), b.clone());
     while !b.is_zero() {
-        let r = a.rem(&b)?;
+        let r = a.rem_bit_serial(&b)?;
         a = b;
         b = r;
     }
@@ -137,7 +138,7 @@ impl RsaPrivateKey {
             let mut found = false;
             let mut root_of_minus_one = false;
             for _ in 0..t {
-                let x = y.mod_mul(&y, n)?;
+                let x = y.mod_mul_bit_serial(&y, n)?;
                 if x.is_one() {
                     found = true;
                     break;
@@ -161,7 +162,7 @@ impl RsaPrivateKey {
             if p.is_one() {
                 continue;
             }
-            let (q, _) = n.divrem(&p)?;
+            let (q, _) = n.divrem_bit_serial(&p)?;
             let (p, q) = if p >= q { (p, q) } else { (q, p) };
             return Self::from_derived(self.public.e.clone(), n, d, p, q);
         }
@@ -171,9 +172,9 @@ impl RsaPrivateKey {
     /// The components of `d` modulo the two primes, and the coefficient, then the key.
     fn from_derived(e: Uint, n: &Uint, d: &Uint, p: Uint, q: Uint) -> Result<Self> {
         let one = Uint::one();
-        let dp = d.rem(&p.sub(&one)?)?;
-        let dq = d.rem(&q.sub(&one)?)?;
-        let qinv = q.rem(&p)?.mod_inverse(&p)?;
+        let dp = d.rem_bit_serial(&p.sub(&one)?)?;
+        let dq = d.rem_bit_serial(&q.sub(&one)?)?;
+        let qinv = q.rem_bit_serial(&p)?.mod_inverse_bit_serial(&p)?;
         let key = Self::from_parts(e, CrtParts { p, q, dp, dq, qinv }, Some(d.clone()))?;
         if key.public.n != *n {
             return Err(BAD);
@@ -191,20 +192,20 @@ impl RsaPrivateKey {
         let p1 = p.sub(&one)?;
         let q1 = q.sub(&one)?;
         // `d e = 1` modulo `p - 1` and `q - 1`
-        if !e.mod_mul(dp, &p1)?.is_one() && p1 != one {
+        if !e.mod_mul_bit_serial(dp, &p1)?.is_one() && p1 != one {
             return Err(BAD);
         }
-        if !e.mod_mul(dq, &q1)?.is_one() && q1 != one {
+        if !e.mod_mul_bit_serial(dq, &q1)?.is_one() && q1 != one {
             return Err(BAD);
         }
         if dp >= p || dq >= q || dp.is_zero() || dq.is_zero() {
             return Err(BAD);
         }
-        if qinv >= p || !q.mod_mul(qinv, p)?.is_one() {
+        if qinv >= p || !q.mod_mul_bit_serial(qinv, p)?.is_one() {
             return Err(BAD);
         }
         if let Some(d) = &d {
-            if d.rem(&p1)? != *dp || d.rem(&q1)? != *dq || !d.is_odd() {
+            if d.rem_bit_serial(&p1)? != *dp || d.rem_bit_serial(&q1)? != *dq || !d.is_odd() {
                 return Err(BAD);
             }
         }

@@ -22,7 +22,9 @@
 //!   instead, which never builds a [`Uint`] (`docs/notes/secret-flow.md`, finding R2).
 //! * Everything else (`add`, `sub`, `mul`, `divrem`, `mod_inverse`, [`Uint::mod_exp`], comparison,
 //!   `Ord`, `PartialEq`) is variable time and must only be given public values. `mod_inverse` and
-//!   `divrem` in particular branch on their operands.
+//!   `divrem` in particular branch on their operands. The crate's own secret divisions (RSA key generation and
+//!   import) do not use `divrem`: they stay on a crate-private bit-serial division, which is not constant time either
+//!   (`docs/notes/secret-flow.md`).
 //! * The *length* of a number is never hidden: limb vectors are trimmed, and
 //!   [`Uint::to_be_bytes`] reveals the bit length of the value.
 //!
@@ -338,12 +340,31 @@ impl Uint {
         Self { limbs: out }
     }
 
-    /// Quotient and remainder by binary long division. Variable time, `O(bits * limbs)`.
+    /// Quotient and remainder by long division, one quotient limb at a time (Knuth's algorithm D, or a single pass for a
+    /// one-limb divisor). **Variable time**, `O(limbs of the quotient * limbs of the divisor)`: public values only.
     ///
     /// # Errors
     ///
     /// [`Error::Invalid`] on division by zero.
     pub fn divrem(&self, d: &Self) -> Result<(Self, Self)> {
+        if d.is_zero() {
+            return Err(Error::Invalid("division by zero"));
+        }
+        if self < d {
+            return Ok((Self::zero(), self.clone()));
+        }
+        let (q, r) = match d.limbs[..] {
+            [d0] => div_by_limb(&self.limbs, d0),
+            _ => div_long(&self.limbs, &d.limbs),
+        };
+        Ok((Self::from_limbs(q)?, Self::from_limbs(r)?))
+    }
+
+    /// [`Uint::divrem`] one quotient **bit** at a time, `O(bits * limbs)`: what RSA key generation and key import use on
+    /// their secret values (`p`, `q`, `d`). It is **not constant time** (it branches on every quotient bit); it is kept
+    /// there so that the faster [`Uint::divrem`], whose branches and hardware divisions follow the operands in a
+    /// different way, never sees those secrets. It is also the reference the tests hold `divrem` to.
+    pub(crate) fn divrem_bit_serial(&self, d: &Self) -> Result<(Self, Self)> {
         if d.is_zero() {
             return Err(Error::Invalid("division by zero"));
         }
@@ -377,6 +398,11 @@ impl Uint {
         self.divrem(m).map(|(_, r)| r)
     }
 
+    /// [`Uint::rem`] over [`Uint::divrem_bit_serial`], for the secret values of RSA key construction.
+    pub(crate) fn rem_bit_serial(&self, m: &Self) -> Result<Self> {
+        self.divrem_bit_serial(m).map(|(_, r)| r)
+    }
+
     /// `self * other mod m`. Variable time.
     ///
     /// # Errors
@@ -384,6 +410,11 @@ impl Uint {
     /// As [`Uint::mul`] and [`Uint::rem`].
     pub fn mod_mul(&self, other: &Self, m: &Self) -> Result<Self> {
         self.mul(other)?.rem(m)
+    }
+
+    /// [`Uint::mod_mul`] over [`Uint::divrem_bit_serial`], for the secret values of RSA key construction.
+    pub(crate) fn mod_mul_bit_serial(&self, other: &Self, m: &Self) -> Result<Self> {
+        self.mul(other)?.rem_bit_serial(m)
     }
 
     /// The inverse of `self` modulo `m` (`m > 1`), by the extended Euclidean algorithm. Variable
@@ -394,16 +425,30 @@ impl Uint {
     ///
     /// [`Error::Invalid`] if `m <= 1` or `self` is not invertible modulo `m`.
     pub fn mod_inverse(&self, m: &Self) -> Result<Self> {
+        self.mod_inverse_by(m, Self::divrem)
+    }
+
+    /// [`Uint::mod_inverse`] over [`Uint::divrem_bit_serial`], for the secret values of RSA key construction.
+    pub(crate) fn mod_inverse_bit_serial(&self, m: &Self) -> Result<Self> {
+        self.mod_inverse_by(m, Self::divrem_bit_serial)
+    }
+
+    /// The extended Euclidean algorithm over the given division.
+    fn mod_inverse_by(
+        &self,
+        m: &Self,
+        divrem: fn(&Self, &Self) -> Result<(Self, Self)>,
+    ) -> Result<Self> {
         if m.bits() < 2 {
             return Err(Error::Invalid("modulus must exceed one"));
         }
         let mut r0 = m.clone();
-        let mut r1 = self.rem(m)?;
+        let mut r1 = divrem(self, m)?.1;
         let mut t0 = Self::zero();
         let mut t1 = Self::one();
         while !r1.is_zero() {
-            let (q, r) = r0.divrem(&r1)?;
-            let qt = q.mod_mul(&t1, m)?;
+            let (q, r) = divrem(&r0, &r1)?;
+            let qt = divrem(&q.mul(&t1)?, m)?.1;
             // t0 - q*t1 (mod m)
             let t2 = if t0 >= qt {
                 t0.sub(&qt)?
@@ -1094,6 +1139,86 @@ fn ge_wide(r: &[u64], d: &[u64]) -> bool {
     true
 }
 
+/// `(u / d, u mod d)` for a one-limb divisor `d != 0`. Variable time.
+#[allow(clippy::many_single_char_names)] // long division notation
+fn div_by_limb(u: &[u64], d: u64) -> (Vec<u64>, Vec<u64>) {
+    let mut q = vec![0u64; u.len()];
+    let mut r = 0u64;
+    for (qi, &x) in q.iter_mut().zip(u).rev() {
+        let t = (u128::from(r) << 64) | u128::from(x);
+        // `r < d`, so the quotient fits a limb and the remainder is below `d`.
+        *qi = lo(t / u128::from(d));
+        r = lo(t % u128::from(d));
+    }
+    (q, vec![r])
+}
+
+/// `(u / d, u mod d)` by the normalised schoolbook long division (Knuth's algorithm D), for trimmed `d` of at least two
+/// limbs and `u` of at least as many limbs as `d`. Variable time: public values only.
+#[allow(clippy::many_single_char_names)] // the algorithm's own notation
+fn div_long(u: &[u64], d: &[u64]) -> (Vec<u64>, Vec<u64>) {
+    let n = d.len();
+    // Shift both so that the top bit of the divisor is set; the quotient is unchanged.
+    let shift = d[n - 1].leading_zeros();
+    let shl = |x: u64, below: u64| lo((((u128::from(x) << 64) | u128::from(below)) << shift) >> 64);
+    let mut v = vec![0u64; n];
+    for i in 0..n {
+        v[i] = shl(d[i], if i == 0 { 0 } else { d[i - 1] });
+    }
+    let mut w = vec![0u64; u.len() + 1];
+    for i in 0..=u.len() {
+        let below = if i == 0 { 0 } else { u[i - 1] };
+        w[i] = shl(u.get(i).copied().unwrap_or(0), below);
+    }
+    let (v1, v2) = (u128::from(v[n - 1]), u128::from(v[n - 2]));
+    let mut q = vec![0u64; u.len() - n + 1];
+    for j in (0..q.len()).rev() {
+        // Estimate the quotient limb from the top two limbs, then correct it with the third: it is then exact or one
+        // too large.
+        let top = (u128::from(w[j + n]) << 64) | u128::from(w[j + n - 1]);
+        let (mut qhat, mut rhat) = (top / v1, top % v1);
+        while hi(qhat) != 0 || qhat * v2 > ((rhat << 64) | u128::from(w[j + n - 2])) {
+            qhat -= 1;
+            rhat += v1;
+            if hi(rhat) != 0 {
+                break;
+            }
+        }
+        let mut digit = lo(qhat);
+        // w[j..=j + n] -= digit * v
+        let mut carry = 0u64;
+        let mut borrow = false;
+        for (x, &y) in w[j..j + n].iter_mut().zip(&v) {
+            let p = u128::from(digit) * u128::from(y) + u128::from(carry);
+            carry = hi(p);
+            let (d1, b1) = x.overflowing_sub(lo(p));
+            let (d2, b2) = d1.overflowing_sub(u64::from(borrow));
+            *x = d2;
+            borrow = b1 | b2;
+        }
+        let (d1, b1) = w[j + n].overflowing_sub(carry);
+        let (d2, b2) = d1.overflowing_sub(u64::from(borrow));
+        w[j + n] = d2;
+        if b1 | b2 {
+            // one too large: add the divisor back
+            digit -= 1;
+            let mut carry = 0u64;
+            for (x, &y) in w[j..j + n].iter_mut().zip(&v) {
+                let s = u128::from(*x) + u128::from(y) + u128::from(carry);
+                *x = lo(s);
+                carry = hi(s);
+            }
+            w[j + n] = w[j + n].wrapping_add(carry);
+        }
+        q[j] = digit;
+    }
+    // The remainder is the low `n` limbs, shifted back.
+    let r = (0..n)
+        .map(|i| lo(((u128::from(w[i + 1]) << 64) | u128::from(w[i])) >> shift))
+        .collect();
+    (q, r)
+}
+
 /// `a -= b` in place, where `a >= b` numerically and `a.len() >= b.len()`.
 fn sub_in_place(a: &mut [u64], b: &[u64]) {
     let mut borrow = false;
@@ -1402,6 +1527,145 @@ struct MrSetup {
     n_minus_1: Uint,
     a: usize,
     d: Uint,
+}
+
+#[cfg(test)]
+mod division_tests {
+    use super::*;
+
+    /// xorshift64.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            usize::try_from(self.next() % n as u64).unwrap()
+        }
+
+        /// A number of at most `limbs` limbs. The extreme limbs are what reach the rare quotient corrections.
+        fn number(&mut self, limbs: usize) -> Uint {
+            let shape = self.below(3);
+            let v = (0..limbs)
+                .map(|_| {
+                    let r = self.next();
+                    if shape == 0 {
+                        return r;
+                    }
+                    let edge = [0, 1, 2, u64::MAX, u64::MAX - 1, 1 << 63, (1 << 63) - 1, r];
+                    edge[self.below(if shape == 1 { 8 } else { 7 })]
+                })
+                .collect();
+            Uint::from_limbs(v).unwrap()
+        }
+    }
+
+    fn check(u: &Uint, d: &Uint) {
+        if d.is_zero() {
+            assert!(u.divrem(d).is_err() && u.divrem_bit_serial(d).is_err());
+            return;
+        }
+        let (q, r) = u.divrem(d).unwrap();
+        let (want_q, want_r) = u.divrem_bit_serial(d).unwrap();
+        assert!(
+            q.limbs == want_q.limbs && r.limbs == want_r.limbs,
+            "u = {:x?}, d = {:x?}",
+            u.limbs,
+            d.limbs
+        );
+    }
+
+    #[test]
+    fn word_division_agrees_with_the_bit_serial_reference() {
+        let mut rng = Rng(0x6469_7672_656d_0001);
+        let rounds = if cfg!(miri) { 200 } else { 60_000 };
+        for _ in 0..rounds {
+            let dl = 1 + rng.below(6);
+            let ul = rng.below(12);
+            let d = rng.number(dl);
+            let u = rng.number(ul);
+            check(&u, &d);
+            check(&d, &d);
+            // just below, at and just above a multiple of the divisor
+            let m = u.mul(&d).unwrap();
+            check(&m, &d);
+            check(&m.add(&Uint::one()).unwrap(), &d);
+            if !m.is_zero() {
+                check(&m.sub(&Uint::one()).unwrap(), &d);
+            }
+        }
+    }
+
+    #[test]
+    fn word_division_agrees_with_the_reference_on_every_extreme_limb_pattern() {
+        const L: [u64; 5] = [0, 1, u64::MAX, 1 << 63, (1 << 63) - 1];
+        let all = |n: u32| {
+            (0..L.len().pow(n)).map(move |mut i| {
+                let v = (0..n)
+                    .map(|_| {
+                        let x = L[i % L.len()];
+                        i /= L.len();
+                        x
+                    })
+                    .collect();
+                Uint::from_limbs(v).unwrap()
+            })
+        };
+        let step = if cfg!(miri) { 37 } else { 1 };
+        for u in all(5).step_by(step) {
+            for d in all(3).step_by(step) {
+                check(&u, &d);
+            }
+        }
+    }
+
+    #[test]
+    fn word_division_agrees_with_the_reference_at_large_and_shifted_widths() {
+        let mut rng = Rng(0x6469_7672_656d_0002);
+        let widths: &[(usize, usize)] = if cfg!(miri) {
+            &[(9, 4)]
+        } else {
+            &[
+                (64, 32),
+                (65, 1),
+                (128, 64),
+                (256, 128),
+                (256, 255),
+                (512, 256),
+            ]
+        };
+        for &(ul, dl) in widths {
+            let (u, d) = (rng.number(ul), rng.number(dl));
+            check(&u, &d);
+            // every normalisation shift
+            for s in (0..64).step_by(if ul > 128 { 21 } else { 1 }) {
+                check(&u, &d.shr(s));
+            }
+        }
+    }
+
+    #[test]
+    fn the_bit_serial_forms_of_rem_mod_mul_and_mod_inverse_agree_with_the_public_ones() {
+        let mut rng = Rng(0x6469_7672_656d_0003);
+        for _ in 0..if cfg!(miri) { 5 } else { 2000 } {
+            let ml = 1 + rng.below(4);
+            let (a, b, m) = (rng.number(5), rng.number(4), rng.number(ml));
+            if m.is_zero() {
+                continue;
+            }
+            assert_eq!(a.rem(&m).unwrap(), a.rem_bit_serial(&m).unwrap());
+            assert_eq!(
+                a.mod_mul(&b, &m).unwrap(),
+                a.mod_mul_bit_serial(&b, &m).unwrap()
+            );
+            assert_eq!(a.mod_inverse(&m).ok(), a.mod_inverse_bit_serial(&m).ok());
+        }
+    }
 }
 
 #[cfg(test)]

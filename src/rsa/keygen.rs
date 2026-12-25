@@ -176,7 +176,7 @@ fn d_is_large_enough(d: &Uint, bits: usize) -> Result<bool, Error> {
 fn gcd(a: &Uint, b: &Uint) -> Result<Uint, Error> {
     let (mut a, mut b) = (a.clone(), b.clone());
     while !b.is_zero() {
-        let r = a.rem(&b)?;
+        let r = a.rem_bit_serial(&b)?;
         a = b;
         b = r;
     }
@@ -313,14 +313,14 @@ impl RsaPrivateKey {
             let p1 = p.sub(&one)?;
             let q1 = q.sub(&one)?;
             let g = gcd(&p1, &q1)?;
-            let (lambda, _) = p1.mul(&q1)?.divrem(&g)?;
-            let d = e.mod_inverse(&lambda)?;
+            let (lambda, _) = p1.mul(&q1)?.divrem_bit_serial(&g)?;
+            let d = e.mod_inverse_bit_serial(&lambda)?;
             // FIPS 186-5 A.1.1 3.(a): d above 2^(nlen/2)
             if !d_is_large_enough(&d, bits)? {
                 continue;
             }
-            let dp = d.rem(&p1)?;
-            let dq = d.rem(&q1)?;
+            let dp = d.rem_bit_serial(&p1)?;
+            let dq = d.rem_bit_serial(&q1)?;
             // `q < p`, so `q` is reduced: Fermat's inverse with the fixed-width ladder
             let qinv = q.mod_exp_secret(&p.sub(&Uint::from_u64(2))?, &p)?;
             let key = Self::from_parts(e.clone(), CrtParts { p, q, dp, dq, qinv }, Some(d))?;
