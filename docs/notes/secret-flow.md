@@ -879,15 +879,15 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/gost28147.rs` | secret | 40 | 2 |
 | `src/gost341194.rs` | secret | 4 | 0 |
 | `src/gostsym.rs` | secret | 103 | 2 |
-| `src/kerberos_camellia.rs` | secret | 54 | 1 |
+| `src/kerberos_camellia.rs` | secret | 55 | 1 |
 | `src/selftest.rs` | public | - | 49 |
 | `src/hash.rs` | secret | 6 | 1 |
-| `src/hkdf.rs` | secret | 13 | 0 |
+| `src/hkdf.rs` | secret | 17 | 0 |
 | `src/hybrid.rs` | secret | 122 | 1 |
 | `src/hmac.rs` | secret | 10 | 2 |
 | `src/ikeprf.rs` | secret | 9 | 0 |
 | `src/kbkdf.rs` | secret | 38 | 0 |
-| `src/kerberos.rs` | secret | 122 | 4 |
+| `src/kerberos.rs` | secret | 125 | 4 |
 | `src/keywrap.rs` | secret | 33 | 2 |
 | `src/lib.rs` | plan | - | 0 |
 | `src/kuznyechik.rs` | secret | 18 | 0 |
@@ -916,8 +916,8 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/rc2.rs` | secret | 13 | 0 |
 | `src/rc4.rs` | secret | 6 | 0 |
 | `src/rc5.rs` | secret | 9 | 0 |
-| `src/rdplic.rs` | secret | 6 | 1 |
-| `src/rdpsec.rs` | secret | 47 | 1 |
+| `src/rdplic.rs` | secret | 9 | 1 |
+| `src/rdpsec.rs` | secret | 49 | 1 |
 | `src/rsa.rs` | secret | 167 | 4 |
 | `src/sbox.rs` | secret | 0 | 0 |
 | `src/scrypt.rs` | secret | 32 | 0 |
@@ -929,7 +929,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/sp80056c.rs` | secret | 46 | 0 |
 | `src/sshkdf.rs` | secret | 6 | 0 |
 | `src/x942kdf.rs` | secret | 13 | 0 |
-| `src/x963kdf.rs` | secret | 20 | 0 |
+| `src/x963kdf.rs` | secret | 23 | 0 |
 | `src/x9der.rs` | public | - | 0 |
 | `src/streamcipher.rs` | public | - | 0 |
 | `src/streebog.rs` | secret | 10 | 0 |
@@ -1019,6 +1019,13 @@ new branch site was read.
   the public seed length and the counter; the buffer of blocks and the concatenation of `pkinit_dh_reply_key` are
   `Secret`s. The branch on the enctype selects the seed length (public).
 - `credssp`: public values only (a hash of a nonce and a public key); the three comparisons are `ct::eq`.
+
+### Review of the round 13 fixes (after 0.2.0)
+
+Every new branch site is on a public value. `hkdf::extract_under_policy`: four `?` on the hash type, the length of `ikm` and
+the self-tests. `kerberos` and `kerberos_camellia`: the `?` of the policy check in the new `_under_policy` forms. `rdplic` and
+`rdpsec`: the `?` of the FIPS gate and of the length of the data (`data_length`); the MAC comparison is still one `ct::eq`.
+`x963kdf::check_sequence`: the minimal-length test reads the length octets of `keyInfo`, which is public input.
 
 ## What `tests/timing.rs` and `tests/constant_time.rs` do and do not show
 

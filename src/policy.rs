@@ -887,6 +887,21 @@ impl Policy {
         Ok(())
     }
 
+    /// [`Policy::check_kdf`] for a derivation that has no iteration count (SP 800-56C one-step, X9.63, X9.42): the
+    /// iteration limits are not applied, the other rules are.
+    #[cfg(any(feature = "sp80056c", feature = "x963kdf", feature = "x942kdf"))]
+    pub(crate) const fn check_uncounted_kdf(
+        &self,
+        alg: Alg,
+        salt_len: usize,
+        out_len: usize,
+    ) -> Result<()> {
+        let mut uncounted = *self;
+        uncounted.kdf_min_iterations = 0;
+        uncounted.kdf_max_iterations = u64::MAX;
+        uncounted.check_kdf(alg, salt_len, 0, out_len)
+    }
+
     /// Whether `HKDF-Expand` may be keyed with `prk_len` octets when the hash outputs `hash_len`: at least
     /// [`Self::hkdf_min_prk_len`], and at least `hash_len` when [`Self::hkdf_prk_at_least_hash_len`] is set (RFC 5869
     /// section 2.3).

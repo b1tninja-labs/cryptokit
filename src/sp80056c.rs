@@ -483,10 +483,9 @@ pub fn one_step_hash_under_policy<H: Hash>(
 ) -> Result<(), Error> {
     policy.check_alg(crate::policy::Alg::Sp80056c)?;
     policy.check_mac_hash_type::<H>()?;
-    policy.check_kdf(
+    policy.check_uncounted_kdf(
         crate::policy::Alg::Sp80056c,
         policy.kdf_min_salt_len,
-        policy.kdf_min_iterations,
         out.len(),
     )?;
     one_step_hash::<H>(z, fixed_info, out)
@@ -512,12 +511,7 @@ pub fn one_step_hmac_under_policy<H: Hash>(
     } else {
         salt.len()
     };
-    policy.check_kdf(
-        crate::policy::Alg::Sp80056c,
-        effective_salt,
-        policy.kdf_min_iterations,
-        out.len(),
-    )?;
+    policy.check_uncounted_kdf(crate::policy::Alg::Sp80056c, effective_salt, out.len())?;
     one_step_hmac::<H>(z, salt, fixed_info, out)
 }
 

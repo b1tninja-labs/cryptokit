@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Fixes from review round 13
+
+- **Breaking: the two legacy RDP MACs return `Result`.** `rdpsec::mac_signature`, `rdplic::mac` and `rdplic::verify_mac` gave a panic
+  for data of 4 GiB or more; they now return `Error::TooLong`, and in the FIPS mode `Error::Fips` where they panicked.
+  `rdpsec::fips_mac_signature` is unchanged (it has no length field).
+- `x963kdf::ecc_cms_shared_info` refuses a `keyInfo` whose outer length is not in the minimum number of octets (BER, not DER:
+  Rec. ITU-T X.690 section 10.1).
+- `hkdf::extract_under_policy` returns `Error::Fips` in the FIPS mode for what made it panic (`ikm` under 112 bits, a hash that
+  is not approved).
+- New: `kerberos::octetstring2key_under_policy`, `octetstring2key_seed_under_policy`, `pkinit_dh_reply_key_under_policy` and
+  `kerberos_camellia::octetstring2key_under_policy`.
+- The `_under_policy` forms of the KDFs with no iteration count (`x963kdf`, `x942kdf`, the SP 800-56C one-step ones) no longer
+  apply `kdf_min_iterations` and `kdf_max_iterations`; a policy whose minimum was above its maximum refused every call.
+
 ## 0.2.0 - 2026-12-21
 
 Draft of 0.2.0: grouped by area, nothing has been tagged or published and the version in `Cargo.toml` is still 0.1.0. Within an

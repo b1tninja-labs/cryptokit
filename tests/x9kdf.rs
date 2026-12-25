@@ -308,7 +308,62 @@ fn ecc_cms_shared_info_is_the_der_of_rfc_5753_section_7_2() {
         );
     }
     assert!(ecc_cms_shared_info(&[0x30, 0x00], None, 128).is_ok());
-    assert!(ecc_cms_shared_info(&[0x30, 0x81, 0x01, 0x05], None, 128).is_ok());
+}
+
+/// Rec. ITU-T X.690 section 10.1: DER takes the definite form "encoded in the minimum number of octets". A long form
+/// for a length under 128, or one with a leading zero length octet, is BER and must not pass as a DER `keyInfo`.
+#[cfg(feature = "x963kdf")]
+#[test]
+fn ecc_cms_shared_info_refuses_a_non_minimal_der_length() {
+    use cryptokit::x963kdf::ecc_cms_shared_info;
+    let with_body = |header: &[u8], n: usize| {
+        let mut der = header.to_vec();
+        der.resize(header.len() + n, 0);
+        der
+    };
+    for (header, n) in [
+        (&[0x30, 0x81, 0x00][..], 0),
+        (&[0x30, 0x81, 0x01], 1),
+        (&[0x30, 0x81, 0x7f], 127),
+        (&[0x30, 0x82, 0x00, 0x05], 5),
+        (&[0x30, 0x82, 0x00, 0x80], 128),
+        (&[0x30, 0x83, 0x00, 0x01, 0x00], 256),
+    ] {
+        assert!(
+            matches!(
+                ecc_cms_shared_info(&with_body(header, n), None, 128),
+                Err(Error::Invalid(_))
+            ),
+            "{header:02x?}"
+        );
+    }
+    // the minimal forms on each side of the boundaries stay accepted
+    for (header, n) in [
+        (&[0x30, 0x7f][..], 127),
+        (&[0x30, 0x81, 0x80], 128),
+        (&[0x30, 0x81, 0xff], 255),
+        (&[0x30, 0x82, 0x01, 0x00], 256),
+    ] {
+        assert!(
+            ecc_cms_shared_info(&with_body(header, n), None, 128).is_ok(),
+            "{header:02x?}"
+        );
+    }
+}
+
+/// Neither X9 KDF has an iteration count, so a policy whose iteration limits cross says nothing about them
+/// (review round 13).
+#[cfg(all(feature = "x963kdf", feature = "x942kdf"))]
+#[test]
+fn iteration_limits_do_not_apply_to_the_x9_kdfs() {
+    let mut p = Policy::PERMISSIVE;
+    p.kdf_min_iterations = 10;
+    p.kdf_max_iterations = 5;
+    let mut out = [0u8; 16];
+    cryptokit::x963kdf::derive_under_policy::<Sha256>(&[1; 32], b"", &mut out, &p).unwrap();
+    let oid = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x05];
+    let info = cryptokit::x942kdf::OtherInfo::new(&oid).unwrap();
+    cryptokit::x942kdf::derive_asn1_under_policy::<Sha256>(&[1; 32], &info, &mut out, &p).unwrap();
 }
 
 /// A definite length of `usize::MAX` octets in the long form must be refused, not added to the header length: `header + len`

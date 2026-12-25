@@ -102,10 +102,9 @@ pub fn derive_under_policy<H: Hash>(
     policy: &crate::policy::Policy,
 ) -> Result<(), Error> {
     policy.check_mac_hash_type::<H>()?;
-    policy.check_kdf(
+    policy.check_uncounted_kdf(
         crate::policy::Alg::X963Kdf,
         policy.kdf_min_salt_len,
-        policy.kdf_min_iterations,
         out.len(),
     )?;
     derive::<H>(z, shared_info, out)
@@ -127,7 +126,9 @@ pub fn derive_under_policy<H: Hash>(
 ///
 /// # Errors
 ///
-/// [`Error::Invalid`] when `key_info` is not exactly one DER `SEQUENCE` with a definite length.
+/// [`Error::Invalid`] when `key_info` is not exactly one `SEQUENCE` whose length is definite and in the minimum number of
+/// octets, which DER requires (Rec. ITU-T X.690 section 10.1). Only the outer tag and length are read; the contents are not
+/// parsed.
 pub fn ecc_cms_shared_info(
     key_info: &[u8],
     entity_u_info: Option<&[u8]>,
@@ -145,7 +146,7 @@ pub fn ecc_cms_shared_info(
     Ok(out)
 }
 
-/// `der` is exactly one definite-length DER `SEQUENCE` (`0x30`).
+/// `der` is exactly one `SEQUENCE` (`0x30`) with a definite length in the minimum number of octets (X.690 section 10.1).
 fn check_sequence(der: &[u8]) -> Result<(), Error> {
     const BAD: &str = "keyInfo is not one DER SEQUENCE";
     let [0x30, first, rest @ ..] = der else {
@@ -161,6 +162,10 @@ fn check_sequence(der: &[u8]) -> Result<(), Error> {
         let len = rest[..n]
             .iter()
             .fold(0usize, |a, &b| (a << 8) | usize::from(b));
+        // minimal: no leading zero octet, and the long form only for what the short form cannot hold
+        if rest[0] == 0 || len < 0x80 {
+            return Err(Error::Invalid(BAD));
+        }
         (len, 2 + n)
     };
     // `header + len` can overflow for a hostile length; `len` is public input, so a checked sum costs nothing

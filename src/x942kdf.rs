@@ -241,10 +241,9 @@ pub fn derive_asn1_under_policy<H: Hash>(
     policy: &crate::policy::Policy,
 ) -> Result<(), Error> {
     policy.check_mac_hash_type::<H>()?;
-    policy.check_kdf(
+    policy.check_uncounted_kdf(
         crate::policy::Alg::X942Kdf,
         policy.kdf_min_salt_len,
-        policy.kdf_min_iterations,
         out.len(),
     )?;
     derive_asn1::<H>(zz, info, out)

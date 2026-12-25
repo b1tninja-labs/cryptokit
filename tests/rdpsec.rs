@@ -110,11 +110,11 @@ fn non_fips_keys_mac_and_update() {
         assert_eq!(cli.decrypt_key.as_bytes(), h(server_enc));
         assert_eq!(cli.encrypt_key.as_bytes(), h(server_dec));
         assert_eq!(
-            mac_signature(&srv.mac_key, b"hello rdp", None),
+            mac_signature(&srv.mac_key, b"hello rdp", None).unwrap(),
             h(plain)[..]
         );
         assert_eq!(
-            mac_signature(&srv.mac_key, b"hello rdp", Some(42)),
+            mac_signature(&srv.mac_key, b"hello rdp", Some(42)).unwrap(),
             h(salted)[..]
         );
         let first = update_key(&srv.encrypt_key, &srv.encrypt_key, strength, Rc4::new).unwrap();

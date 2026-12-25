@@ -330,15 +330,18 @@ fn rdpsec_keys_signatures_and_the_parity_of_the_expansion() {
         let n = pick_len(&mut rng, 16, 400);
         let data = rng.bytes(n);
         let count = rng.u64() as u32;
-        let a = rdpsec::mac_signature(&mk, &data, None);
-        let b = rdpsec::mac_signature(&mk, &data, Some(count));
+        let a = rdpsec::mac_signature(&mk, &data, None).unwrap();
+        let b = rdpsec::mac_signature(&mk, &data, Some(count)).unwrap();
         assert_ne!(a, b);
-        assert_ne!(b, rdpsec::mac_signature(&mk, &data, Some(count ^ 1)));
+        assert_ne!(
+            b,
+            rdpsec::mac_signature(&mk, &data, Some(count ^ 1)).unwrap()
+        );
         if let Some(m) = flip_bit(&mut rng, &data) {
-            assert_ne!(a, rdpsec::mac_signature(&mk, &m, None));
+            assert_ne!(a, rdpsec::mac_signature(&mk, &m, None).unwrap());
         }
         let m2 = mutate(&mut rng, &data);
-        assert_ne!(a, rdpsec::mac_signature(&mk, &m2, None));
+        assert_ne!(a, rdpsec::mac_signature(&mk, &m2, None).unwrap());
         // the FIPS keys
         let fc = rdpsec::fips_keys(Side::Client, &cr, &sr).unwrap();
         let fs = rdpsec::fips_keys(Side::Server, &cr, &sr).unwrap();

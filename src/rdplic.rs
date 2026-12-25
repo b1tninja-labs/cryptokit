@@ -4,7 +4,7 @@
 //!
 //! **Legacy, and refused in the FIPS mode of this crate.** The schedule is MD5 and SHA-1 and the data is RC4;
 //! [`crate::policy::Alg::RdpLicensing`] lets a [`crate::policy::Policy`] refuse it ([`check_policy`]) and the functions
-//! are refused (`Error::Fips`, or a panic where they cannot return an error) in the FIPS mode.
+//! are refused (`Error::Fips`) in the FIPS mode.
 //!
 //! **What 5.1.2 says that differs from the key schedule of Standard RDP Security ([`crate::rdpsec`], 5.3.5.1).** The
 //! second pass (the session key blob) hashes `ServerRandom + ClientRandom`, the first pass and the final hash
@@ -33,7 +33,7 @@ use crate::error::Error;
 use crate::hash::Hash;
 use crate::md5::Md5;
 use crate::policy::{Alg, Policy};
-use crate::rdpsec::Key;
+use crate::rdpsec::{Key, data_length};
 use crate::sha1::Sha1;
 use alloc::vec::Vec;
 
@@ -143,33 +143,28 @@ pub fn licensing_keys(
 /// 32-bit integer. `data` is the plaintext of the fields the PDU's `MACData` covers (2.2.2.3 to 2.2.2.6), before
 /// encryption on the sender and after decryption on the receiver (3.1.5.1).
 ///
-/// # Panics
+/// # Errors
 ///
-/// In the FIPS mode, and for data of 4 GiB or more.
-#[must_use]
-pub fn mac(mac_salt_key: &Key, data: &[u8]) -> [u8; 16] {
-    #[cfg(feature = "fips-mode")]
-    crate::fips::forbid("FIPS mode: RDP licensing uses MD5 and SHA-1");
-    let len = u32::try_from(data.len())
-        .expect("data under 4 GiB")
-        .to_le_bytes();
+/// [`Error::TooLong`] for data of 4 GiB or more (the length is 32 bits); [`Error::Fips`] in the FIPS mode.
+pub fn mac(mac_salt_key: &Key, data: &[u8]) -> Result<[u8; 16], Error> {
+    gate()?;
+    let len = data_length(data.len())?;
     let mut h = Sha1::new();
     h.update(mac_salt_key.as_bytes());
     h.update(&PAD1);
     h.update(&len);
     h.update(data);
     let sha = h.finalize();
-    md5_of(&[mac_salt_key.as_bytes(), &PAD2, sha.as_bytes()])
+    Ok(md5_of(&[mac_salt_key.as_bytes(), &PAD2, sha.as_bytes()]))
 }
 
 /// Whether `received` is the MAC of `data` under `mac_salt_key` (3.1.5.1), compared in constant time.
 ///
-/// # Panics
+/// # Errors
 ///
-/// In the FIPS mode, and for data of 4 GiB or more.
-#[must_use]
-pub fn verify_mac(mac_salt_key: &Key, data: &[u8], received: &[u8]) -> bool {
-    ct::eq(&mac(mac_salt_key, data), received)
+/// As [`mac`].
+pub fn verify_mac(mac_salt_key: &Key, data: &[u8], received: &[u8]) -> Result<bool, Error> {
+    Ok(ct::eq(&mac(mac_salt_key, data)?, received))
 }
 
 /// RC4 of licensing data (5.1.3 encryption and 5.1.4 decryption are the same operation): `data` is replaced by

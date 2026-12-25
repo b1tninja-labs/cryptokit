@@ -567,3 +567,9 @@ vehicle one, not GM/T), `nist_search` and `iso_docs` (no IEEE 1619, no ISO/IEC 1
 | SM2 signature and encryption (`sm2`) | RFC 8998 section 3.2.1: the curve parameters and the identities `TLSv1.3+GM+Cipher+Suite` and `1234567812345678` | **Oracle**: OpenSSL 3.5.6 SM2 and a textbook big-integer SM2 in `tests/data/sm2_oracle.py` agree in both directions on 42 rows; GB/T 32918.2 and .4 are not served |
 
 The SM2 **key exchange** (GB/T 32918.3) is not built: no served text and no oracle. See ROADMAP `pk.sm2.key_exchange`.
+
+## Review round 13 fixes
+
+| Source | What was read | Used by |
+|---|---|---|
+| Rec. ITU-T X.690 (02/2021) | section 10.1: the definite form of length, "encoded in the minimum number of octets" | the outer length check of `x963kdf::ecc_cms_shared_info` |

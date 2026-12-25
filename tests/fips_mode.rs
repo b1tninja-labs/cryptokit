@@ -1577,10 +1577,9 @@ fn rdp_licensing_rdp_rsa_and_pkinit_are_refused_and_credssp_binding_works_in_the
 
     let setup = enter();
     refused(rdplic::licensing_keys(&[1; 32], &[2; 32], &[3; 48]));
-    panics("licensing MAC", || rdplic::mac(&setup.rdp_key, b"data"));
-    panics("licensing MAC verify", || {
-        rdplic::verify_mac(&setup.rdp_key, b"data", &[0; 16])
-    });
+    refused(rdpsec::mac_signature(&setup.rdp_key, b"data", None));
+    refused(rdplic::mac(&setup.rdp_key, b"data"));
+    refused(rdplic::verify_mac(&setup.rdp_key, b"data", &[0; 16]));
     refused(rdplic::apply_rc4(&setup.rdp_key, |_| Nop, &mut [0u8; 4]));
     panics("proprietary certificate hash", || {
         rdpsec::proprietary_certificate_hash(b"fields")
@@ -1945,4 +1944,22 @@ fn ssh_legacy_ciphers_are_refused() {
     refused(setup.ssh_chacha.open(0, 4, &mut pkt, &[0; 16]));
     refused(setup.ssh_chacha.decrypt_length(0, &[3; 4]));
     assert_eq!(pkt, [3; 20], "a refused call produces no output");
+}
+
+/// `extract_under_policy` returns a `Result`, so what the mode refuses is an error from it, not the panic of `extract`:
+/// short input keying material, and a hash from outside the crate under a policy that allows every hash (review round 13).
+#[test]
+fn hkdf_extract_under_policy_returns_the_refusals_of_the_mode() {
+    use cryptokit::policy::Policy;
+    let _setup = enter();
+    for policy in [Policy::FIPS, Policy::PERMISSIVE] {
+        refused(hkdf::extract_under_policy::<Sha256>(b"", &[0; 5], &policy));
+        refused(hkdf::extract_under_policy::<Sha256>(b"", &[0; 13], &policy));
+        assert!(hkdf::extract_under_policy::<Sha256>(b"", &[0; 14], &policy).is_ok());
+    }
+    refused(hkdf::extract_under_policy::<OutsideHash>(
+        b"",
+        &[0; 32],
+        &Policy::PERMISSIVE,
+    ));
 }

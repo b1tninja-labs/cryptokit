@@ -342,3 +342,18 @@ pub fn octetstring2key(x: &[u8], enctype: CamelliaEnctype) -> Result<Key, Error>
     gate()?;
     crate::kerberos::octetstring2key_seed(x, enctype.key_len())
 }
+
+/// [`octetstring2key`] after the rules of `policy`: [`crate::policy::Alg::Kerberos`] allowed, as for
+/// [`string_to_key_under_policy`].
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`octetstring2key`].
+pub fn octetstring2key_under_policy(
+    x: &[u8],
+    enctype: CamelliaEnctype,
+    policy: &crate::policy::Policy,
+) -> Result<Key, Error> {
+    policy.check_alg(crate::policy::Alg::Kerberos)?;
+    octetstring2key(x, enctype)
+}

@@ -358,3 +358,16 @@ fn policy_checks() {
     one_step_hmac_under_policy::<Sha256>(&Z, &[1u8; 16], INFO, &mut out, &salted).unwrap();
     one_step_hmac_under_policy::<Sha256>(&Z, b"", INFO, &mut out, &salted).unwrap();
 }
+
+/// The one-step KDFs have no iteration count, so a policy whose iteration limits cross says nothing about them
+/// (review round 13).
+#[test]
+fn iteration_limits_do_not_apply_to_the_one_step_kdfs() {
+    use cryptokit::sha2::Sha256;
+    let mut p = Policy::PERMISSIVE;
+    p.kdf_min_iterations = 10;
+    p.kdf_max_iterations = 5;
+    let mut out = [0u8; 32];
+    one_step_hash_under_policy::<Sha256>(&Z, INFO, &mut out, &p).unwrap();
+    one_step_hmac_under_policy::<Sha256>(&Z, b"", INFO, &mut out, &p).unwrap();
+}

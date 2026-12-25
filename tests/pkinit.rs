@@ -195,3 +195,66 @@ mod dh_plumbing {
 fn rfc_8636_kdf_vectors() {
     unimplemented!("RFC 8636 section 8");
 }
+
+/// A caller that enforces policies alone can ask for the refusal of `Alg::Kerberos` (review round 13).
+#[test]
+fn the_under_policy_forms_obey_the_policy() {
+    use cryptokit::kerberos::{
+        octetstring2key_seed_under_policy, octetstring2key_under_policy,
+        pkinit_dh_reply_key_under_policy,
+    };
+    use cryptokit::policy::Policy;
+    let e = Enctype::Aes128CtsSha1;
+    let ok = &Policy::PERMISSIVE;
+    assert_eq!(
+        *octetstring2key_under_policy(b"x", e, ok)
+            .unwrap()
+            .as_bytes(),
+        *octetstring2key(b"x", e).unwrap().as_bytes()
+    );
+    assert_eq!(
+        *octetstring2key_seed_under_policy(b"x", 20, ok)
+            .unwrap()
+            .as_bytes(),
+        *octetstring2key_seed(b"x", 20).unwrap().as_bytes()
+    );
+    assert_eq!(
+        *pkinit_dh_reply_key_under_policy(b"z", b"c", b"k", e, ok)
+            .unwrap()
+            .as_bytes(),
+        *pkinit_dh_reply_key(b"z", b"c", b"k", e).unwrap().as_bytes()
+    );
+    let no = &Policy::FIPS;
+    assert!(matches!(
+        octetstring2key_under_policy(b"x", e, no),
+        Err(Error::Policy(_))
+    ));
+    assert!(matches!(
+        octetstring2key_seed_under_policy(b"x", 20, no),
+        Err(Error::Policy(_))
+    ));
+    assert!(matches!(
+        pkinit_dh_reply_key_under_policy(b"z", b"c", b"k", e, no),
+        Err(Error::Policy(_))
+    ));
+}
+
+#[cfg(feature = "kerberos-camellia")]
+#[test]
+fn the_camellia_under_policy_form_obeys_the_policy() {
+    use cryptokit::kerberos_camellia::{
+        CamelliaEnctype, octetstring2key, octetstring2key_under_policy,
+    };
+    use cryptokit::policy::Policy;
+    let e = CamelliaEnctype::Camellia128CtsCmac;
+    assert_eq!(
+        *octetstring2key_under_policy(b"x", e, &Policy::PERMISSIVE)
+            .unwrap()
+            .as_bytes(),
+        *octetstring2key(b"x", e).unwrap().as_bytes()
+    );
+    assert!(matches!(
+        octetstring2key_under_policy(b"x", e, &Policy::FIPS),
+        Err(Error::Policy(_))
+    ));
+}

@@ -104,6 +104,13 @@ pub fn check_policy(policy: &Policy) -> Result<(), Error> {
     policy.check_alg(Alg::RdpStandardSecurity)
 }
 
+/// The little-endian 32-bit `DataLength` of the two legacy MACs (this one and `rdplic::mac`).
+pub(crate) fn data_length(len: usize) -> Result<[u8; 4], Error> {
+    u32::try_from(len)
+        .map(u32::to_le_bytes)
+        .map_err(|_| Error::TooLong("RDP MAC data is 4 GiB or more"))
+}
+
 fn md5_of(parts: &[&[u8]]) -> [u8; 16] {
     let mut h = Md5::new();
     for p in parts {
@@ -246,16 +253,17 @@ pub fn session_keys(
 /// DataLength + Data [+ EncryptionCount])))`, the length and the count as little-endian 32-bit integers. Pass the
 /// encryption count for the salted MAC (the `SEC_SECURE_CHECKSUM` of 5.3.6.1.1), `None` for the plain one.
 ///
-/// # Panics
+/// # Errors
 ///
-/// In the FIPS mode, and for data of 4 GiB or more.
-#[must_use]
-pub fn mac_signature(mac_key: &Key, data: &[u8], encryption_count: Option<u32>) -> [u8; 8] {
+/// [`Error::TooLong`] for data of 4 GiB or more (`DataLength` is 32 bits); [`Error::Fips`] in the FIPS mode.
+pub fn mac_signature(
+    mac_key: &Key,
+    data: &[u8],
+    encryption_count: Option<u32>,
+) -> Result<[u8; 8], Error> {
     #[cfg(feature = "fips-mode")]
-    crate::fips::forbid("FIPS mode: RDP Standard Security uses MD5 and SHA-1");
-    let len = u32::try_from(data.len())
-        .expect("data under 4 GiB")
-        .to_le_bytes();
+    crate::fips::restrict(false, "FIPS mode: RDP Standard Security uses MD5 and SHA-1")?;
+    let len = data_length(data.len())?;
     let mut h = Sha1::new();
     h.update(mac_key.as_bytes());
     h.update(&PAD1);
@@ -268,7 +276,7 @@ pub fn mac_signature(mac_key: &Key, data: &[u8], encryption_count: Option<u32>) 
     let md = md5_of(&[mac_key.as_bytes(), &PAD2, sha.as_bytes()]);
     let mut out = [0u8; 8];
     out.copy_from_slice(&md[..8]);
-    out
+    Ok(out)
 }
 
 /// The session key update of 5.3.7.1 (due after 4,096 packets) for one direction: from the initial key and the current key
@@ -794,6 +802,20 @@ pub fn verify_proprietary_certificate_under_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `DataLength` of both legacy MACs is 32 bits: longer data is an error, not a panic (review round 13). The
+    /// length alone is tested, so nothing of 4 GiB is allocated.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn a_data_length_of_4_gib_or_more_is_an_error() {
+        let max = u32::MAX as usize;
+        assert_eq!(data_length(0).unwrap(), [0; 4]);
+        assert_eq!(data_length(0x0102_0304).unwrap(), [4, 3, 2, 1]);
+        assert_eq!(data_length(max).unwrap(), [0xff; 4]);
+        for len in [max + 1, max + 2, usize::MAX] {
+            assert!(matches!(data_length(len), Err(Error::TooLong(_))), "{len}");
+        }
+    }
 
     /// 5.3.5.2: the example of the key expansion, which the spec prints for the first five octets.
     #[test]

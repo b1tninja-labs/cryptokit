@@ -122,7 +122,8 @@ pub fn expand_under_policy<H: Hash>(
 ///
 /// # Errors
 ///
-/// [`Error::Policy`] for a refusal.
+/// [`Error::Policy`] for a refusal; in the FIPS mode [`Error::Fips`] for what [`extract`] panics on (a hash that is not
+/// approved, `ikm` under 112 bits, the error state). The policy has no floor on `ikm`: outside the mode any length passes.
 pub fn extract_under_policy<H: Hash>(
     salt: &[u8],
     ikm: &[u8],
@@ -130,6 +131,19 @@ pub fn extract_under_policy<H: Hash>(
 ) -> Result<Digest, Error> {
     policy.check_alg(crate::policy::Alg::Hkdf)?;
     policy.check_mac_hash_type::<H>()?;
+    #[cfg(feature = "fips-mode")]
+    {
+        crate::fips::restrict(
+            H::MODULE_HASH.is_some(),
+            "FIPS mode: HKDF needs an approved hash of this crate",
+        )?;
+        crate::fips::restrict(
+            ikm.len() >= 14,
+            "FIPS mode: HKDF input keying material is at least 112 bits",
+        )?;
+        crate::fips::require(H::MODULE_HASH.map_or(&[], |hash| hash.0))?;
+        crate::fips::require(crate::fips::needs::HKDF)?;
+    }
     Ok(extract::<H>(salt, ikm))
 }
 

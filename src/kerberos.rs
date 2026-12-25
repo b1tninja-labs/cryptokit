@@ -942,6 +942,50 @@ pub fn pkinit_dh_reply_key(
     octetstring2key(&x, enctype)
 }
 
+/// [`octetstring2key_seed`] after the rules of `policy`: [`Alg::Kerberos`] allowed.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`octetstring2key_seed`].
+pub fn octetstring2key_seed_under_policy(
+    x: &[u8],
+    seed_len: usize,
+    policy: &Policy,
+) -> Result<Key, Error> {
+    check_policy(policy)?;
+    octetstring2key_seed(x, seed_len)
+}
+
+/// [`octetstring2key`] after the rules of `policy`: [`Alg::Kerberos`] allowed.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`octetstring2key`].
+pub fn octetstring2key_under_policy(
+    x: &[u8],
+    enctype: Enctype,
+    policy: &Policy,
+) -> Result<Key, Error> {
+    check_policy(policy)?;
+    octetstring2key(x, enctype)
+}
+
+/// [`pkinit_dh_reply_key`] after the rules of `policy`: [`Alg::Kerberos`] allowed.
+///
+/// # Errors
+///
+/// [`Error::Policy`] for a refusal; otherwise as [`pkinit_dh_reply_key`].
+pub fn pkinit_dh_reply_key_under_policy(
+    dh_shared_secret: &[u8],
+    client_dh_nonce: &[u8],
+    server_dh_nonce: &[u8],
+    enctype: Enctype,
+    policy: &Policy,
+) -> Result<Key, Error> {
+    check_policy(policy)?;
+    pkinit_dh_reply_key(dh_shared_secret, client_dh_nonce, server_dh_nonce, enctype)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

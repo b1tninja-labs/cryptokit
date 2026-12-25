@@ -17,7 +17,7 @@ function below except the `credssp` ones is refused in the `fips-mode`.
 | Policy forms | | each of the above has an `_under_policy` variant (`Alg::RdpStandardSecurity`, `Alg::RsaNoPadding`) |
 | Licensing: session keys | MS-RDPELE 5.1.2 | `rdplic::licensing_keys(client_random, server_random, premaster)` -> `LicensingKeys { mac_salt_key, encryption_key }` |
 | Licensing: encrypt or decrypt a blob | 5.1.3, 5.1.4 | `rdplic::apply_rc4(&key, make_rc4, data)` / `crypt_rc4` (the caller's RC4; a fresh state per blob) |
-| Licensing: MAC | 5.1.5 | `rdplic::mac`, `rdplic::verify_mac` (16 octets) |
+| Licensing: MAC | 5.1.5 | `rdplic::mac`, `rdplic::verify_mac` (16 octets; both return `Result`: data of 4 GiB or more is an error) |
 | CredSSP: public-key binding (versions 5 and 6) | MS-CSSP 3.1.5 | `credssp::client_server_hash`, `server_client_hash`, `verify_*` |
 | CredSSP: versions 2 to 4 | 3.1.5 | `credssp::legacy_server_echo`, `verify_legacy_server_echo` |
 | CredSSP: `Encrypt` of the public key and credentials | 3.1.5 | `ntlm` sign and seal, or `kerberos` encryption (existing) |

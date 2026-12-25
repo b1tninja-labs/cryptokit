@@ -80,3 +80,20 @@ an independent Python (`hashlib`) program written by the reviewer from the speci
 * The RFC 6229 vectors were not recomputed; the RC4 algorithm itself has no served source (as the module says).
 * 32-bit targets were reasoned about (every cast in the new code is `try_from`, `u64::from` or a widening), not built.
 * `cargo miri`, the timing harness and `tests/secret_flow.rs` timing rows were not run beyond what `cargo test --all-features` runs.
+
+## Follow-up (after 0.2.0)
+
+Fixed, each with a test seen to fail first (the `tests/sp80056c.rs` test was added after its fix and was seen to fail
+with the old check restored):
+
+* non-minimal lengths in `check_sequence`: `tests/x9kdf.rs::ecc_cms_shared_info_refuses_a_non_minimal_der_length` (the contents
+  of the `SEQUENCE` are still not parsed);
+* the `extract_under_policy` panic: `tests/fips_mode.rs::hkdf_extract_under_policy_returns_the_refusals_of_the_mode`
+  (`Policy::FIPS` still has no floor on `ikm`, so outside the mode short `ikm` passes);
+* the missing `_under_policy` forms: `tests/pkinit.rs::the_under_policy_forms_obey_the_policy` and
+  `the_camellia_under_policy_form_obeys_the_policy`;
+* minimum iterations above the maximum: `tests/x9kdf.rs` and `tests/sp80056c.rs`, `iteration_limits_do_not_apply_to_*`;
+* the panic for 4 GiB in `rdplic::mac`, `verify_mac` and `rdpsec::mac_signature`:
+  `src/rdpsec.rs::a_data_length_of_4_gib_or_more_is_an_error`.
+
+Left: `rdplic::apply_rc4` still takes a constructor that returns the cipher itself (changing it breaks callers; no defect).

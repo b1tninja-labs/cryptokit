@@ -138,36 +138,45 @@ fn the_mac_of_5_1_5() {
     let challenge = h("54004500530054000000");
     // oracle data
     assert_eq!(
-        mac(&keys.mac_salt_key, &challenge).to_vec(),
+        mac(&keys.mac_salt_key, &challenge).unwrap().to_vec(),
         h("e452a73830b396466bda2a6dcada4558")
     );
     assert_eq!(
-        mac(&keys.mac_salt_key, &[]).to_vec(),
+        mac(&keys.mac_salt_key, &[]).unwrap().to_vec(),
         h("a2284ff49e75af813c1d7ff6a5985dc7")
     );
-    assert!(verify_mac(
-        &keys.mac_salt_key,
-        &challenge,
-        &mac(&keys.mac_salt_key, &challenge)
-    ));
+    assert!(
+        verify_mac(
+            &keys.mac_salt_key,
+            &challenge,
+            &mac(&keys.mac_salt_key, &challenge).unwrap()
+        )
+        .unwrap()
+    );
     // the MAC covers the length: the same octets as a prefix do not collide, and one flipped bit changes the MAC
     let mut other = challenge.clone();
     other[3] ^= 0x80;
-    assert!(!verify_mac(
-        &keys.mac_salt_key,
-        &other,
-        &mac(&keys.mac_salt_key, &challenge)
-    ));
-    assert!(!verify_mac(&keys.mac_salt_key, &challenge, &[0u8; 16]));
-    assert!(!verify_mac(
-        &keys.mac_salt_key,
-        &challenge,
-        &mac(&keys.mac_salt_key, &challenge)[..15]
-    ));
+    assert!(
+        !verify_mac(
+            &keys.mac_salt_key,
+            &other,
+            &mac(&keys.mac_salt_key, &challenge).unwrap()
+        )
+        .unwrap()
+    );
+    assert!(!verify_mac(&keys.mac_salt_key, &challenge, &[0u8; 16]).unwrap());
+    assert!(
+        !verify_mac(
+            &keys.mac_salt_key,
+            &challenge,
+            &mac(&keys.mac_salt_key, &challenge).unwrap()[..15]
+        )
+        .unwrap()
+    );
     // the key matters
     assert_ne!(
-        mac(&keys.encryption_key, &challenge),
-        mac(&keys.mac_salt_key, &challenge)
+        mac(&keys.encryption_key, &challenge).unwrap(),
+        mac(&keys.mac_salt_key, &challenge).unwrap()
     );
 }
 
@@ -183,10 +192,10 @@ fn rc4_of_licensing_data() {
     apply_rc4(&keys.encryption_key, Rc4::new, &mut buf).unwrap();
     assert_eq!(buf, challenge);
     // the order of the two steps of 3.1.5.1: the MAC is over the plaintext; the receiver decrypts and then checks
-    let m = mac(&keys.mac_salt_key, &challenge);
+    let m = mac(&keys.mac_salt_key, &challenge).unwrap();
     let mut received = enc;
     apply_rc4(&keys.encryption_key, Rc4::new, &mut received).unwrap();
-    assert!(verify_mac(&keys.mac_salt_key, &received, &m));
+    assert!(verify_mac(&keys.mac_salt_key, &received, &m).unwrap());
     // a key that is not the 16 octets of the licensing encryption key is refused
     let std = session_keys(
         Side::Server,
