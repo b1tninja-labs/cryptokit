@@ -668,18 +668,18 @@ fn secp_small_koblitz_curves() {}
 
 /// Project Wycheproof's list of curve parameters, against every prime curve of the crate through its public interface:
 /// the file's base point is accepted, `1 G` is it, `(n - 1) G = -G` and `n` is refused as a scalar.
-#[cfg(all(
-    feature = "secp256k1",
-    feature = "ecc-p192",
-    feature = "brainpool",
-    feature = "bignum"
-))]
+/// A curve whose feature is off is counted with those the crate does not build.
+#[cfg(feature = "bignum")]
 #[test]
 fn wycheproof_ec_prime_order_curves() {
     use cryptokit::bignum::Uint;
-    use cryptokit::{
-        bp224r1, bp256r1, bp320r1, bp384r1, bp512r1, p192, p224, p256, p384, p521, secp256k1,
-    };
+    #[cfg(feature = "ecc-p192")]
+    use cryptokit::p192;
+    #[cfg(feature = "secp256k1")]
+    use cryptokit::secp256k1;
+    #[cfg(feature = "brainpool")]
+    use cryptokit::{bp224r1, bp256r1, bp320r1, bp384r1, bp512r1};
+    use cryptokit::{p224, p256, p384, p521};
     macro_rules! curve {
         ($curve:ident, $c:expr) => {{
             let int = |k: &str| Uint::from_be_bytes(&$c.hex(k)).unwrap();
@@ -707,16 +707,23 @@ fn wycheproof_ec_prime_order_curves() {
     let mut not_built = 0;
     wy::run("ec_prime_order_curves_test", |c| {
         match c.test.field("name").str() {
+            #[cfg(feature = "ecc-p192")]
             "secp192r1" => curve!(p192, c),
             "secp224r1" => curve!(p224, c),
             "secp256r1" => curve!(p256, c),
             "secp384r1" => curve!(p384, c),
             "secp521r1" => curve!(p521, c),
+            #[cfg(feature = "secp256k1")]
             "secp256k1" => curve!(secp256k1, c),
+            #[cfg(feature = "brainpool")]
             "brainpoolP224r1" => curve!(bp224r1, c),
+            #[cfg(feature = "brainpool")]
             "brainpoolP256r1" => curve!(bp256r1, c),
+            #[cfg(feature = "brainpool")]
             "brainpoolP320r1" => curve!(bp320r1, c),
+            #[cfg(feature = "brainpool")]
             "brainpoolP384r1" => curve!(bp384r1, c),
+            #[cfg(feature = "brainpool")]
             "brainpoolP512r1" => curve!(bp512r1, c),
             _ => {
                 not_built += 1;
@@ -724,5 +731,8 @@ fn wycheproof_ec_prime_order_curves() {
             }
         }
     });
-    assert_eq!(not_built, 15, "curves of the file the crate does not build");
+    let off = usize::from(!cfg!(feature = "ecc-p192"))
+        + usize::from(!cfg!(feature = "secp256k1"))
+        + 5 * usize::from(!cfg!(feature = "brainpool"));
+    assert_eq!(not_built, 15 + off, "curves of the file not built");
 }

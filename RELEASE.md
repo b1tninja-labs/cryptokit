@@ -1,8 +1,7 @@
 # Releasing cryptokit
 
-This is the checklist for 0.2.0. Nothing here has been done: the version in `Cargo.toml` is still 0.1.0, no tag exists for
-0.2.0 and `CHANGELOG.md` holds the draft under "Unreleased". `Cargo.toml` has no `publish = false` now and 0.1.0 is
-recorded as published in the README; this file does not revisit the name decision.
+This is the release checklist, written for 0.2.0. 0.2.0 is released: it was published on crates.io on 2026-12-21, without a
+`v0.2.0` tag.
 
 ## What `release.yml` does
 

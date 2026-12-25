@@ -15,10 +15,8 @@
     clippy::useless_vec
 )]
 
-#[cfg(feature = "secp256k1")]
 #[path = "common/public_key_wycheproof.rs"]
 mod wp;
-#[cfg(feature = "secp256k1")]
 #[path = "common/wy_decode.rs"]
 mod wyd;
 
@@ -677,11 +675,10 @@ fn the_vector_files_have_every_vector_of_the_appendix() {
 
 /// Project Wycheproof's ECDH files over secp256k1 and the binary curves K-283 to B-571 (there is none for K-233 and
 /// B-233). The keys are unwrapped by the test (`common/wy_decode.rs`); the count of non-valid cases it refuses is pinned.
-/// The secp256k1 ECDSA files are `tests/wycheproof_secp256k1.rs`.
-#[cfg(feature = "secp256k1")]
+/// The secp256k1 ECDH files run under the `secp256k1` feature. The secp256k1 ECDSA files are `tests/wycheproof_secp256k1.rs`.
 #[test]
 fn wycheproof_secp256k1_and_sect_files() {
-    use cryptokit::{secp256k1, sectb283, sectb409, sectb571, sectk283, sectk409, sectk571};
+    use cryptokit::{sectb283, sectb409, sectb571, sectk283, sectk409, sectk571};
     let mut run_here = Vec::new();
     macro_rules! ecdh {
         ($curve:ident, $file:literal, $refused:literal) => {{
@@ -693,15 +690,23 @@ fn wycheproof_secp256k1_and_sect_files() {
             run_here.push($file);
         }};
     }
-    ecdh!(secp256k1, "ecdh_secp256k1_test", 250);
-    ecdh!(secp256k1, "ecdh_secp256k1_webcrypto_test", 5);
+    #[cfg(feature = "secp256k1")]
+    {
+        use cryptokit::secp256k1;
+        ecdh!(secp256k1, "ecdh_secp256k1_test", 250);
+        ecdh!(secp256k1, "ecdh_secp256k1_webcrypto_test", 5);
+    }
     ecdh!(sectk283, "ecdh_sect283k1_test", 233);
     ecdh!(sectb283, "ecdh_sect283r1_test", 233);
     ecdh!(sectk409, "ecdh_sect409k1_test", 233);
     ecdh!(sectb409, "ecdh_sect409r1_test", 233);
     ecdh!(sectk571, "ecdh_sect571k1_test", 231);
     ecdh!(sectb571, "ecdh_sect571r1_test", 231);
-    wp::assert_covers(&["ecdh_secp256k1", "ecdh_sect"], &run_here);
+    let mut prefixes = vec!["ecdh_sect"];
+    if cfg!(feature = "secp256k1") {
+        prefixes.push("ecdh_secp256k1");
+    }
+    wp::assert_covers(&prefixes, &run_here);
 }
 
 /// Prints the time of one scalar multiplication, one signature and one verification per curve:

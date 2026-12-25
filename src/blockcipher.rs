@@ -55,7 +55,7 @@ pub trait BlockCipher {
         Ok(())
     }
 
-    /// What [`crate::xts`] holds a keyed cipher to under a policy: the algorithm that governs it and its key length in
+    /// What `crate::xts` holds a keyed cipher to under a policy: the algorithm that governs it and its key length in
     /// octets. The default names none, and then only a policy that allows every algorithm accepts the cipher in XTS.
     fn xts_identity(&self) -> Option<(crate::policy::Alg, usize)> {
         None

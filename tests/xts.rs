@@ -8,6 +8,7 @@
 
 use cryptokit::aes::Aes;
 use cryptokit::blockcipher::BlockCipher;
+use cryptokit::error::Error;
 use cryptokit::policy::{Alg, AlgSet, Policy};
 use cryptokit::xts::{Xts, from_swapped_order, to_swapped_order, tweak_from_sector};
 
@@ -260,4 +261,137 @@ fn a_cipher_of_no_known_algorithm_needs_a_policy_that_allows_all() {
     let mut narrowed = Policy::PERMISSIVE;
     narrowed.algs = AlgSet::ALL.without(Alg::Camellia);
     assert!(units_refused(&x, &narrowed));
+}
+
+/// AES names its algorithm through a borrow too, so `Xts<&Aes>` is held to the AES rules and passes `Policy::FIPS`.
+#[test]
+fn a_borrowed_cipher_keeps_its_xts_identity() {
+    let (a, b) = (Aes::new(&[1; 16]).unwrap(), Aes::new(&[2; 16]).unwrap());
+    assert_eq!(
+        <&Aes as BlockCipher>::xts_identity(&&a),
+        Some((Alg::AesXts, 16))
+    );
+    let x = Xts::from_ciphers(&a, &b, false).unwrap();
+    assert!(!units_refused(&x, &Policy::FIPS));
+    let long = Aes::new(&[3; 32]).unwrap();
+    let mixed = Xts::from_ciphers(&a, &long, false).unwrap();
+    assert!(units_refused(&mixed, &Policy::FIPS));
+}
+
+/// The key rules of a policy are applied to both halves, whichever of the two is the short one.
+#[test]
+fn the_key_floor_of_a_policy_holds_for_each_half() {
+    let short = || Aes::new(&[1; 16]).unwrap();
+    let long = || Aes::new(&[2; 32]).unwrap();
+    let mut floor = Policy::PERMISSIVE;
+    floor.aes_min_key_len = 32;
+    let x = Xts::from_ciphers(short(), long(), false).unwrap();
+    assert!(units_refused(&x, &floor), "short data key");
+    let y = Xts::from_ciphers(long(), short(), false).unwrap();
+    assert!(units_refused(&y, &floor), "short tweak key");
+}
+
+/// Decryption under `Policy::FIPS` holds the data unit to 2^20 blocks, as encryption does.
+#[test]
+fn the_data_unit_limit_of_a_policy_holds_for_decryption() {
+    let k: Vec<u8> = (0..32).collect();
+    let x = Xts::<Aes>::aes(&k).unwrap();
+    let mut big = vec![0u8; (1 << 20) * 16 + 1];
+    assert!(matches!(
+        x.decrypt_data_unit_under_policy(&[0; 16], &mut big, &Policy::FIPS),
+        Err(Error::Policy(_))
+    ));
+    assert!(matches!(
+        x.encrypt_data_unit_under_policy(&[0; 16], &mut big, &Policy::FIPS),
+        Err(Error::Policy(_))
+    ));
+}
+
+/// `CNSA2` asks for two AES keys of one size. It does not list AES-XTS, so only the rule itself shows it.
+#[test]
+fn cnsa2_wants_xts_keys_of_one_size() {
+    assert!(Policy::CNSA2.check_xts_key_sizes(32, 16).is_err());
+    assert!(Policy::CNSA2.check_xts_key_sizes(32, 32).is_ok());
+}
+
+/// A cipher whose `mode_gate` refuses when the flag is set.
+struct Gated(Aes, bool);
+
+impl BlockCipher for Gated {
+    const BLOCK_LEN: usize = 16;
+    type Block = <Aes as BlockCipher>::Block;
+
+    fn encrypt_blocks(&self, blocks: &mut [Self::Block]) {
+        BlockCipher::encrypt_blocks(&self.0, blocks);
+    }
+
+    fn decrypt_blocks(&self, blocks: &mut [Self::Block]) {
+        BlockCipher::decrypt_blocks(&self.0, blocks);
+    }
+
+    fn mode_gate(&self, _decrypt: bool) -> Result<(), Error> {
+        if self.1 {
+            Err(Error::Fips("refused by the test cipher"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// `from_ciphers` asks each of the two ciphers whether the mode takes it.
+#[test]
+fn from_ciphers_asks_the_mode_gate_of_both_ciphers() {
+    let gated = |b: u8, refuse| Gated(Aes::new(&[b; 16]).unwrap(), refuse);
+    assert!(Xts::from_ciphers(gated(1, false), gated(2, false), false).is_ok());
+    for (data, tweak) in [(true, false), (false, true)] {
+        assert!(matches!(
+            Xts::from_ciphers(gated(1, data), gated(2, tweak), false),
+            Err(Error::Fips(_))
+        ));
+    }
+}
+
+/// Each block cipher of the crate that XTS can take names the algorithm a policy holds it to.
+#[test]
+fn every_block_cipher_names_itself_to_xts() {
+    fn identity<C: BlockCipher>(cipher: C) -> Option<(Alg, usize)> {
+        cipher.xts_identity()
+    }
+    let k = [1u8; 16];
+    assert_eq!(identity(Aes::new(&k).unwrap()), Some((Alg::AesXts, 16)));
+    #[cfg(feature = "aria")]
+    assert_eq!(
+        identity(cryptokit::aria::Aria::new(&k).unwrap()),
+        Some((Alg::Aria, 0))
+    );
+    #[cfg(feature = "camellia")]
+    assert_eq!(
+        identity(cryptokit::camellia::Camellia::new(&k).unwrap()),
+        Some((Alg::Camellia, 0))
+    );
+    #[cfg(feature = "kuznyechik")]
+    assert_eq!(
+        identity(cryptokit::kuznyechik::Kuznyechik::new(&[1; 32]).unwrap()),
+        Some((Alg::Kuznyechik, 0))
+    );
+    #[cfg(feature = "seed")]
+    assert_eq!(
+        identity(cryptokit::seed::Seed::new(&k).unwrap()),
+        Some((Alg::Seed, 0))
+    );
+    #[cfg(feature = "serpent")]
+    assert_eq!(
+        identity(cryptokit::serpent::Serpent::new(&k).unwrap()),
+        Some((Alg::Serpent, 0))
+    );
+    #[cfg(feature = "sm4")]
+    assert_eq!(
+        identity(cryptokit::sm4::Sm4::new(&k).unwrap()),
+        Some((Alg::Sm4, 16))
+    );
+    #[cfg(feature = "twofish")]
+    assert_eq!(
+        identity(cryptokit::twofish::Twofish::new(&k).unwrap()),
+        Some((Alg::Twofish, 0))
+    );
 }

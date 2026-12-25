@@ -920,7 +920,7 @@ pub fn octetstring2key(x: &[u8], enctype: Enctype) -> Result<Key, Error> {
 
 /// The AS reply key of RFC 4556 section 3.2.3.1 with Diffie-Hellman (and of RFC 5349 section 4 with ECDH): `k =
 /// octetstring2key (DHSharedSecret | n_c | n_k)`. `dh_shared_secret` is `ZZ` padded with leading zeros to the size of
-/// the modulus, big-endian ([`crate::dh::SharedSecret::as_bytes`] and the `ffdh` shared secret are that), or for ECDH the
+/// the modulus, big-endian (`crate::dh::SharedSecret::as_bytes` and the `ffdh` shared secret are that), or for ECDH the
 /// x-coordinate as the field-element octet string of fixed length. `client_dh_nonce` and `server_dh_nonce` are the
 /// `clientDHNonce` and `serverDHNonce` when the KDC reuses its DH keys, and empty otherwise.
 ///

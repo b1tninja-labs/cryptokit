@@ -1,14 +1,12 @@
 //! Project Wycheproof PBES2 (PBKDF2 and AES-CBC) and JOSE AES-CBC-HMAC files. `pbes2_key`, the CBC and the HMAC are the
 //! crate's; the PKCS #5 padding, and for JOSE the composition of RFC 7518 section 5.2, are the test's (the crate has no
 //! composite AEAD of that shape).
-#![cfg(all(
-    feature = "pbes",
-    feature = "aes",
-    feature = "sha1",
-    feature = "sha2",
-    feature = "hmac"
-))]
+//!
+//! Each file runs under the features it needs: the JOSE files want no PBES2, and only the `hmacsha1` files want SHA-1.
+#![cfg(all(feature = "aes", feature = "sha2", feature = "hmac"))]
 
+// only the PBES2 files encrypt
+#[cfg_attr(not(feature = "pbes"), allow(dead_code))]
 #[path = "common/wy_cbc.rs"]
 mod cbc_pad;
 #[path = "common/wy_sym.rs"]
@@ -17,10 +15,12 @@ mod wy;
 use cryptokit::aes::Aes;
 use cryptokit::hash::Hash;
 use cryptokit::hmac::Hmac;
+#[cfg(feature = "pbes")]
 use cryptokit::pbes::{Pbkdf2Params, Prf, pbes2_key};
 use cryptokit::sha2::{Sha256, Sha384, Sha512};
 use wy::{Verdict, check};
 
+#[cfg(feature = "pbes")]
 fn pbes2(file: &str, prf: Prf, key_len: usize) {
     wy::run(file, |c| {
         check(
@@ -49,7 +49,9 @@ fn pbes2(file: &str, prf: Prf, key_len: usize) {
 }
 
 macro_rules! pbes2_tests {
-    ($($name:ident: $file:literal, $prf:ident, $len:literal;)+) => { $(
+    ($($(#[$only:meta])* $name:ident: $file:literal, $prf:ident, $len:literal;)+) => { $(
+        $(#[$only])*
+        #[cfg(feature = "pbes")]
         #[test]
         fn $name() {
             pbes2($file, Prf::$prf, $len);
@@ -57,8 +59,11 @@ macro_rules! pbes2_tests {
     )+ };
 }
 pbes2_tests! {
+    #[cfg(feature = "sha1")]
     pbes2_hmacsha1_aes_128: "pbes2_hmacsha1_aes_128_test", HmacSha1, 16;
+    #[cfg(feature = "sha1")]
     pbes2_hmacsha1_aes_192: "pbes2_hmacsha1_aes_192_test", HmacSha1, 24;
+    #[cfg(feature = "sha1")]
     pbes2_hmacsha1_aes_256: "pbes2_hmacsha1_aes_256_test", HmacSha1, 32;
     pbes2_hmacsha224_aes_128: "pbes2_hmacsha224_aes_128_test", HmacSha224, 16;
     pbes2_hmacsha224_aes_192: "pbes2_hmacsha224_aes_192_test", HmacSha224, 24;

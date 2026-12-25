@@ -2024,3 +2024,18 @@ fn sm2_identity_hash_in_the_mode() {
     let setup = enter();
     refused(cryptokit::sm2::identity_hash(b"id", &setup.sm2_public));
 }
+
+/// XTS over borrowed AES keys (`Xts<&Aes>`) is held to the same limits: the borrow keeps the cipher's identity.
+#[test]
+fn xts_over_borrowed_aes_keys_in_the_mode() {
+    use cryptokit::xts::Xts;
+
+    let _setup = enter();
+    let (a, b) = (Aes::new(&[1; 16]).unwrap(), Aes::new(&[2; 16]).unwrap());
+    assert!(Xts::from_ciphers(&a, &b, false).is_ok());
+    let long = Aes::new(&[3; 32]).unwrap();
+    refused(Xts::from_ciphers(&a, &long, false).map(|_| ()));
+    refused(Xts::from_ciphers(&long, &a, false).map(|_| ()));
+    let (c, d) = (Aes::new(&[4; 24]).unwrap(), Aes::new(&[5; 24]).unwrap());
+    refused(Xts::from_ciphers(&c, &d, false).map(|_| ()));
+}
