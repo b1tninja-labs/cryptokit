@@ -87,7 +87,7 @@ the table, the seed and the `Drop` fields, as for Ed25519.
 
 ## Miri
 
-`.github/workflows/assurance-miri.yml` runs in 36 jobs: 34 shards of the main job and two jobs for other targets (below).
+`.github/workflows/assurance-miri.yml` runs in 48 jobs: 46 shards of the main job and two jobs for other targets (below).
 `cargo miri test --all-features -- --list` names 1733 tests (392 in the library, 1312 in the test targets, 29 doctests;
 2026-12-19). 172 of the 1704 tests are `ignore`d under Miri by the tests themselves (all of `fuzz_*`, most of `crosscheck_*`,
 `timing` and `timing_new`, the slowest SLH-DSA, scrypt and GOST vectors, and a few others); 891 run in the jobs, 641 are left
@@ -138,6 +138,18 @@ and the rerun with it off was stopped by hand after 20 `binary_curves` and 7 `wy
 (`binary_curves` 37 of 65, `ec_curves` 47 of 48, `wycheproof_brainpool` 15, `wycheproof_p224` 16, `wycheproof_modes` 2); they
 stay left out until someone times them. Wall times of 600 to 840 seconds for some passed tests (composite, dsa, ec_x448,
 gost28147, hybrid) are inflated by the load; no quiet-machine run was made.
+
+A seventh pass on 2026-12-25 (nightly of 2026-12-12; 6 to 32 processes at once on 32 threads that other builds kept at full
+load, so the times are very pessimistic; 15 minutes of wall time per test) timed what the passes before had not, within about
+three hours. `--list` names 1937 tests besides the doctests: 218 ignore themselves under Miri, 1040 run in the jobs and 679
+do not. 77 tests that no job named passed (`tests-p7-1` to `tests-p7-4`, `files-p7-1` to `files-p7-3`) and 25 new library tests
+moved from `lib` to `lib-p7-1`; the doctests have their own job. Of the 154 tests of `binary_curves`, `ec_curves`,
+`wycheproof_brainpool`, `wycheproof_modes` and `wycheproof_p224` that no job named, 25 passed, 51 exceeded the limit, 2 were
+not run because the same test on a smaller curve had exceeded it, and 76 were **not timed**. The passing round 13 tests of
+`tests-r13` are confirmed; four of that job's tests and two library tests exceeded the limit and are now skipped, as are the
+`policy` and `selftest` doctests (still running after an hour). No undefined-behaviour report and no assertion failure in any
+run that finished. A quiet machine would probably finish several of the tests recorded as too slow; none was tried. The
+length of `lib` and of the older jobs was not remeasured.
 
 Two jobs run a subset on other targets, both with `-Zmiri-strict-provenance`: `miri-bigendian` on `s390x-unknown-linux-gnu` and
 `miri-32bit` on `i686-unknown-linux-gnu`. Miri interprets the target, so the runner needs no cross toolchain; `cargo miri
