@@ -176,7 +176,8 @@ fn pkcs1_v15_and_pss_verification_rejects_every_mutation() {
                 usize::MAX,
                 usize::MAX - 1,
                 usize::MAX / 2,
-                1 << 40,
+                // saturates on a 32-bit target
+                usize::try_from(1u64 << 40).unwrap_or(usize::MAX),
                 k,
                 k + 1,
             ] {

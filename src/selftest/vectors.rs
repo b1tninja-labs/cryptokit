@@ -222,6 +222,7 @@ pub(super) const ECDH_P256: Agreement<'static> = Agreement {
 /// "sample" with SHA-256: public key and r || s. ECDH on P-224: case 1 ("normal case") of Project Wycheproof
 /// `ecdh_secp224r1_ecpoint_test.json` (C2SP/wycheproof, Apache-2.0).
 pub(super) const EC_SMALL: EcSmall<'static> = EcSmall {
+    #[cfg(all(feature = "hmac", feature = "sha2"))]
     p224_private: hx!("f220266e1105bfe3083e03ec7a3a654651f45e37167e88600bf257c1"),
     p224_public: hx!(
         "0400cf08da5ad719e42707fa431292dea11244d64fc51610d94b130d6ceeab6f3debe455e3dbf85416f7030cbd94f34f2d6f232c69f3c1385a"
@@ -235,9 +236,11 @@ pub(super) const EC_SMALL: EcSmall<'static> = EcSmall {
         "047d8ac211e1228eb094e285a957d9912e93deee433ed777440ae9fc719b01d050dfbe653e72f39491be87fb1a2742daa6e0a2aada98bb1aca"
     ),
     p224_ecdh_shared: hx!("b8ecdb552d39228ee332bafe4886dbff272f7109edf933bc7542bd4f"),
+    #[cfg(feature = "ecc-p192")]
     p192_public: hx!(
         "04ac2c77f529f91689fea0ea5efec7f210d8eea0b9e047ed563bc723e57670bd4887ebc732c523063d0a7c957bc97c1c43"
     ),
+    #[cfg(feature = "ecc-p192")]
     p192_signature: hx!(
         "4b0b8ce98a92866a2820e20aa6b75b56382e0f9bfd5ecb55ccdb006926ea9565cbadc840829d8c384e06de1f1e381b85"
     ),

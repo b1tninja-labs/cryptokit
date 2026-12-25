@@ -726,7 +726,9 @@ fn oversized_integers_are_errors_not_allocations() {
     assert_eq!(Uint::from_be_bytes(&lead).unwrap(), Uint::one());
     let max = Uint::from_be_bytes(&vec![0xffu8; 2048]).unwrap();
     assert!(max.mul(&max).is_err() || max.mul(&max).unwrap().bits() <= 32768);
-    for n in [1usize << 20, 1 << 40, usize::MAX / 2, usize::MAX] {
+    // 2^40 does not fit a 32-bit usize: it saturates there
+    let tera = usize::try_from(1u64 << 40).unwrap_or(usize::MAX);
+    for n in [1usize << 20, tera, usize::MAX / 2, usize::MAX] {
         assert!(guard("shl", || Uint::one().shl(n)).is_err());
         assert!(guard("shr", || Uint::one().shr(n)).is_zero());
     }

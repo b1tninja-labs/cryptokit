@@ -537,7 +537,8 @@ fn password_based_derivations_refuse_hostile_parameters_under_a_bounding_policy(
         81,
         1 << 16,
         1 << 20,
-        1 << 40,
+        // saturates on a 32-bit target
+        usize::try_from(1u64 << 40).unwrap_or(usize::MAX),
         usize::MAX,
     ];
     for _ in 0..iters(60) {

@@ -76,11 +76,11 @@ macro_rules! hx {
 
 /// The inputs and expected outputs of one kind of test.
 macro_rules! vector {
-    ($(#[$cfg:meta])* $name:ident { $($field:ident),+ }) => {
+    ($(#[$cfg:meta])* $name:ident { $($(#[$only:meta])* $field:ident),+ }) => {
         $(#[$cfg])*
         #[derive(Clone, Copy)]
         struct $name<'a> {
-            $($field: &'a [u8]),+
+            $($(#[$only])* $field: &'a [u8]),+
         }
 
         $(#[$cfg])*
@@ -88,7 +88,7 @@ macro_rules! vector {
         impl<'a> $name<'a> {
             /// Every input and expected output, for the test that each of them matters.
             fn fields(&mut self) -> alloc::vec::Vec<(&'static str, &mut &'a [u8])> {
-                alloc::vec![$((stringify!($field), &mut self.$field)),+]
+                alloc::vec![$($(#[$only])* (stringify!($field), &mut self.$field)),+]
             }
         }
     };
@@ -283,6 +283,8 @@ vector!(
 vector!(
     #[cfg(feature = "ecc")]
     EcSmall {
+        // only the deterministic signature, which needs HMAC-SHA-256, reads the private key
+        #[cfg(all(feature = "hmac", feature = "sha2"))]
         p224_private,
         p224_public,
         p224_digest,
@@ -290,7 +292,9 @@ vector!(
         p224_ecdh_private,
         p224_ecdh_peer,
         p224_ecdh_shared,
+        #[cfg(feature = "ecc-p192")]
         p192_public,
+        #[cfg(feature = "ecc-p192")]
         p192_signature
     }
 );

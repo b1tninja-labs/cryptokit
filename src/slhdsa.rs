@@ -86,7 +86,7 @@ const LG_W: u32 = 4;
 /// `w = 2^lg_w` (Equation 5.1).
 const W: u32 = 1 << LG_W;
 /// `len2` (Equation 5.3, Algorithm 1): 3 for every set.
-const LEN2: usize = 3;
+const LEN2: usize = gen_len2(16, LG_W);
 /// The largest `len = 2n + len2`.
 const MAX_LEN: usize = 2 * MAX_N + LEN2;
 /// The largest `h'` of any set (9).
@@ -110,7 +110,7 @@ const fn gen_len2(n: usize, lg_w: u32) -> usize {
 
 const _: () = {
     // Equation 5.2 to 5.4 for the three values of n: len1 = 2n, len2 = 3, len = 2n + 3
-    assert!(gen_len2(16, LG_W) == LEN2 && gen_len2(24, LG_W) == LEN2 && gen_len2(32, LG_W) == LEN2);
+    assert!(LEN2 == 3 && gen_len2(24, LG_W) == LEN2 && gen_len2(32, LG_W) == LEN2);
     assert!(W == 16);
 };
 

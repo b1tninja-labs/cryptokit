@@ -322,12 +322,13 @@ fn pbmac1_never_allocates_a_length_it_was_told_by_the_file() {
     for key_length in [
         usize::MAX,
         usize::MAX / 2,
-        1 << 62,
-        1 << 47,
-        1 << 40,
-        1 << 34,
-        1 << 32,
-        (1 << 32) + 1,
+        // the lengths from 2^32 up saturate on a 32-bit target
+        usize::try_from(1u64 << 62).unwrap_or(usize::MAX),
+        usize::try_from(1u64 << 47).unwrap_or(usize::MAX),
+        usize::try_from(1u64 << 40).unwrap_or(usize::MAX),
+        usize::try_from(1u64 << 34).unwrap_or(usize::MAX),
+        usize::try_from(1u64 << 32).unwrap_or(usize::MAX),
+        usize::try_from((1u64 << 32) + 1).unwrap_or(usize::MAX),
     ] {
         let params = Pbkdf2Params {
             salt: b"saltsalt",
