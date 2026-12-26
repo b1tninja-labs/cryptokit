@@ -103,6 +103,16 @@ pub(crate) fn lt(a: &[u64], b: &[u64]) -> u64 {
     mask(borrow)
 }
 
+/// The squarings to make when `needed` (secret) of them count: `fixed` (public), and `needed` itself only beyond that,
+/// which shows it. `needed` is at most `cap`, a public bound.
+pub(crate) fn squaring_count(needed: u64, fixed: usize, cap: usize) -> usize {
+    if needed > fixed as u64 {
+        usize::try_from(needed).unwrap_or(cap)
+    } else {
+        fixed
+    }
+}
+
 /// The mask of `x == 0`.
 fn is_zero_word(x: u64) -> u64 {
     mask(((x | x.wrapping_neg()) >> 63) ^ 1)
@@ -449,12 +459,8 @@ impl MillerRabin {
         let mut passed = eq(&z, &mont.one) | eq(&z, &self.minus_one);
         let mut tmp = zeros(k);
         let fixed = FIXED_SQUARINGS.min(self.bits - 1);
-        // public except for a probability of about 2^-63
-        let count = if self.a > fixed as u64 + 1 {
-            usize::try_from(self.a - 1).unwrap_or(self.bits)
-        } else {
-            fixed
-        };
+        // the squarings for `j < a`: public except for a probability of about 2^-64
+        let count = squaring_count(self.a - 1, fixed, self.bits);
         for j in 1..=count as u64 {
             mont.sqr(&z, &mut tmp, &mut scratch);
             core::mem::swap(&mut z, &mut tmp);
@@ -743,6 +749,16 @@ mod tests {
             }
             check(w, &w.sub(&Uint::from_u64(2)).unwrap());
         }
+    }
+
+    #[test]
+    fn the_squaring_count_is_fixed_until_more_are_needed() {
+        for needed in [0, 1, 17, 62, 63] {
+            assert_eq!(squaring_count(needed, 63, 512), 63, "{needed}");
+        }
+        assert_eq!(squaring_count(64, 63, 512), 64);
+        assert_eq!(squaring_count(200, 63, 512), 200);
+        assert_eq!(squaring_count(3, 15, 16), 15);
     }
 
     /// Asserts that `f` records the same operations for every one of `inputs`, and that it records some.

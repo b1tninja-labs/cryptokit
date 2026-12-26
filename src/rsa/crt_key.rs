@@ -18,9 +18,9 @@ use crate::error::{Error, Result};
 
 const BAD: Error = Error::Invalid("rsa crt components are inconsistent");
 
-/// The squarings factor recovery always makes (or as many as the modulus has bits, if fewer): the power of two in
-/// `d e - 1` exceeds it with a probability of about `2^-63` for a key of random primes, and only then does the count
-/// follow the secret.
+/// The squarings factor recovery always makes (or as many as the modulus has bits, if fewer). Only when the power of
+/// two in `d e - 1` exceeds it does the count follow the secret: see "Rare long counts" in `docs/notes/secret-flow.md`
+/// for how rare that is (about `2^-59` for `e = 65537`, more for a longer `e`).
 const FIXED_SQUARINGS: usize = 63;
 
 /// `x - 1` for `x >= 1`, at the width of `x`.
@@ -146,13 +146,8 @@ impl RsaPrivateKey {
         let t = limbs::trailing_zeros(&m);
         limbs::shr(&mut m, t, bits);
         let r = m;
-        // public but for a probability of about 2^-63
-        let fixed = FIXED_SQUARINGS.min(n.bits());
-        let count = if t > fixed as u64 {
-            usize::try_from(t).unwrap_or(bits)
-        } else {
-            fixed
-        };
+        // public but for the rare case above
+        let count = limbs::squaring_count(t, FIXED_SQUARINGS.min(n.bits()), bits);
         let one = limbs::small(1, width);
         for g in 2u64..102 {
             // `g` and `n` are public; `g >= n` only for a modulus of a few bits
@@ -306,6 +301,66 @@ mod tests {
             let (t, ok) = check(c, d);
             assert!(!ok, "{wrong}");
             assert_eq!(*reference.get_or_insert(t), t, "{wrong}");
+        }
+    }
+
+    /// Each check of [`RsaPrivateKey::from_parts`] that the others do not imply refuses a key that passes all the
+    /// others.
+    #[test]
+    #[cfg_attr(miri, ignore = "generates RSA keys: too slow under Miri")]
+    fn every_import_check_refuses_on_its_own() {
+        let key = &keys()[0];
+        let good = key.crt.clone().unwrap();
+        let d = key.d.clone().unwrap();
+        let import = |parts: CrtParts, d: Option<Uint>| {
+            RsaPrivateKey::from_parts(Uint::from_u64(65537), parts, d).is_ok()
+        };
+        let one = Uint::one();
+        let p1 = good.p.sub(&one).unwrap();
+        let q1 = good.q.sub(&one).unwrap();
+        assert!(import(good.clone(), Some(d.clone())));
+        assert!(import(good.clone(), None));
+        let with = |change: &dyn Fn(&mut CrtParts)| {
+            let mut c = good.clone();
+            change(&mut c);
+            c
+        };
+        let cases = [
+            // the right residues, not reduced
+            (
+                "dp < p",
+                with(&|c| c.dp = c.dp.add(&p1).unwrap().add(&p1).unwrap()),
+            ),
+            (
+                "dq < q",
+                with(&|c| c.dq = c.dq.add(&q1).unwrap().add(&q1).unwrap()),
+            ),
+            ("qinv < p", with(&|c| c.qinv = c.qinv.add(&c.p).unwrap())),
+            // reduced, but not the inverses
+            ("e dp = 1", with(&|c| c.dp = c.dp.sub(&one).unwrap())),
+            ("e dq = 1", with(&|c| c.dq = c.dq.sub(&one).unwrap())),
+            ("q qinv = 1", with(&|c| c.qinv = c.qinv.sub(&one).unwrap())),
+        ];
+        for (what, parts) in cases {
+            assert!(!import(parts, None), "{what}");
+        }
+        // an odd `d` that is right modulo one of `p - 1`, `q - 1` only
+        for (what, step) in [("d mod (p - 1) = dp", &q1), ("d mod (q - 1) = dq", &p1)] {
+            let wrong = d.add(step).unwrap();
+            assert!(wrong.is_odd());
+            assert!(!import(good.clone(), Some(wrong)), "{what}");
+        }
+    }
+
+    /// Factor recovery hands out the larger prime as `p`, whichever of the two the gcd found.
+    #[test]
+    #[cfg_attr(miri, ignore = "generates RSA keys: too slow under Miri")]
+    fn recovered_factors_are_in_order() {
+        for seed in 20..28 {
+            let mut key = RsaPrivateKey::generate(384, &[1, 0, 1], &mut Mix(seed)).unwrap();
+            let want = key.crt.take().unwrap();
+            let got = key.with_factors_recovered().unwrap().crt.unwrap();
+            assert_eq!((got.p, got.q), (want.p, want.q), "seed {seed}");
         }
     }
 

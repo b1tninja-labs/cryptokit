@@ -293,6 +293,18 @@ fn random_prime(
     Err(RsaKeyGenError::Exhausted)
 }
 
+/// The pair-wise consistency test of a generated key, a private operation on a probe undone with the public key: the
+/// key is handed out only if it passes.
+fn released(key: RsaPrivateKey) -> Result<RsaPrivateKey, RsaKeyGenError> {
+    let consistent = key.check_pair().unwrap_or(false);
+    #[cfg(feature = "fips-mode")]
+    crate::fips::pairwise(crate::selftest::Test::RsaSign, consistent)?;
+    if !consistent {
+        return Err(RsaKeyGenError::Exhausted);
+    }
+    Ok(key)
+}
+
 impl RsaPrivateKey {
     /// Generates a key of `bits` bits with public exponent `e` (big-endian) from the caller's random source, by FIPS
     /// 186-5 appendix A.1.3 (see the module documentation for what is and is not done). The key holds `d` and the
@@ -377,14 +389,7 @@ impl RsaPrivateKey {
             let (dp, dq) = (Uint::from_fixed(&dp)?, Uint::from_fixed(&dq)?);
             let d = Uint::from_fixed(&d)?;
             let key = Self::from_parts(e.clone(), CrtParts { p, q, dp, dq, qinv }, Some(d))?;
-            // pair-wise consistency: a private operation on a probe, undone with the public key
-            let consistent = key.check_pair().unwrap_or(false);
-            #[cfg(feature = "fips-mode")]
-            crate::fips::pairwise(crate::selftest::Test::RsaSign, consistent)?;
-            if !consistent {
-                return Err(RsaKeyGenError::Exhausted);
-            }
-            return Ok(key);
+            return released(key);
         }
         Err(RsaKeyGenError::Exhausted)
     }
@@ -614,7 +619,8 @@ mod tests {
             let _ = a.sub(&m).unwrap().mul(&m).unwrap().shr(1);
             let _ = Uint::from_u64(3).mod_exp(&a, &m).unwrap();
             let _ = Uint::from_u64(3).mod_inverse(&m).unwrap();
-            a > m
+            let _ = Uint::from_be_bytes(&[1]).unwrap();
+            (a > m, a == m)
         });
         for op in [
             Op::Divrem,
@@ -625,6 +631,8 @@ mod tests {
             Op::Sub,
             Op::Mul,
             Op::Shr,
+            Op::Eq,
+            Op::Octet,
         ] {
             assert!(
                 seen[op as usize] > 0,
@@ -646,6 +654,15 @@ mod tests {
             );
             assert_eq!(t[Op::Divrem as usize], 1, "that exponentiation's base");
             assert_eq!(t[Op::ModInverse as usize], 0);
+            // Every comparison of public values, counted, so that one more (of a secret) shows. `e < n` when the key
+            // is built; in the pair check `probe < n`, the CRT path's `probe < n`, the public operation's range check and
+            // `mod_exp`'s reduction check, then `== probe`. The FIPS build evaluates two more, of `e`.
+            let fips = if cfg!(feature = "fips-mode") { 2 } else { 0 };
+            assert_eq!(t[Op::Cmp as usize], 5 + fips, "comparisons in generation");
+            assert_eq!(t[Op::Eq as usize], 1, "the pair check's probe");
+            // the octets read from the random candidates, whose number follows the candidates
+            let mut t = t;
+            t[Op::Octet as usize] = 0;
             tallies.push(t);
             candidates.push(rng.1);
 
@@ -661,7 +678,14 @@ mod tests {
             });
             let (recovered, _) =
                 vartime::of(|| RsaPrivateKey::from_be_bytes_with_factors(&n, &e, &d).unwrap());
-            for (what, t) in [("crt", crt), ("components", full), ("factors", recovered)] {
+            // `e < n` once for each public key built (factor recovery builds two), and `p q == n` where `n` is given
+            for (what, t, less, equal) in [
+                ("crt", crt, 1, 0),
+                ("components", full, 1, 1),
+                ("factors", recovered, 2, 1),
+            ] {
+                assert_eq!(t[Op::Cmp as usize], less, "{what}: comparisons");
+                assert_eq!(t[Op::Eq as usize], equal, "{what}: equality tests");
                 for op in [
                     Op::Divrem,
                     Op::ModInverse,
@@ -682,6 +706,186 @@ mod tests {
         );
         for t in &tallies {
             assert_eq!(t, &tallies[0]);
+        }
+    }
+
+    /// The keys a seed gives are those the variable-time code gave before the constant-time rewrite (the values were
+    /// printed by that code). Each rejected candidate and base moves the random stream, so a test dropped from the
+    /// candidate search changes them, and so does a change of which prime is `p`.
+    #[test]
+    #[cfg_attr(miri, ignore = "generates RSA keys: too slow under Miri")]
+    fn a_seed_gives_the_same_key_as_before() {
+        let expected = [
+            (
+                384,
+                1,
+                "d00cdfcedf76bd938f95aeb4143f74df84ccbeb61e3e19d9",
+                "c1d6be5a1062014d31141cc6a3298402e2ea2316986410ed",
+                "1bc6aed7f70554bcae7381b3d1335fbfda1837a65fcdf4d8dc03d8541d6ca9ce1b01f012c8b3b97b8cdd1c2fe7aca6f1",
+            ),
+            (
+                384,
+                2,
+                "f93956da4d2390081c2765255a63e5401fccb7d43f42e197",
+                "eee4bc08280a14db7aa0bf833fbfa85d4ec63cebc1b18c7b",
+                "095de3d8d2bf4710f170968cdf197e0b8e70be8413712768b4930e7e31937ec4828daee80269bca4200298b0917d0a03",
+            ),
+            (
+                384,
+                3,
+                "ed8901cf9607b8167a72cc7ff4c35ceae6f5a82d32c693d1",
+                "e8408a0551d04b931583e283f3a25753092d64ee4ddb62ad",
+                "192ecef6f0fe68afe534ee01d8e5cd9aa10393ef26d68924cbbb10938d3744f220332bcf66e7aa0a0489673fc47b5d61",
+            ),
+            (
+                385,
+                4,
+                "01ba9fbf85bccfaa42e06b093d2a3d83964abe628861bad647",
+                "cae7e1386f476cb9253809680e655f4ca13c11bad8676199",
+                "869bb862f8c8ff01f4af6ef88143464c831180bdb39f48470265735884806ed955f870995a212347b1caf82a356986a1",
+            ),
+            (
+                385,
+                5,
+                "019bcfc38680d8e57a5a4e78ee59676f1ef5bf0aafa2aea3eb",
+                "eef5e12a15aadeb5ac8856127040caa64e5d96adfb934499",
+                "ad8eaf97e238daa1b48affa007c2ae516a54bd34304936f5f4f731b6cbb24a2d69ff137ccfee3f809a50d2502386d8a1",
+            ),
+            (
+                512,
+                6,
+                "e7a6e2af5b7dfd96737b83f1105038890b4df955ca15d5b73a7af4e9bc69a031",
+                "e76d57cac9960989bdb605798143c4d0ac0b411804fba11dd30d82e5f1079953",
+                "5ce50c5f7e84c90bdac4174e45450351d49f833da50356119c9f8a582932544186c848ed18897b1bc8ad93d42dc5a19c1aeac34992801e0c4844564164970651",
+            ),
+        ];
+        for (bits, seed, p, q, d) in expected {
+            let key = RsaPrivateKey::generate(bits, &[1, 0, 1], &mut Mix(seed)).unwrap();
+            let c = key.crt.as_ref().unwrap();
+            assert_eq!(
+                (&c.p, &c.q, key.d.as_ref().unwrap()),
+                (&hex(p), &hex(q), &hex(d)),
+                "{bits} bits, seed {seed}"
+            );
+            assert!(c.p > c.q);
+        }
+    }
+
+    /// `|p - q|` must be **above** the bound, whichever is larger.
+    #[test]
+    fn the_distance_of_the_primes_is_strictly_above_the_bound() {
+        let far = |p: u64, q: u64| far_apart(&[p, 7], &[q, 7], &[1000, 0]) != 0;
+        for (p, q) in [(5000, 4000), (4000, 5000)] {
+            assert!(!far(p, q));
+        }
+        assert!(far(5001, 4000) && far(4000, 5001));
+        assert!(!far(4999, 4000) && !far(4000, 4999) && !far(4000, 4000));
+    }
+
+    /// The bound is `2^(nlen / 2 - 100)`: a second prime between half of it and it from the first is refused, one
+    /// between it and twice it is taken.
+    #[test]
+    #[cfg_attr(miri, ignore = "searches for primes: too slow under Miri")]
+    fn the_second_prime_bound_is_the_power_of_two_of_the_standard() {
+        let small = small_primes();
+        let e = Uint::from_u64(65537);
+        let p = random_prime(&mut Mix(7), 256, &e, 512, 5000, None, &small).unwrap();
+        let bound = Uint::one().shl(512 / 2 - 100).unwrap();
+        let half = Uint::one().shl(512 / 2 - 101).unwrap();
+        // the first prime this generator would accept, `distance` or a little more away from `p`
+        let prime_at = |distance: &Uint| {
+            (2u64..8000)
+                .step_by(2)
+                .map(|delta| {
+                    p.add(distance)
+                        .unwrap()
+                        .add(&Uint::from_u64(delta))
+                        .unwrap()
+                })
+                .find(|c| {
+                    c.bits() == 256
+                        && gcd(&c.sub(&Uint::one()).unwrap(), &e).unwrap().is_one()
+                        && miller_rabin(c, 16, &mut Mix(3)).unwrap()
+                })
+                .expect("a prime near the distance")
+        };
+        for (distance, taken) in [(&half, false), (&bound, true)] {
+            let candidate = prime_at(distance);
+            let mut rng = First(Some(candidate.to_be_bytes_padded(32).unwrap()), Mix(11));
+            let q = random_prime(&mut rng, 256, &e, 512, 5000, Some(&p), &small).unwrap();
+            assert_eq!(q == candidate, taken, "{distance:?}");
+        }
+    }
+
+    /// A generated key that fails its pair-wise check is not handed out.
+    #[test]
+    #[cfg_attr(miri, ignore = "generates RSA keys: too slow under Miri")]
+    fn a_key_that_fails_the_pair_check_is_not_released() {
+        let key = || RsaPrivateKey::generate(384, &[1, 0, 1], &mut Mix(1)).unwrap();
+        assert!(released(key()).is_ok());
+        let mut broken = key();
+        broken.crt = None;
+        broken.d = Some(broken.d.unwrap().add(&Uint::from_u64(2)).unwrap());
+        assert_eq!(broken.check_pair(), Ok(false));
+        // in the FIPS mode the failure also latches the error state, which other tests of this process would see
+        #[cfg(not(feature = "fips-mode"))]
+        assert!(matches!(released(broken), Err(RsaKeyGenError::Exhausted)));
+    }
+
+    /// The upper bound of a Miller-Rabin base: `w - 2` is one, `w - 1` is not.
+    #[test]
+    fn the_base_is_below_w_minus_one() {
+        for w in [hex("10001"), hex("7fffffffffffffffffffffffffffffff")] {
+            let test = MillerRabin::new(&w).unwrap();
+            let len = w.to_be_bytes().len();
+            let base = |below: u64| {
+                let b = w.sub(&Uint::from_u64(below)).unwrap();
+                test.base(&b.to_be_bytes_padded(len).unwrap()).1 != 0
+            };
+            assert!(base(2));
+            assert!(!base(1));
+            assert!(!base(0));
+        }
+    }
+
+    /// Primes whose `w - 1` has 64 and 65 factors of two, around the fixed 63 squarings: for a base that is not a square
+    /// modulo `w`, `-1` appears only at the last squaring the standard makes.
+    #[test]
+    #[cfg_attr(miri, ignore = "searches for primes: too slow under Miri")]
+    fn miller_rabin_makes_the_squarings_past_the_fixed_number() {
+        for a in [63usize, 64, 65, 66] {
+            let w = (0u64..4000)
+                .map(|i| {
+                    let m = Uint::from_u64(2 * i + 1);
+                    m.shl(a).unwrap().add(&Uint::one()).unwrap()
+                })
+                .find(|w| w.is_probable_prime(12))
+                .expect("a prime m 2^a + 1");
+            let half = w.shr(1);
+            let non_square = (2u64..200)
+                .map(Uint::from_u64)
+                .find(|b| !b.mod_exp(&half, &w).unwrap().is_one())
+                .expect("a small non-square");
+            let test = MillerRabin::new(&w).unwrap();
+            let len = w.to_be_bytes().len();
+            let (base, in_range) = test.base(&non_square.to_be_bytes_padded(len).unwrap());
+            assert!(in_range != 0);
+            assert!(test.passes(&base), "a = {a}");
+        }
+    }
+
+    /// `reduce_small` divides a secret by multiplying: a `/` or `%` there would be a hardware division, whose time
+    /// follows the operands, with the same result.
+    #[test]
+    fn the_small_reduction_has_no_division() {
+        let source = include_str!("keygen.rs");
+        let body = source
+            .split_once("\nfn reduce_small(")
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .expect("the function")
+            .0;
+        for line in body.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            assert!(!line.contains('/') && !line.contains('%'), "{line}");
         }
     }
 

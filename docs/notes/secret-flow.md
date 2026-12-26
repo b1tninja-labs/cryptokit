@@ -800,7 +800,7 @@ Read against the questions below; the fingerprint rows are in the inventory.
 
 The fingerprint that ties this review to the source. `tests/secret_flow.rs::secret_dependent_branches_reviewed` recomputes
 the last two columns from `src/` and fails on a difference, on a source file missing from the table and on a table row
-with no file. Class: `secret` (reads or computes on secret values; a branch-site count is pinned), `engine` (handles
+with no file. The table lists the files directly under `src/` and the four of RSA key construction below it. Class: `secret` (reads or computes on secret values; a branch-site count is pinned), `engine` (handles
 secrets through the primitives above; only the `ct::eq` count is pinned), `public` (public values only), `plan` (no
 secret handling). Branch sites: occurrences of the words `if`, `match`, `while`, `loop`, `return`, `break`, `continue`
 and of `&&`, `||`, `?`, `.position(`, `.rposition(`, `.any(`, `.all(`, `.find(`, `.contains(`, `.min(`, `.max(`,
@@ -819,6 +819,8 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/aria.rs` | secret | 7 | 0 |
 | `src/bcrypt_pbkdf.rs` | secret | 16 | 0 |
 | `src/bignum.rs` | secret | 183 | 2 |
+| `src/bignum/crt.rs` | secret | 18 | 1 |
+| `src/bignum/ctlimb.rs` | secret | 22 | 0 |
 | `src/blake2.rs` | secret | 12 | 0 |
 | `src/blockcipher.rs` | secret | 3 | 0 |
 | `src/blowfish.rs` | secret | 8 | 0 |
@@ -919,6 +921,8 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/rdplic.rs` | secret | 9 | 1 |
 | `src/rdpsec.rs` | secret | 49 | 1 |
 | `src/rsa.rs` | secret | 166 | 4 |
+| `src/rsa/crt_key.rs` | secret | 53 | 0 |
+| `src/rsa/keygen.rs` | secret | 76 | 0 |
 | `src/sbox.rs` | secret | 0 | 0 |
 | `src/scrypt.rs` | secret | 32 | 0 |
 | `src/seed.rs` | secret | 6 | 0 |
@@ -1069,14 +1073,14 @@ deterministic operation count (`Hmac::verify` hashes the same amount whatever th
   path is unchanged in shape: `sign_dom` and `sign_flagged` are the old `sign_unchecked` with `dom` and `context` as two more public hash inputs; `prehash` hashes the message, which is public.
 * `rsa.rs` (+8 sites), 2026-12-19: `check_pair` takes half of `n` as the probe when `n` is below the fixed probe (public: it reads the modulus); the new hash variants add arms to `hash_id`, `digest_len` and the DigestInfo tables (constants, public), `is_shake`, `has_digest_info`, the `Unsupported` return of `emsa_pkcs1_v15`
   for SHAKE, and the XOF dispatch of `mgf1` (on the public hash algorithm). `mgf1` now wipes each digest block it copies from; the seed it hashes is the OAEP seed (secret) but no branch reads it.
-  The CRT key, OAEP, keygen and `Uint::rsa_crt_block` are in `src/rsa/*.rs` and `src/bignum/crt.rs`, which this inventory (top-level `src/*.rs` only) does not fingerprint; they are reviewed in
+  The CRT key, OAEP, keygen and `Uint::rsa_crt_block` are in `src/rsa/*.rs` and `src/bignum/crt.rs`; they are reviewed in
   `docs/notes/rsa-ext.md`.
 
 ## RSA with Chinese-remainder keys, OAEP and key generation (2026-12-19)
 
 Written against `src/bignum/{crt,ctlimb}.rs`, `src/rsa/{crt_key,encrypt,keygen}.rs` and the edits to `bignum::Mont::new` and `secret_pow_core`.
-The top-level `src/*.rs` inventory above does not fingerprint files in subdirectories, so these four are reviewed here and
-nowhere else; a change to them needs this section re-read.
+The inventory above fingerprints `bignum/{crt,ctlimb}.rs` and `rsa/{crt_key,keygen}.rs`, not `rsa/encrypt.rs`; a change
+to any of them needs this section re-read.
 
 | Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
 |---|---|---|---|---|
@@ -1107,28 +1111,39 @@ counts and addresses from widths only and turn every condition on a value into a
 | factor recovery | `d e - 1 = 2^t r` as above, the ladder over the width of `d e`, 63 squarings masked by `t`, binary gcd with `n`, division for `q` |
 
 Evidence: `rsa::keygen::tests::generation_and_import_run_no_variable_time_operation_on_a_secret` counts the
-variable-time `Uint` operations (`bignum::vartime`); the operation-trace tests in `bignum::ctlimb::tests`,
-`rsa::keygen::tests` and `rsa::crt_key::tests` compare what different secrets of one size make the code do; the
-differential tests in `bignum::ctlimb::tests` hold each routine to the variable-time one it replaced. Nothing was
+variable-time `Uint` operations (`bignum::vartime`), comparisons and `==` included, against the number the public values
+need; the operation-trace tests in `bignum::ctlimb::tests`, `rsa::keygen::tests` and `rsa::crt_key::tests` compare which
+routines different secrets of one size make the code run. A trace does not see inside a routine: an early exit, a branch
+on a mask or a hardware division there is caught by the branch-site count of the "File inventory" (which lists these four
+files) and by `rsa::keygen::tests::the_small_reduction_has_no_division`, both of which read the source. A rewrite that
+keeps the counts passes them. The differential tests in `bignum::ctlimb::tests` hold each routine to the variable-time one
+it replaced, and `a_seed_gives_the_same_key_as_before` holds generation to the keys of the code before. Nothing was
 measured for leakage and no generated code was read.
 
 ### What stays variable
 
-* **Widths.** The limb count of an integer is public by assumption. `Uint::from_be_bytes` skips leading zero octets and
-  trims leading zero limbs, and a result stored as a `Uint` (`p`, `q`, `d`, `dP`, `dQ`, `qInv`) is trimmed the same way, so
-  the number of leading zero limbs of each shows. The private operation also reads `d.bits()`.
+* **Widths.** The limb count of an integer is public by assumption. `Uint::from_be_bytes` reads every octet given (up to
+  `MAX_BITS`; past that they must be zero) and then trims leading zero limbs, and a result stored as a `Uint` (`p`, `q`,
+  `d`, `dP`, `dQ`, `qInv`) is trimmed the same way, so the number of leading zero limbs of each shows. So does the number
+  of octets the caller passes, which in a minimal encoding (a DER INTEGER) is the length of the value in octets. The
+  private operation also reads `d.bits()`.
 * **Candidates.** How many are drawn, and at which test each rejected one fails (the distance from `p`, trial division,
   `gcd(p - 1, e)`, which Miller-Rabin round). Each is branched on once and the value is thrown away.
 * **Redrawn bases.** A Miller-Rabin base at or above `w - 1` is drawn again, so the number of draws says a little about
   where `w`, the accepted primes included, lies below `2^bits`. Changing it would change which keys a seed gives.
 * **Retries.** A pair that fails the `d` bound is replaced.
 * **Rare long counts.** A power of two above the fixed 63 in `w - 1` (candidates) or in `d e - 1` (factor recovery) sets the
-  number of squarings; about `2^-63` for random primes.
+  number of squarings. For a candidate that takes `2^65` to divide `w - 1`: `2^-64` of odd candidates. For factor
+  recovery it is more likely, because `d e - 1 = k lambda(n)` and both factors add to the power of two:
+  `max(v2(p - 1), v2(q - 1)) + v2(k)` with `k < e`. Taking `P(v2(p - 1) > m) = 2^-m` and `P(v2(k) = j) = 2^-(j+1)`, the
+  count follows the secret for about `2^-59` of keys with `e = 65537` and up to `2^-57` for a long `e`; for a `d` taken
+  modulo `(p - 1)(q - 1)`, about `2^-54` to `2^-53`. Calculated from that model, not measured.
 * **Factor recovery.** How many `g` are tried and which one succeeds, whether `g^r` is already `1` or `-1`, whether the
   gcd with `n` is trivial.
 * **Verdicts.** Whether an import failed, and, after the one verdict of `from_parts`, only public work.
 * **Residue.** `Mont` holds its modulus, `R mod n` and `R^2 mod n` in plain vectors that are not wiped, also when the modulus
-  is a secret prime (as before, in the private operation and in Miller-Rabin).
+  is a secret prime (as before, in the private operation and in Miller-Rabin). The temporaries of `Mont::new` are wiped;
+  no test can see that, since it is freed memory.
 
 ## Word-level division (`Uint::divrem`)
 

@@ -3,7 +3,8 @@
 //! it fingerprints every `src/*.rs` whatever is enabled. The panic-freedom sweeps of that file are not here.
 
 /// The review of `docs/notes/secret-flow.md` is tied to the source by a fingerprint, so that a change to a
-/// reviewed file cannot go unreviewed. The note holds one table, "File inventory": every `src/*.rs` file with its
+/// reviewed file cannot go unreviewed. The note holds one table, "File inventory": every `src/*.rs` file (and the
+/// nested files of RSA key construction) with its
 /// class (`secret`: reads or computes on secret values; `engine`: handles secrets but delegates the arithmetic;
 /// `public`: only public values; `plan`: no code that matters), the number of branch sites in a `secret` file and
 /// the number of `ct::eq(` call sites in every file. The test recomputes both numbers from the source (outside
@@ -81,6 +82,15 @@ mod secret_flow {
         out
     }
 
+    /// Files below `src/` that the inventory lists as well: the arithmetic on RSA secrets, whose unit tests see which
+    /// routines run and not what a routine branches on.
+    const NESTED: [&str; 4] = [
+        "src/bignum/crt.rs",
+        "src/bignum/ctlimb.rs",
+        "src/rsa/crt_key.rs",
+        "src/rsa/keygen.rs",
+    ];
+
     pub fn problems(root: &Path) -> Vec<String> {
         let note = std::fs::read_to_string(root.join("docs/notes/secret-flow.md")).expect("note");
         let table = inventory(&note);
@@ -92,9 +102,11 @@ mod secret_flow {
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|e| e == "rs"))
             .collect();
+        files.extend(NESTED.iter().map(|f| root.join(f)));
         files.sort();
         for path in files {
-            let name = format!("src/{}", path.file_name().unwrap().to_str().unwrap());
+            let name = path.strip_prefix(root).expect("below the root");
+            let name = name.to_str().unwrap().replace('\\', "/");
             let text = std::fs::read_to_string(&path).unwrap();
             seen.push(name.clone());
             if std::env::var_os("CRYPTOKIT_PRINT_SECRET_FLOW").is_some() {

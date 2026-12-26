@@ -67,10 +67,21 @@ const fn hi(x: u128) -> u64 {
 }
 
 /// An unsigned big integer.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub struct Uint {
     limbs: Vec<u64>,
 }
+
+/// Variable time, as the ordering is. Written out so that the tests can count it.
+impl PartialEq for Uint {
+    fn eq(&self, other: &Self) -> bool {
+        #[cfg(test)]
+        vartime::record(vartime::Op::Eq);
+        self.limbs == other.limbs
+    }
+}
+
+impl Eq for Uint {}
 
 impl fmt::Debug for Uint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -153,15 +164,18 @@ impl Uint {
     ///
     /// [`Error::TooLong`] if the value has more than [`MAX_BITS`] bits.
     pub fn from_be_bytes(bytes: &[u8]) -> Result<Self> {
-        let skip = bytes.iter().take_while(|&&b| b == 0).count();
-        let bytes = &bytes[skip..];
-        if bytes.len() > MAX_BITS / 8 {
+        // Only the octets past the largest size are looked at one by one: below it every octet given is read, so that
+        // leading zero octets of a secret change nothing until the limbs are trimmed.
+        let (excess, bytes) = bytes.split_at(bytes.len().saturating_sub(MAX_BITS / 8));
+        if excess.iter().any(|&b| b != 0) {
             return Err(Error::TooLong("integer exceeds the maximum accepted size"));
         }
         let mut limbs = Vec::with_capacity(bytes.len().div_ceil(8));
         for chunk in bytes.rchunks(8) {
             let mut v = 0u64;
             for &b in chunk {
+                #[cfg(test)]
+                vartime::record(vartime::Op::Octet);
                 v = (v << 8) | u64::from(b);
             }
             limbs.push(v);
@@ -1308,7 +1322,7 @@ impl Mont {
         for _ in 0..LIMB_BITS {
             double_mod(&mut x);
         }
-        let two64 = x[..k].to_vec();
+        let mut two64 = x[..k].to_vec();
         let mut mont = Self {
             n,
             k,
@@ -1330,6 +1344,10 @@ impl Mont {
             }
         }
         mont.rr = acc;
+        // the modulus may be secret, and each of these was derived from it
+        for v in [&mut x, &mut two64, &mut tmp, &mut scratch] {
+            ct::zeroize_u64(v);
+        }
         Ok(mont)
     }
 
@@ -1661,6 +1679,25 @@ mod division_tests {
                 check(&u, &d.shr(s));
             }
         }
+    }
+
+    /// Leading zero octets are read like any other: parsing a secret does not skip them.
+    #[test]
+    fn from_be_bytes_reads_every_octet() {
+        let read = |first: u8| {
+            let mut bytes = [0x5a; 48];
+            bytes[0] = first;
+            let (t, n) = vartime::of(|| Uint::from_be_bytes(&bytes).unwrap());
+            (t[vartime::Op::Octet as usize], n.bits())
+        };
+        assert_eq!((read(1).0, read(0).0), (48, 48));
+        assert_eq!((read(1).1, read(0).1), (377, 375));
+        // past the largest size, only zeros are accepted
+        let mut long = vec![0u8; MAX_BITS / 8 + 3];
+        long[MAX_BITS / 8 + 2] = 9;
+        assert_eq!(Uint::from_be_bytes(&long).unwrap(), Uint::from_u64(9));
+        long[2] = 1;
+        assert!(Uint::from_be_bytes(&long).is_err());
     }
 
     #[test]

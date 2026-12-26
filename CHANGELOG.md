@@ -8,8 +8,11 @@
   `from_components_be_bytes`, `from_be_bytes_with_factors` and `with_factors_recovered`, no longer do variable-time
   arithmetic on `p`, `q`, `d`, `dP`, `dQ` or `qInv`: fixed-width division, binary gcd and inversion, multiply-based trial
   division and masked Miller-Rabin. Keys, verdicts, errors and the use of the random source are unchanged.
-- The number of candidates, rejection verdicts, the widths of the integers and which `g` recovers the factors still show in
+- The number of candidates, rejection verdicts, the limb widths of the integers, the number of octets passed in and which
+  `g` recovers the factors still show in
   time (`docs/notes/secret-flow.md`, "RSA key construction in constant time"). No leakage measurement was made.
+- `Uint::from_be_bytes` no longer skips leading zero octets one by one (up to `MAX_BITS` of input), so a secret given at a
+  fixed length parses the same way whatever its top octets are.
 - Cost on one Windows x86-64 machine, release, 2048 bits: generation about 0.6 of before over six seeds; factor recovery
   about 4 ms from 10 to 18 ms; `from_crt_be_bytes` about 120 us from 21 us and `from_components_be_bytes` about 230 us
   from 52 us.

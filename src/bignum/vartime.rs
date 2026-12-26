@@ -15,9 +15,12 @@ pub(crate) enum Op {
     Sub,
     Mul,
     Shr,
+    Eq,
+    /// One octet read by `Uint::from_be_bytes`.
+    Octet,
 }
 
-const OPS: usize = 8;
+const OPS: usize = 10;
 
 std::thread_local! {
     static TALLY: Cell<[u64; OPS]> = const { Cell::new([0; OPS]) };
