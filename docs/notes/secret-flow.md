@@ -716,7 +716,7 @@ polynomials `y`, `e`, `e1`, `e2`, `r`, the decrypted message `m'`, `K'` and `K-b
 
 | Function | Secret input | Operation | Branch, index, VT? | Why acceptable |
 |---|---|---|---|---|
-| `Uint::from_be_bytes`, `bits`, `bit`, `is_odd`, `Ord`, `Eq`, `add`, `sub`, `mul`, `shl`, `shr`, `divrem`, `rem`, `mod_mul`, `mod_inverse`, `mod_exp` | any | data-dependent loops, `Vec` growth, carries, `trim` | yes | VT by contract (module docs). `divrem`, `rem`, `mod_mul` and `mod_inverse` are not called on a secret in `src/` (RSA key construction uses the bit-serial forms, "Word-level division"); `mod_exp` is called by `public_op` on public values |
+| `Uint::from_be_bytes`, `bits`, `bit`, `is_odd`, `Ord`, `Eq`, `add`, `sub`, `mul`, `shl`, `shr`, `divrem`, `rem`, `mod_mul`, `mod_inverse`, `mod_exp` | any | data-dependent loops, `Vec` growth, carries, `trim` | yes | VT by contract (module docs). `divrem`, `rem`, `mod_mul` and `mod_inverse` are not called on a secret in `src/` (RSA key construction uses `ctlimb`, "RSA key construction in constant time"); `mod_exp` is called by `public_op` on public values |
 | `Mont::new` | modulus | doubling loop with an `ge_wide` branch | yes, on the modulus | the modulus is public in every use here (`n` of a public key). If CRT is ever added, `p` and `q` are secret and this leaks them. |
 | `Mont::mul`, `sqr` | operands | CIOS or squaring over `k` limbs in a caller-supplied scratch (no allocation); `keep_diff` mask behind `black_box` | no | `k` is public |
 | `Mont::window_table`, `to_mont_limbs`, `finish_fixed` | base, result | fixed-width limb vectors | no | no trim |
@@ -725,7 +725,7 @@ polynomials `y`, `e`, `e1`, `e2`, `r`, the decrypted message `m'`, `K'` and `K-b
 | `Uint::rsa_private_block` | `d`; the plaintext | `secret_pow`, then the public re-check by square-and-multiply over the bits of `e` on the limbs, `finish_fixed`, `ct::eq` of two fixed-width encodings | yes, on `e` bits (public) and on the re-check outcome | no `>= n`, `rem`, `trim`, `bits()` touches the plaintext. The one branch that depends on the secret is the fault report. |
 | `Uint::mod_exp_secret` | exponent | `secret_pow`, then `from_limbs` (trims) | the trim is a branch on the result's leading zero limbs | R2: the exponent may be secret, the result must be public (documented); the ladder does the same operations for every exponent (`bignum::tests::secret_exponentiation_performs_the_same_operations_for_every_secret`) |
 | `RsaPublicKey::verify_pkcs1_v15`, `verify_pss`, `recover`, `public_op`, `encrypt_pkcs1_v15` | none | all VT | yes | public key, signature, ciphertext; re-encode and `ct::eq` |
-| `RsaPrivateKey::from_be_bytes` | `d` | `is_odd`, `d >= n` | yes, load time, reject | |
+| `RsaPrivateKey::from_be_bytes` | `d` | `is_odd`, `ctlimb::lt(d, n)` | one branch on the joined verdict (reject) | no early exit in the comparison |
 | `private_block`, `private_op` | `d`; the plaintext for decrypt | `rsa_private_block`; `private_op` re-wraps it in a `Uint` | `private_op` trims | `private_op` is used only where the result is public (signature, key probe) |
 | `sign_pkcs1_v15`, `sign_pss` | `d` (salt is not secret: it is in the signature) | `emsa_*` (public), `private_block` | no on `d` | output is public |
 | `decrypt_pkcs1_v15_fixed` | plaintext | `Uint::from_be_bytes(ct)` (public), `private_block`, `bad \|= ...` over `em[2..sep]` with `(b - 1) >> 8 & 1` per octet, `black_box` mask, masked select of `fallback` | no branch on `em`; `sep = k - l - 1` is public; a failure of the range, length or self-check returns `fallback` early | a ciphertext that is not below `n` is refused early (public: the peer chose it); the version octets are overwritten by the caller unconditionally |
@@ -818,7 +818,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/argon2.rs` | secret | 43 | 0 |
 | `src/aria.rs` | secret | 7 | 0 |
 | `src/bcrypt_pbkdf.rs` | secret | 16 | 0 |
-| `src/bignum.rs` | secret | 184 | 2 |
+| `src/bignum.rs` | secret | 183 | 2 |
 | `src/blake2.rs` | secret | 12 | 0 |
 | `src/blockcipher.rs` | secret | 3 | 0 |
 | `src/blowfish.rs` | secret | 8 | 0 |
@@ -918,7 +918,7 @@ A new file needs a row; `CRYPTOKIT_PRINT_SECRET_FLOW=1 cargo test --test secret_
 | `src/rc5.rs` | secret | 9 | 0 |
 | `src/rdplic.rs` | secret | 9 | 1 |
 | `src/rdpsec.rs` | secret | 49 | 1 |
-| `src/rsa.rs` | secret | 167 | 4 |
+| `src/rsa.rs` | secret | 166 | 4 |
 | `src/sbox.rs` | secret | 0 | 0 |
 | `src/scrypt.rs` | secret | 32 | 0 |
 | `src/seed.rs` | secret | 6 | 0 |
@@ -1049,7 +1049,7 @@ deterministic operation count (`Hmac::verify` hashes the same amount whatever th
 4. Is every loop trip count a function of public sizes only (modulus width, `64 N`, record length)?
 5. Does any `Vec` grow, `resize`, `clone` or `to_vec` hold a secret (leaves an unwiped copy)?
 6. Is every new copy of a key, scalar or nonce wiped on every exit, including `?` returns?
-7. If CRT is added to RSA, `p` and `q` are secret: `Mont::new` and `Uint::rem` need constant-time versions.
+7. `p` and `q` are secret in RSA: `Mont::new` is masked, the private operation reduces with `Mont::reduce_wide`, and key generation and import divide with `bignum::ctlimb`. A new operation on them uses those, never `Uint::{divrem, rem, mod_inverse, mod_exp}` or a `Uint` comparison.
 8. Run the timing harness (`cargo test --release --test constant_time -- --ignored --nocapture --test-threads=1`),
    with input classes that differ in *predictability* as well as in value (see the X25519 finding in
    `constant-time.md`), and read the release disassembly of the hot loop for conditional jumps on secret-dependent flags.
@@ -1074,7 +1074,7 @@ deterministic operation count (`Hmac::verify` hashes the same amount whatever th
 
 ## RSA with Chinese-remainder keys, OAEP and key generation (2026-12-19)
 
-Written against `src/bignum/crt.rs`, `src/rsa/{crt_key,encrypt,keygen}.rs` and the edits to `bignum::Mont::new` and `secret_pow_core`.
+Written against `src/bignum/{crt,ctlimb}.rs`, `src/rsa/{crt_key,encrypt,keygen}.rs` and the edits to `bignum::Mont::new` and `secret_pow_core`.
 The top-level `src/*.rs` inventory above does not fingerprint files in subdirectories, so these four are reviewed here and
 nowhere else; a change to them needs this section re-read.
 
@@ -1084,8 +1084,51 @@ nowhere else; a change to them needs this section re-read.
 | `Mont::new` (edit) | the modulus when it is a secret prime | the doubling loop that makes `R^2 mod n` now subtracts under a mask instead of `ge_wide` and `sub_in_place` | no | before the edit it branched on the value of the modulus; the vector `diff` is wiped with `ct::zeroize_u64` and is not a `Secret`, which keeps the guard counts of the existing tests (ladder 10, private block 10 + 7) |
 | `RsaPrivateKey::decrypt_oaep` | the private key, the block, the seed, the plaintext | `private_block`, `mgf1` twice, `ct::eq` of `lHash`, one pass over the data block with `ct::is_zero_u8` and `ct::select_u64`, the three verdicts joined with `&` | one `if` on the joined verdict (the one error), before it only on public lengths | `tests/rsa_ext.rs::every_malformed_oaep_block_gives_the_same_error` builds every kind of wrong block; Wycheproof `rsa_oaep_*` all give the same error. The length of the message is released with the message. Each MGF1 digest block is wiped after it is copied |
 | `RsaPublicKey::encrypt_oaep` | seed, message | `DB`, masks and `EM` in guards | on public lengths | the seed is the caller's (it must be fresh random octets) |
-| `RsaPrivateKey::generate` | the primes, `d`, `dP`, `dQ`, `qInv` | candidates in guards, trial division, `gcd(p - 1, e)`, Miller-Rabin with `mod_exp_secret`, then `d = e^-1 mod lcm`, `dP`, `dQ` by `mod_inverse_bit_serial` and `rem_bit_serial` | **variable time** on `p`, `q` and `d` (trial division, `gcd`, `mod_inverse`, `rem`, the retry loops) | a limit named in the module documentation: key generation is a one-time act on a machine the caller controls, as the existing `dsa` and `dh` private-exponent searches are. `qInv` is computed with the fixed-width ladder. The guards that hold the candidate wipe |
-| `RsaPrivateKey::from_be_bytes_with_factors`, `with_factors_recovered`, `from_parts` | `d`, the primes | SP 800-56B C.1 on `Uint`s, then the structural checks | **variable time** | a one-time import step, as every constructor here is |
+| `RsaPrivateKey::generate` | the primes, `d`, `dP`, `dQ`, `qInv` | candidates in guards, then "RSA key construction in constant time" below | branches on rejection verdicts and on public sizes | see "What stays variable" |
+| `RsaPrivateKey::from_be_bytes_with_factors`, `with_factors_recovered`, `from_parts` | `d`, the primes | SP 800-56B C.1 and the structural checks on fixed-width limbs, below | on the verdicts and on which `g` succeeds | see "What stays variable" |
+
+## RSA key construction in constant time (`bignum::ctlimb`)
+
+Key generation (`rsa/keygen.rs`) and private-key import (`rsa/crt_key.rs`, `RsaPrivateKey::from_be_bytes`) work on
+their secret values as limb buffers of a public width in wiping guards. The routines of `src/bignum/ctlimb.rs` take loop
+counts and addresses from widths only and turn every condition on a value into a mask behind `black_box`.
+
+| Step | How |
+|---|---|
+| trial division | a multiply-based reduction (`reduce_small`, `m = floor((2^64 - 1) / sp)` with one masked correction) by **every** prime below 2000; no hardware division of the candidate, no exit at the first factor |
+| `gcd(p - 1, e)` | `p - 1` reduced modulo `e` by shift-and-subtract, then a binary gcd with `2 * width * 64 + 1` masked steps |
+| `\|p - q\|`, `p >= q`, the `d` bound | both differences and a masked select; `ctlimb::lt`; a masked exchange |
+| `gcd(p - 1, q - 1)`, `lambda` | the binary gcd, a full product, shift-and-subtract division (one subtraction and one select per dividend bit) |
+| `d = e^-1 mod lambda` | `t = (lambda mod e)^-1 mod e` by a binary inversion with a fixed number of masked steps (`e` odd), `k = e - t`, `d = (1 + k lambda) / e` |
+| `dP`, `dQ` | the same division |
+| `qInv` | generation: `q^(p - 2) mod p` with the fixed-window ladder; import: the binary inversion |
+| Miller-Rabin | the ladder over `bits(w)` exponent bits, then 63 squarings (`bits - 1` if fewer), those past `a - 1` masked off; `a` from a pass over every bit of `w - 1`, `(w - 1) >> a` by a masked barrel shifter; equality and the base range by masks |
+| import checks (`from_parts`) | every check is made and the masks are joined: one branch |
+| factor recovery | `d e - 1 = 2^t r` as above, the ladder over the width of `d e`, 63 squarings masked by `t`, binary gcd with `n`, division for `q` |
+
+Evidence: `rsa::keygen::tests::generation_and_import_run_no_variable_time_operation_on_a_secret` counts the
+variable-time `Uint` operations (`bignum::vartime`); the operation-trace tests in `bignum::ctlimb::tests`,
+`rsa::keygen::tests` and `rsa::crt_key::tests` compare what different secrets of one size make the code do; the
+differential tests in `bignum::ctlimb::tests` hold each routine to the variable-time one it replaced. Nothing was
+measured for leakage and no generated code was read.
+
+### What stays variable
+
+* **Widths.** The limb count of an integer is public by assumption. `Uint::from_be_bytes` skips leading zero octets and
+  trims leading zero limbs, and a result stored as a `Uint` (`p`, `q`, `d`, `dP`, `dQ`, `qInv`) is trimmed the same way, so
+  the number of leading zero limbs of each shows. The private operation also reads `d.bits()`.
+* **Candidates.** How many are drawn, and at which test each rejected one fails (the distance from `p`, trial division,
+  `gcd(p - 1, e)`, which Miller-Rabin round). Each is branched on once and the value is thrown away.
+* **Redrawn bases.** A Miller-Rabin base at or above `w - 1` is drawn again, so the number of draws says a little about
+  where `w`, the accepted primes included, lies below `2^bits`. Changing it would change which keys a seed gives.
+* **Retries.** A pair that fails the `d` bound is replaced.
+* **Rare long counts.** A power of two above the fixed 63 in `w - 1` (candidates) or in `d e - 1` (factor recovery) sets the
+  number of squarings; about `2^-63` for random primes.
+* **Factor recovery.** How many `g` are tried and which one succeeds, whether `g^r` is already `1` or `-1`, whether the
+  gcd with `n` is trivial.
+* **Verdicts.** Whether an import failed, and, after the one verdict of `from_parts`, only public work.
+* **Residue.** `Mont` holds its modulus, `R mod n` and `R^2 mod n` in plain vectors that are not wiped, also when the modulus
+  is a secret prime (as before, in the private operation and in Miller-Rabin).
 
 ## Word-level division (`Uint::divrem`)
 
@@ -1093,20 +1136,11 @@ nowhere else; a change to them needs this section re-read.
 variable time in a different way from the loop it replaced: the number of quotient limbs, the correction of each estimate,
 the rare add-back and the latency of the 128-by-64-bit division all follow the operands. It is for public values only.
 
-The loop it replaced is now `Uint::divrem_bit_serial`, with `rem_bit_serial`, `mod_mul_bit_serial` and
-`mod_inverse_bit_serial` over it, all crate-private. **It is not constant time** (it branches on every quotient bit) and
-never was; keeping it for the secret divisions means their timing behaviour is unchanged by the speed-up, not that it is
-safe. Its secret callers, all in RSA key construction:
+The loop it replaced is now `Uint::divrem_bit_serial`, compiled for tests only: the reference for `divrem` and for the
+constant-time division. RSA key construction, which used it on its secrets, now uses `ctlimb::divrem` (above).
 
-| Caller | Secret operands |
-|---|---|
-| `crt_key::gcd` (factor recovery) | values derived from `d`, the factor `p` |
-| `with_factors_recovered` | `y = g^r mod n` in the squaring loop, `n / p` |
-| `from_derived` | `d mod (p - 1)`, `d mod (q - 1)`, `q^-1 mod p` |
-| `from_parts` | `e dP`, `e dQ`, `q qInv`, `d` reduced modulo `p - 1` and `q - 1` |
-| `keygen::gcd`, `generate_exponent` | `gcd(p - 1, e)`, `gcd(p - 1, q - 1)`, `lambda`, `d`, `dP`, `dQ` |
-
-A new division on a secret must not use `divrem`; no test enforces that, so it is a review question. The other calls of
+A new division on a secret must not use `divrem`; the call counter of the RSA tests notices one on the key construction
+paths, and elsewhere it is a review question. The other calls of
 `rem`, `mod_mul` and `mod_inverse` in `src/` are on public values: DSA verification and digest reduction, the group and
 parameter validations, Miller-Rabin in `is_probable_prime*` (public numbers by contract), and the base reduction of
 `mod_exp`, which returns before dividing when the base is already reduced, as the RSA public operation's is. The
@@ -1117,6 +1151,10 @@ constant-time reductions (`rem_odd_fixed_width`, `Mont::reduce_wide`) use neithe
 `bignum.rs` (+17 branch sites in the File inventory): the branches and `?` of `div_long` and `divrem` (the estimate
 correction, the add-back, the divisor width), reached with public values only, and the `?` of the crate-private
 bit-serial forms, which repeat what the public ones did before. No new branch is reached by a secret.
+
+`bignum.rs` (-1 branch site) and `rsa.rs` (-1) with the constant-time key construction: the bit-serial wrappers are gone
+from the library, the variable-time operations carry a test-only tally, and `d >= n` in `from_be_bytes` is a mask (`|`,
+not `||`).
 
 ## Added with the self-tests (`selftest`)
 
@@ -1155,7 +1193,7 @@ This crate's `ROADMAP.md` has no row for them.
 | `ffdhe::SecretKey::public_key`, `ffdhe::agree` | the exponent (and, for `agree`, the secret result) | `Uint::mod_exp_secret_bits`, `Uint::mod_exp_secret_block` over `secret_pow_bits` | CT in the exponent; the block form never trims the result | trace test `ffdhe::tests::secret_exponentiation_performs_the_same_operations_for_every_exponent_and_peer` |
 | `Uint::mod_exp_secret` | the exponent (the result must be public) | `secret_pow` then `from_limbs` | CT in the exponent; VT in the result's leading zero limbs (R2) | trace test (eight exponent shapes against five bases); timing: exponent size, weight and base on a 1024-bit modulus; a skipped multiplication on a zero digit was seen at `|t|` 688 |
 | `RsaPrivateKey::from_be_bytes`, `SecretKey::from_bytes` | the key, once at load | `is_odd`, `d >= n`, `lt` | VT by design, reject only | not measured |
-| `Mont::new` (bignum) | the modulus | a doubling loop with a comparison | VT; the modulus is public for every key in this crate (CRT, which would make `p` and `q` secret, is not implemented) | review |
+| `Mont::new` (bignum) | the modulus | a doubling loop with a masked subtraction | no | loop counts follow the modulus's bit length, which is public; the modulus is secret for the CRT primes and in Miller-Rabin |
 | `Uint::{divrem, rem, mod_inverse, mod_mul}` | none by contract | variable time (word-level long division) | not reachable from a secret in `src/` | review, module docs, "Word-level division" |
 | `dh::SecretKey::public_key`, `dh::agree` | the exponent (and, for `agree`, the secret result) | `Uint::mod_exp_secret_octets`, `Uint::mod_exp_secret_block_octets` over `secret_pow_octets` and `secret_pow_core`: the exponent goes from octets into the fixed-width limb guard, no `Uint` | CT in the exponent; the block form never trims the result | trace test `dh::tests::secret_exponentiation_performs_the_same_operations_for_every_exponent_and_peer`; guard counts `the_exponent_and_every_intermediate_are_wiped` |
 | `dsa::{sign_with_nonce, sign_integer_with_nonce, sign_deterministic}`, `dsa::SecretKey::public_key` | the key `x`, the nonce `k`, RFC 6979 state | `mod_exp_secret_octets(g, k)`, then `Uint::dsa_sign_s`: Montgomery on fixed-width limbs, Fermat inverse with the public exponent `q - 2`, a final `s k` check | CT by construction; the `r == 0`, `s == 0`, candidate-range and RFC 6979 retry branches only reject a nonce | trace tests `dsa::tests::signing_performs_the_same_operations_for_every_secret` and `bignum::tests::the_dsa_scalar_performs_the_same_operations_for_every_secret`; guard counts (31 and 19) |

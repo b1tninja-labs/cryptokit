@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Constant-time RSA key construction
+
+- `RsaPrivateKey::generate` and `generate_under_policy`, and the imports `from_be_bytes`, `from_crt_be_bytes`,
+  `from_components_be_bytes`, `from_be_bytes_with_factors` and `with_factors_recovered`, no longer do variable-time
+  arithmetic on `p`, `q`, `d`, `dP`, `dQ` or `qInv`: fixed-width division, binary gcd and inversion, multiply-based trial
+  division and masked Miller-Rabin. Keys, verdicts, errors and the use of the random source are unchanged.
+- The number of candidates, rejection verdicts, the widths of the integers and which `g` recovers the factors still show in
+  time (`docs/notes/secret-flow.md`, "RSA key construction in constant time"). No leakage measurement was made.
+- Cost on one Windows x86-64 machine, release, 2048 bits: generation about 0.6 of before over six seeds; factor recovery
+  about 4 ms from 10 to 18 ms; `from_crt_be_bytes` about 120 us from 21 us and `from_components_be_bytes` about 230 us
+  from 52 us.
+
 ### Fixes from review round 13
 
 - **Breaking: the two legacy RDP MACs return `Result`.** `rdpsec::mac_signature`, `rdplic::mac` and `rdplic::verify_mac` gave a panic
@@ -33,7 +45,7 @@
 
 - `Uint::divrem`, and so `rem`, `mod_mul` and `mod_inverse`, divide a limb at a time: at 1024 bits `mod_mul` is about 12
   times and `mod_inverse` about 7 times faster. They remain variable time, for public values only. RSA key generation and
-  import keep the previous bit-serial division for their secret values, so their timing and cost are unchanged.
+  import do not use them on their secret values (see above).
 
 ### Added with the wider Wycheproof coverage
 

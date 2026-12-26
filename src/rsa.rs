@@ -1057,7 +1057,8 @@ impl RsaPrivateKey {
     pub fn from_be_bytes(n: &[u8], e: &[u8], d: &[u8]) -> Result<Self> {
         let public = RsaPublicKey::from_be_bytes(n, e)?;
         let d = Uint::from_be_bytes(d)?;
-        if !d.is_odd() || d >= public.n {
+        // `d` is secret: the comparison has no early exit and the verdict is the one branch
+        if !d.is_odd() | (crate::bignum::ctlimb::lt(d.limbs(), public.n.limbs()) == 0) {
             return Err(Error::Invalid("rsa private exponent"));
         }
         Ok(Self {

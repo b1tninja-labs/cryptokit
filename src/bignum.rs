@@ -22,9 +22,9 @@
 //!   instead, which never builds a [`Uint`] (`docs/notes/secret-flow.md`, finding R2).
 //! * Everything else (`add`, `sub`, `mul`, `divrem`, `mod_inverse`, [`Uint::mod_exp`], comparison,
 //!   `Ord`, `PartialEq`) is variable time and must only be given public values. `mod_inverse` and
-//!   `divrem` in particular branch on their operands. The crate's own secret divisions (RSA key generation and
-//!   import) do not use `divrem`: they stay on a crate-private bit-serial division, which is not constant time either
-//!   (`docs/notes/secret-flow.md`).
+//!   `divrem` in particular branch on their operands. RSA key generation and private-key import use none of
+//!   these on a secret: they work on fixed-width limbs with the constant-time routines of the crate-private
+//!   `ctlimb` module (long division, binary gcd and inversion, Miller-Rabin).
 //! * The *length* of a number is never hidden: limb vectors are trimmed, and
 //!   [`Uint::to_be_bytes`] reveals the bit length of the value.
 //!
@@ -39,6 +39,13 @@ use core::cmp::Ordering;
 use core::fmt;
 
 mod crt;
+#[cfg_attr(
+    not(feature = "rsa"),
+    allow(dead_code, reason = "RSA key construction is the user")
+)]
+pub(crate) mod ctlimb;
+#[cfg(test)]
+pub(crate) mod vartime;
 
 /// The largest number accepted from outside, in bits.
 pub const MAX_BITS: usize = 16384;
@@ -92,6 +99,8 @@ impl Ord for Uint {
 
 /// Compare two trimmed limb slices.
 fn cmp_limbs(a: &[u64], b: &[u64]) -> Ordering {
+    #[cfg(test)]
+    vartime::record(vartime::Op::Cmp);
     a.len()
         .cmp(&b.len())
         .then_with(|| a.iter().rev().cmp(b.iter().rev()))
@@ -229,6 +238,8 @@ impl Uint {
     ///
     /// [`Error::TooLong`] past [`WORK_BITS`].
     pub fn add(&self, other: &Self) -> Result<Self> {
+        #[cfg(test)]
+        vartime::record(vartime::Op::Add);
         let (a, b) = if self.limbs.len() >= other.limbs.len() {
             (&self.limbs, &other.limbs)
         } else {
@@ -255,6 +266,8 @@ impl Uint {
     ///
     /// [`Error::Invalid`] if `other > self`.
     pub fn sub(&self, other: &Self) -> Result<Self> {
+        #[cfg(test)]
+        vartime::record(vartime::Op::Sub);
         if self < other {
             return Err(Error::Invalid("subtraction would be negative"));
         }
@@ -269,6 +282,8 @@ impl Uint {
     ///
     /// [`Error::TooLong`] if the product could exceed [`WORK_BITS`].
     pub fn mul(&self, other: &Self) -> Result<Self> {
+        #[cfg(test)]
+        vartime::record(vartime::Op::Mul);
         if self.is_zero() || other.is_zero() {
             return Ok(Self::zero());
         }
@@ -322,6 +337,8 @@ impl Uint {
     /// `self >> n`.
     #[must_use]
     pub fn shr(&self, n: usize) -> Self {
+        #[cfg(test)]
+        vartime::record(vartime::Op::Shr);
         let (limb_shift, bit_shift) = (n / LIMB_BITS, n % LIMB_BITS);
         if limb_shift >= self.limbs.len() {
             return Self::zero();
@@ -347,6 +364,8 @@ impl Uint {
     ///
     /// [`Error::Invalid`] on division by zero.
     pub fn divrem(&self, d: &Self) -> Result<(Self, Self)> {
+        #[cfg(test)]
+        vartime::record(vartime::Op::Divrem);
         if d.is_zero() {
             return Err(Error::Invalid("division by zero"));
         }
@@ -360,10 +379,9 @@ impl Uint {
         Ok((Self::from_limbs(q)?, Self::from_limbs(r)?))
     }
 
-    /// [`Uint::divrem`] one quotient **bit** at a time, `O(bits * limbs)`: what RSA key generation and key import use on
-    /// their secret values (`p`, `q`, `d`). It is **not constant time** (it branches on every quotient bit); it is kept
-    /// there so that the faster [`Uint::divrem`], whose branches and hardware divisions follow the operands in a
-    /// different way, never sees those secrets. It is also the reference the tests hold `divrem` to.
+    /// [`Uint::divrem`] one quotient **bit** at a time: the reference the tests hold `divrem` and the constant-time
+    /// division of `ctlimb` to.
+    #[cfg(test)]
     pub(crate) fn divrem_bit_serial(&self, d: &Self) -> Result<(Self, Self)> {
         if d.is_zero() {
             return Err(Error::Invalid("division by zero"));
@@ -398,11 +416,6 @@ impl Uint {
         self.divrem(m).map(|(_, r)| r)
     }
 
-    /// [`Uint::rem`] over [`Uint::divrem_bit_serial`], for the secret values of RSA key construction.
-    pub(crate) fn rem_bit_serial(&self, m: &Self) -> Result<Self> {
-        self.divrem_bit_serial(m).map(|(_, r)| r)
-    }
-
     /// `self * other mod m`. Variable time.
     ///
     /// # Errors
@@ -410,11 +423,6 @@ impl Uint {
     /// As [`Uint::mul`] and [`Uint::rem`].
     pub fn mod_mul(&self, other: &Self, m: &Self) -> Result<Self> {
         self.mul(other)?.rem(m)
-    }
-
-    /// [`Uint::mod_mul`] over [`Uint::divrem_bit_serial`], for the secret values of RSA key construction.
-    pub(crate) fn mod_mul_bit_serial(&self, other: &Self, m: &Self) -> Result<Self> {
-        self.mul(other)?.rem_bit_serial(m)
     }
 
     /// The inverse of `self` modulo `m` (`m > 1`), by the extended Euclidean algorithm. Variable
@@ -425,15 +433,18 @@ impl Uint {
     ///
     /// [`Error::Invalid`] if `m <= 1` or `self` is not invertible modulo `m`.
     pub fn mod_inverse(&self, m: &Self) -> Result<Self> {
+        #[cfg(test)]
+        vartime::record(vartime::Op::ModInverse);
         self.mod_inverse_by(m, Self::divrem)
     }
 
-    /// [`Uint::mod_inverse`] over [`Uint::divrem_bit_serial`], for the secret values of RSA key construction.
+    /// [`Uint::mod_inverse`] over [`Uint::divrem_bit_serial`]: the reference for the tests.
+    #[cfg(test)]
     pub(crate) fn mod_inverse_bit_serial(&self, m: &Self) -> Result<Self> {
         self.mod_inverse_by(m, Self::divrem_bit_serial)
     }
 
-    /// The extended Euclidean algorithm over the given division.
+    /// The extended Euclidean algorithm over the given division (the tests hand it the bit-serial one).
     fn mod_inverse_by(
         &self,
         m: &Self,
@@ -476,6 +487,8 @@ impl Uint {
     ///
     /// [`Error::Unsupported`] for an even modulus; [`Error::Invalid`] for `m <= 1`.
     pub fn mod_exp(&self, exp: &Self, m: &Self) -> Result<Self> {
+        #[cfg(test)]
+        vartime::record(vartime::Op::ModExp);
         let mont = Mont::new(m)?;
         let k = mont.k;
         // The base may be secret (RSA encryption raises the padded plaintext), so everything derived from it is wiped.
@@ -1126,6 +1139,7 @@ fn ct_select(table: &[u64], digit: u64, out: &mut [u64]) {
 }
 
 /// Is the (dl+1)-limb `r` at least the dl-limb `d`?
+#[cfg(test)]
 fn ge_wide(r: &[u64], d: &[u64]) -> bool {
     let dl = d.len();
     if r[dl] != 0 {
@@ -1650,19 +1664,14 @@ mod division_tests {
     }
 
     #[test]
-    fn the_bit_serial_forms_of_rem_mod_mul_and_mod_inverse_agree_with_the_public_ones() {
+    fn the_inverse_over_the_bit_serial_division_agrees_with_the_public_one() {
         let mut rng = Rng(0x6469_7672_656d_0003);
         for _ in 0..if cfg!(miri) { 5 } else { 2000 } {
             let ml = 1 + rng.below(4);
-            let (a, b, m) = (rng.number(5), rng.number(4), rng.number(ml));
+            let (a, m) = (rng.number(5), rng.number(ml));
             if m.is_zero() {
                 continue;
             }
-            assert_eq!(a.rem(&m).unwrap(), a.rem_bit_serial(&m).unwrap());
-            assert_eq!(
-                a.mod_mul(&b, &m).unwrap(),
-                a.mod_mul_bit_serial(&b, &m).unwrap()
-            );
             assert_eq!(a.mod_inverse(&m).ok(), a.mod_inverse_bit_serial(&m).ok());
         }
     }

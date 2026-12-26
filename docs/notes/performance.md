@@ -732,7 +732,8 @@ pass. See "Ideas not done".
 
 **Changed (after 0.2.0).** `divrem` now divides a limb at a time (Knuth's algorithm D, one pass for a one-limb divisor).
 The secret divisions of RSA key construction keep the bit-serial loop, so this item's concern does not apply to them and
-they are not faster (`secret-flow.md`, "Word-level division"). Release build, Windows, x86-64, a shared and loaded
+they are not faster (`secret-flow.md`, "Word-level division"). Later still, those secret divisions moved to the
+constant-time routines of `bignum::ctlimb` (`secret-flow.md`, "RSA key construction in constant time"). Release build, Windows, x86-64, a shared and loaded
 machine, median of 7 batches of at least 40 ms, random operands of the stated bit widths:
 
 | Operation | Before | After |
@@ -907,8 +908,6 @@ bits); the 2048-bit change is inside the noise and is not claimed. Mutation chec
 
 ## Ideas not done
 
-- A constant-time division and inverse for RSA key generation and import (`crt_key.rs`, `keygen.rs`), which stay on
-  the bit-serial, variable-time loop.
 - Public-path sliding-window `mod_exp`: 5 to 10%, public exponents only.
 - `Mont::new` computes `R mod n` with k*64 masked doublings and a `Vec` allocation per doubling: minor, only
   visible in key import.

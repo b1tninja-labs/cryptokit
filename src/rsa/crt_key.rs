@@ -1,9 +1,10 @@
 //! Private keys from the Chinese-remainder components of RFC 8017 section 3.2, and the recovery of those components from
 //! `(n, e, d)` (NIST SP 800-56B Rev. 2 appendix C.1).
 //!
-//! Importing a key checks its arithmetic with the variable-time [`Uint`] operations, every division being the bit-serial one
-//! and not [`Uint::divrem`]: the checks run once, on a key the caller already holds, and are not part of the private
-//! operation, whose constant-time discipline is in `bignum::crt`. Primality of `p` and `q` is **not** tested here (it costs a
+//! Importing a key checks its arithmetic, and recovers factors, on fixed-width limbs with the constant-time routines of
+//! `bignum::ctlimb`: the values of `d`, `p`, `q`, `dP`, `dQ`, `qInv` reach no variable-time `Uint` division,
+//! inversion, exponentiation or comparison. The widths are those of the integers as given (leading zeros removed), and
+//! the checks end in one verdict. Primality of `p` and `q` is **not** tested here (it costs a
 //! full key generation): a composite "prime"
 //! makes the re-check of the private operation fail (in all but contrived cases), and a failed re-check releases nothing.
 
@@ -12,19 +13,33 @@
 
 use super::{CrtParts, RsaPrivateKey, RsaPublicKey};
 use crate::bignum::Uint;
+use crate::bignum::ctlimb::{self as limbs, Limbs};
 use crate::error::{Error, Result};
 
 const BAD: Error = Error::Invalid("rsa crt components are inconsistent");
 
-/// `gcd(a, b)` by Euclid's algorithm. Variable time: for the key-import checks only.
-fn gcd(a: &Uint, b: &Uint) -> Result<Uint> {
-    let (mut a, mut b) = (a.clone(), b.clone());
-    while !b.is_zero() {
-        let r = a.rem_bit_serial(&b)?;
-        a = b;
-        b = r;
-    }
-    Ok(a)
+/// The squarings factor recovery always makes (or as many as the modulus has bits, if fewer): the power of two in
+/// `d e - 1` exceeds it with a probability of about `2^-63` for a key of random primes, and only then does the count
+/// follow the secret.
+const FIXED_SQUARINGS: usize = 63;
+
+/// `x - 1` for `x >= 1`, at the width of `x`.
+fn minus_one(x: &[u64]) -> Limbs {
+    let mut out = limbs::widen(x, x.len());
+    limbs::sub(&mut out, &[1], u64::MAX);
+    out
+}
+
+/// The mask of `e x = 1 (mod m)` for `m != 0`.
+fn is_inverse(e: &[u64], x: &[u64], m: &[u64]) -> u64 {
+    let (_, r) = limbs::divrem(&limbs::mul(e, x), m);
+    limbs::eq(&r, &[1])
+}
+
+/// The mask of `d mod m = want`.
+fn reduces_to(d: &[u64], m: &[u64], want: &[u64]) -> u64 {
+    let (_, r) = limbs::divrem(d, m);
+    limbs::eq(&r, want)
 }
 
 impl RsaPrivateKey {
@@ -96,7 +111,8 @@ impl RsaPrivateKey {
     /// 2, 3, 4, ... (they need not be secret, and the probability that a value reveals the factors is at least one half
     /// for a random `g`; for a modulus that is not a product of two primes, or an inconsistent `d`, none does).
     ///
-    /// Variable time, on a secret `d`: it is a one-time import step, as the checks of the other constructors are.
+    /// The arithmetic on `d` and the factors is constant time (module documentation). Which `g` reveals a factor, or
+    /// that none does, shows in the time, as does a failure.
     ///
     /// # Errors
     ///
@@ -118,63 +134,72 @@ impl RsaPrivateKey {
             return Ok(self);
         };
         let n = &self.public.n;
-        let one = Uint::one();
-        // m = d e - 1 = 2^t r, with r odd
-        let m = d.mul(&self.public.e)?.sub(&one)?;
-        if m.is_zero() {
+        let width = n.limbs().len();
+        // m = d e - 1 = 2^t r, with r odd (and zero only for `d = e = 1`)
+        let mut m = limbs::mul(d.limbs(), self.public.e.limbs());
+        let product_is_zero = limbs::is_zero(&m);
+        limbs::sub(&mut m, &[1], u64::MAX);
+        if (product_is_zero | limbs::is_zero(&m)) != 0 {
             return Err(BAD);
         }
-        let mut t = 0usize;
-        while !m.bit(t) {
-            t += 1;
-        }
-        let r = m.shr(t);
-        let n_minus_1 = n.sub(&one)?;
+        let bits = 64 * m.len();
+        let t = limbs::trailing_zeros(&m);
+        limbs::shr(&mut m, t, bits);
+        let r = m;
+        // public but for a probability of about 2^-63
+        let fixed = FIXED_SQUARINGS.min(n.bits());
+        let count = if t > fixed as u64 {
+            usize::try_from(t).unwrap_or(bits)
+        } else {
+            fixed
+        };
+        let one = limbs::small(1, width);
         for g in 2u64..102 {
-            let mut y = Uint::from_u64(g).mod_exp(&r, n)?;
-            if y.is_one() || y == n_minus_1 {
+            // `g` and `n` are public; `g >= n` only for a modulus of a few bits
+            let (_, base) = limbs::divrem(&[g], n.limbs());
+            let Some(walk) = Uint::square_root_walk(&base, &r, bits, t, count, n)? else {
                 continue;
-            }
-            let mut found = false;
-            let mut root_of_minus_one = false;
-            for _ in 0..t {
-                let x = y.mod_mul_bit_serial(&y, n)?;
-                if x.is_one() {
-                    found = true;
-                    break;
-                }
-                if x == n_minus_1 {
-                    root_of_minus_one = true;
-                    break;
-                }
-                y = x;
-            }
-            if !found {
+            };
+            if walk.found == 0 {
                 // `g^m` is not 1 and `g` is a unit: no `d` with `d e = 1` modulo the order of the group gives that (every
                 // key that this function can return does), so the next 99 values of `g` cannot succeed either. Stopping
                 // here is what bounds the cost of a hostile `(n, e, d)` to one exponentiation instead of a hundred.
-                if !root_of_minus_one && gcd(&Uint::from_u64(g), n)?.is_one() {
+                let unit = limbs::eq(&limbs::gcd(&[g], n.limbs()), &[1]);
+                if (!walk.minus_one & unit) != 0 {
                     break;
                 }
                 continue;
             }
-            let p = gcd(&y.sub(&one)?, n)?;
-            if p.is_one() {
+            let p = limbs::gcd(&minus_one(&walk.root), n.limbs());
+            if limbs::eq(&p, &one) != 0 {
                 continue;
             }
-            let (q, _) = n.divrem_bit_serial(&p)?;
-            let (p, q) = if p >= q { (p, q) } else { (q, p) };
+            let (q, _) = limbs::divrem(n.limbs(), &p);
+            let mut larger = p;
+            let mut smaller = limbs::widen(&q, width);
+            let swap = limbs::lt(&larger, &smaller);
+            limbs::cswap(&mut larger, &mut smaller, swap);
+            let (p, q) = (Uint::from_fixed(&larger)?, Uint::from_fixed(&smaller)?);
             return Self::from_derived(self.public.e.clone(), n, d, p, q);
         }
         Err(Error::Invalid("prime factors not found"))
     }
 
-    /// The components of `d` modulo the two primes, and the coefficient, then the key.
+    /// The components of `d` modulo the two primes, and the coefficient, then the key. `p` and `q` are odd (they divide
+    /// an odd `n`).
     fn from_derived(e: Uint, n: &Uint, d: &Uint, p: Uint, q: Uint) -> Result<Self> {
-        let one = Uint::one();
-        let dp = d.rem_bit_serial(&p.sub(&one)?)?;
-        let dq = d.rem_bit_serial(&q.sub(&one)?)?;
-        let qinv = q.rem_bit_serial(&p)?.mod_inverse_bit_serial(&p)?;
+        if p.bits() < 2 {
+            return Err(Error::Invalid("modulus must exceed one"));
+        }
+        let (_, dp) = limbs::divrem(d.limbs(), &minus_one(p.limbs()));
+        let (_, dq) = limbs::divrem(d.limbs(), &minus_one(q.limbs()));
+        let (_, q_mod_p) = limbs::divrem(q.limbs(), p.limbs());
+        let (qinv, invertible) = limbs::inverse_odd(&q_mod_p, p.limbs());
+        if invertible == 0 {
+            return Err(Error::Invalid("value is not invertible"));
+        }
+        let (dp, dq) = (Uint::from_fixed(&dp)?, Uint::from_fixed(&dq)?);
+        let qinv = Uint::from_fixed(&qinv)?;
         let key = Self::from_parts(e, CrtParts { p, q, dp, dq, qinv }, Some(d.clone()))?;
         if key.public.n != *n {
             return Err(BAD);
@@ -184,32 +209,29 @@ impl RsaPrivateKey {
 
     /// The checks of the module documentation, then the key.
     pub(super) fn from_parts(e: Uint, parts: CrtParts, d: Option<Uint>) -> Result<Self> {
-        let one = Uint::one();
         let CrtParts { p, q, dp, dq, qinv } = &parts;
-        if !p.is_odd() || !q.is_odd() || p.bits() < 2 || q.bits() < 2 || p == q {
+        if !p.is_odd() || !q.is_odd() || p.bits() < 2 || q.bits() < 2 {
             return Err(BAD);
         }
-        let p1 = p.sub(&one)?;
-        let q1 = q.sub(&one)?;
+        let (p, q, dp, dq, qinv) = (p.limbs(), q.limbs(), dp.limbs(), dq.limbs(), qinv.limbs());
+        let p1 = minus_one(p);
+        let q1 = minus_one(q);
+        // every check is made and there is one verdict
+        let mut ok = !limbs::eq(p, q);
         // `d e = 1` modulo `p - 1` and `q - 1`
-        if !e.mod_mul_bit_serial(dp, &p1)?.is_one() && p1 != one {
-            return Err(BAD);
-        }
-        if !e.mod_mul_bit_serial(dq, &q1)?.is_one() && q1 != one {
-            return Err(BAD);
-        }
-        if dp >= p || dq >= q || dp.is_zero() || dq.is_zero() {
-            return Err(BAD);
-        }
-        if qinv >= p || !q.mod_mul_bit_serial(qinv, p)?.is_one() {
-            return Err(BAD);
-        }
+        ok &= is_inverse(e.limbs(), dp, &p1) & is_inverse(e.limbs(), dq, &q1);
+        ok &= limbs::lt(dp, p) & limbs::lt(dq, q) & !limbs::is_zero(dp) & !limbs::is_zero(dq);
+        ok &= limbs::lt(qinv, p) & is_inverse(q, qinv, p);
         if let Some(d) = &d {
-            if d.rem_bit_serial(&p1)? != *dp || d.rem_bit_serial(&q1)? != *dq || !d.is_odd() {
-                return Err(BAD);
-            }
+            ok &= reduces_to(d.limbs(), &p1, dp) & reduces_to(d.limbs(), &q1, dq);
+            ok &= limbs::mask(u64::from(d.is_odd()));
         }
-        let public = RsaPublicKey::new(p.mul(q)?, e)?;
+        if ok == 0 {
+            return Err(BAD);
+        }
+        // the modulus is public
+        let n = Uint::from_fixed(&limbs::mul(p, q))?;
+        let public = RsaPublicKey::new(n, e)?;
         Ok(Self {
             public,
             d,
@@ -221,5 +243,85 @@ impl RsaPrivateKey {
     #[must_use]
     pub const fn has_crt(&self) -> bool {
         self.crt.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mont::trace;
+    use crate::random::{Random, RandomError};
+
+    /// `SplitMix64`: a deterministic test source, not a CSPRNG.
+    struct Mix(u64);
+    impl Random for Mix {
+        fn fill(&mut self, out: &mut [u8]) -> core::result::Result<(), RandomError> {
+            for b in out {
+                self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                let mut z = self.0;
+                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                *b = (z ^ (z >> 31)).to_le_bytes()[0];
+            }
+            Ok(())
+        }
+    }
+
+    fn keys() -> alloc::vec::Vec<RsaPrivateKey> {
+        (20..24)
+            .map(|s| RsaPrivateKey::generate(384, &[1, 0, 1], &mut Mix(s)).unwrap())
+            .collect()
+    }
+
+    /// The import checks do the same for every key of one size, and for every way a key can be wrong: each check is
+    /// made whatever the others said.
+    #[test]
+    #[cfg_attr(miri, ignore = "generates RSA keys: too slow under Miri")]
+    fn the_import_checks_perform_the_same_operations_for_every_key() {
+        let keys = keys();
+        let check = |parts: CrtParts, d: Uint| {
+            let e = Uint::from_u64(65537);
+            let (t, r) = trace::of(|| RsaPrivateKey::from_parts(e, parts, Some(d)));
+            (t, r.is_ok())
+        };
+        let parts = |k: &RsaPrivateKey| (k.crt.clone().unwrap(), k.d.clone().unwrap());
+        let mut reference = None;
+        for k in &keys {
+            let (c, d) = parts(k);
+            let (t, ok) = check(c, d);
+            assert!(ok);
+            assert_eq!(*reference.get_or_insert(t), t);
+        }
+        let two = Uint::from_u64(2);
+        let mut reference = None;
+        for wrong in 0..5 {
+            let (mut c, mut d) = parts(&keys[0]);
+            match wrong {
+                0 => c.dp = c.dp.add(&two).unwrap(),
+                1 => c.dq = c.dq.sub(&two).unwrap(),
+                2 => c.qinv = c.qinv.add(&Uint::one()).unwrap(),
+                3 => d = d.add(&two).unwrap(),
+                _ => c.q = c.p.clone(),
+            }
+            let (t, ok) = check(c, d);
+            assert!(!ok, "{wrong}");
+            assert_eq!(*reference.get_or_insert(t), t, "{wrong}");
+        }
+    }
+
+    /// The components derived from recovered factors. (Which `g` recovers them is allowed to show.)
+    #[test]
+    #[cfg_attr(miri, ignore = "generates RSA keys: too slow under Miri")]
+    fn deriving_the_components_performs_the_same_operations_for_every_key() {
+        let mut reference = None;
+        for k in &keys() {
+            let c = k.crt.clone().unwrap();
+            let d = k.d.clone().unwrap();
+            let (t, r) = trace::of(|| {
+                RsaPrivateKey::from_derived(k.public.e.clone(), &k.public.n, &d, c.p, c.q)
+            });
+            assert!(r.is_ok());
+            assert_eq!(*reference.get_or_insert(t), t);
+        }
     }
 }

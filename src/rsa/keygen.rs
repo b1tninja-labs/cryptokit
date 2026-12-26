@@ -15,17 +15,22 @@
 //!
 //! # Timing
 //!
-//! The Miller-Rabin exponentiations use the fixed-window ladder of [`crate::bignum`] with the Montgomery setup masked
-//! for a secret modulus; the trial division, the `gcd` against `e`, the inversions that give `d`, `dP`, `dQ` and the
-//! comparison steps are **variable time** on the secret primes. Key generation runs once per key and the
-//! observable (the number of candidates drawn) depends on the random stream; what these steps could leak
-//! to a timing observer of the generating machine is not analysed here, and `docs/notes/secret-flow.md` lists it as a
-//! known limit rather than a finding.
+//! The secret values (`p`, `q`, `d`, `dP`, `dQ`, `qInv`) are worked on as fixed-width limb buffers whose widths follow
+//! from the public sizes, by the constant-time routines of `bignum::ctlimb`: trial division with a multiply-based
+//! reduction by every small prime, binary gcd, the `|p - q|` check and the ordering with masks, shift-and-subtract
+//! division, and Miller-Rabin with a fixed exponent width and a fixed number of masked squarings. No variable-time
+//! `Uint` division, inversion, exponentiation or comparison sees them.
+//!
+//! What still depends on the random stream and on secrets: the number of candidates and of redrawn Miller-Rabin bases,
+//! which candidates are rejected and at which test (branched on once each: a rejected value is thrown away), and the
+//! leading zero limbs of a result when it becomes a `Uint`. `docs/notes/secret-flow.md` has the whole list. This is
+//! a property of the source, not of the generated code.
 
 // RSA and Miller-Rabin notation: `w`, `a`, `m`, `b`, `e`, `p`, `q`, `d` are the names of the standards.
 #![allow(clippy::many_single_char_names)]
 
 use super::{CrtParts, Policy, RsaPrivateKey};
+use crate::bignum::ctlimb::{self as limbs, Limbs, MillerRabin};
 use crate::bignum::{MAX_BITS, Uint};
 use crate::ct::Secret;
 use crate::error::Error;
@@ -81,20 +86,62 @@ fn small_primes() -> Vec<u32> {
     out
 }
 
-/// `c mod sp` for a big-endian `c`: the remainder octet by octet, taken 32 bits at a time (the leading `len % 4` octets
-/// first), which is the same number with a quarter of the divisions. It does what the octet loop did: the same early exit
-/// is the caller's, and no table is indexed by `c`.
+/// `x mod sp` for `x < 2^32 sp` by a multiplication with `m = floor((2^64 - 1) / sp)` and one masked correction: no
+/// division of the secret `x`, whose latency a hardware divider lets follow the operands.
+fn reduce_small(x: u64, sp: u64, m: u64) -> u64 {
+    // `x < 2^64`, so the estimate is the quotient or one less; the high half of a product fits a `u64`
+    let q = u64::try_from((u128::from(x) * u128::from(m)) >> 64).unwrap_or(0);
+    let r = x - q * sp;
+    let (less, borrow) = r.overflowing_sub(sp);
+    let keep = limbs::mask(u64::from(borrow));
+    (r & keep) | (less & !keep)
+}
+
+/// `c mod sp` for a big-endian `c` and an `sp >= 2`: 32 bits at a time (the leading `len % 4` octets first). The work
+/// depends on the length of `c` and not on its value.
 fn rem_be(c: &[u8], sp: u32) -> u32 {
+    #[cfg(test)]
+    crate::mont::trace::event(30);
     let sp = u64::from(sp);
+    let m = u64::MAX / sp;
     let head = c.len() % 4;
     let r = c[..head]
         .iter()
-        .fold(0u64, |r, &b| (r * 256 + u64::from(b)) % sp);
+        .fold(0u64, |r, &b| reduce_small(r * 256 + u64::from(b), sp, m));
     let r = c[head..].chunks_exact(4).fold(r, |r, w| {
         let word = u64::from(u32::from_be_bytes([w[0], w[1], w[2], w[3]]));
-        ((r << 32) | word) % sp
+        reduce_small((r << 32) | word, sp, m)
     });
     u32::try_from(r).unwrap_or(0)
+}
+
+/// Appendix B.7: the mask of "the candidate `c` (`p` as limbs) has a factor among `small` that is not itself". Every prime
+/// is tried, whatever the earlier ones gave.
+fn has_small_factor(c: &[u8], p: &[u64], small: &[u32]) -> u64 {
+    small.iter().fold(0, |found, &sp| {
+        let r = u64::from(rem_be(c, sp));
+        found | (limbs::is_zero(&[r]) & !limbs::eq(p, &[u64::from(sp)]))
+    })
+}
+
+/// The mask of `gcd(p - 1, e) == 1` for an odd `p` and a public `e`: `p - 1` is first reduced modulo `e`, so the gcd
+/// has the width of `e`.
+fn coprime_to_e(p: &[u64], e: &Uint) -> u64 {
+    let mut p1 = limbs::widen(p, p.len());
+    p1[0] &= !1;
+    let (_, r) = limbs::divrem(&p1, e.limbs());
+    limbs::eq(&limbs::gcd(&r, e.limbs()), &[1])
+}
+
+/// The mask of `|p - q| > bound`.
+fn far_apart(p: &[u64], q: &[u64], bound: &[u64]) -> u64 {
+    let len = p.len().max(q.len());
+    let mut diff = limbs::widen(p, len);
+    let borrow = limbs::sub(&mut diff, q, u64::MAX);
+    let mut other = limbs::widen(q, len);
+    limbs::sub(&mut other, p, u64::MAX);
+    limbs::select(&mut diff, &other, limbs::mask(borrow));
+    limbs::lt(bound, &diff)
 }
 
 /// The Miller-Rabin rounds for a prime of `bits` bits: the larger column of Table B.1 of FIPS 186-5 (4 from 1536 bits,
@@ -121,23 +168,16 @@ fn random_bits(rng: &mut dyn Random, bits: usize) -> Result<Secret<Vec<u8>>, Rsa
     Ok(buf)
 }
 
-/// Appendix B.3.1: `rounds` iterations of Miller-Rabin on the odd `w` with random bases from `rng`.
+/// Appendix B.3.1: `rounds` iterations of Miller-Rabin on the odd `w >= 3` with random bases from `rng`.
 fn miller_rabin(w: &Uint, rounds: usize, rng: &mut dyn Random) -> Result<bool, RsaKeyGenError> {
-    let one = Uint::one();
-    let w_minus_1 = w.sub(&one)?;
-    let mut a = 0usize;
-    while !w_minus_1.bit(a) {
-        a += 1;
-    }
-    let m = w_minus_1.shr(a);
-    let two = Uint::from_u64(2);
+    let test = MillerRabin::new(w)?;
     for _ in 0..rounds {
         // 4.1, 4.2: a base `b` with 1 < b < w - 1, redrawn when out of range
         let mut tries = 0usize;
         let b = loop {
             let octets = random_bits(rng, w.bits())?;
-            let b = Uint::from_be_bytes(&octets)?;
-            if b > one && b < w_minus_1 {
+            let (b, in_range) = test.base(&octets);
+            if in_range != 0 {
                 break b;
             }
             tries += 1;
@@ -145,22 +185,7 @@ fn miller_rabin(w: &Uint, rounds: usize, rng: &mut dyn Random) -> Result<bool, R
                 return Err(RsaKeyGenError::Exhausted);
             }
         };
-        let mut z = b.mod_exp_secret(&m, w)?;
-        if z.is_one() || z == w_minus_1 {
-            continue;
-        }
-        let mut witness = true;
-        for _ in 1..a {
-            z = z.mod_exp_secret(&two, w)?;
-            if z == w_minus_1 {
-                witness = false;
-                break;
-            }
-            if z.is_one() {
-                break;
-            }
-        }
-        if witness {
+        if !test.passes(&b) {
             return Ok(false);
         }
     }
@@ -168,19 +193,54 @@ fn miller_rabin(w: &Uint, rounds: usize, rng: &mut dyn Random) -> Result<bool, R
 }
 
 /// FIPS 186-5 appendix A.1.1 step 3.(a): `d` is above `2^(nlen / 2)`.
-fn d_is_large_enough(d: &Uint, bits: usize) -> Result<bool, Error> {
-    Ok(*d > Uint::one().shl(bits / 2)?)
+fn d_is_large_enough(d: &[u64], bits: usize) -> Result<bool, Error> {
+    Ok(limbs::lt(Uint::one().shl(bits / 2)?.limbs(), d) != 0)
 }
 
-/// `gcd(a, b)`, variable time.
-fn gcd(a: &Uint, b: &Uint) -> Result<Uint, Error> {
-    let (mut a, mut b) = (a.clone(), b.clone());
-    while !b.is_zero() {
-        let r = a.rem_bit_serial(&b)?;
-        a = b;
-        b = r;
+/// The private exponent and the reduced exponents.
+struct Exponents {
+    d: Limbs,
+    dp: Limbs,
+    dq: Limbs,
+}
+
+/// `d = e^-1 mod lcm(p - 1, q - 1)`, `dP = d mod (p - 1)`, `dQ = d mod (q - 1)` for odd `p`, `q` and `e`, on fixed
+/// widths.
+///
+/// The modulus `lambda` of the inverse is even, so `e` is not inverted modulo it directly: with `t = lambda^-1 mod e`
+/// (an odd, public modulus) and `k = e - t`, `1 + k lambda` is a multiple of `e`, and `d = (1 + k lambda) / e` is below
+/// `lambda` with `d e = 1 (mod lambda)`.
+fn exponents(e: &Uint, p: &[u64], q: &[u64]) -> Result<Exponents, Error> {
+    let len = p.len().max(q.len());
+    let (mut p1, mut q1) = (limbs::widen(p, len), limbs::widen(q, len));
+    p1[0] &= !1;
+    q1[0] &= !1;
+    let g = limbs::gcd(&p1, &q1);
+    let (lambda, _) = limbs::divrem(&limbs::mul(&p1, &q1), &g);
+    let e = e.limbs();
+    let (_, residue) = limbs::divrem(&lambda, e);
+    let (t, invertible) = limbs::inverse_odd(&residue, e);
+    if invertible == 0 {
+        return Err(Error::Invalid("value is not invertible"));
     }
-    Ok(a)
+    let mut k = limbs::widen(e, e.len());
+    limbs::sub(&mut k, &t, u64::MAX);
+    let mut top = limbs::mul(&k, &lambda);
+    // `k lambda < e lambda`, so the carry stays inside the product's width
+    limbs::add(&mut top, &[1], u64::MAX);
+    let (d, _) = limbs::divrem(&top, e);
+    // `d < lambda`: the higher limbs are zero
+    let d = limbs::widen(&d, lambda.len());
+    let (_, dp) = limbs::divrem(&d, &p1);
+    let (_, dq) = limbs::divrem(&d, &q1);
+    Ok(Exponents { d, dp, dq })
+}
+
+/// `q^-1 mod p` for a prime `p > q`: Fermat's inverse `q^(p - 2)` with the fixed-window ladder.
+fn coefficient(q: &[u64], p: &Uint) -> Result<Limbs, Error> {
+    let mut exp = limbs::widen(p.limbs(), p.limbs().len());
+    limbs::sub(&mut exp, &[2], u64::MAX);
+    Uint::pow_fixed(q, &exp, p.bits(), p)
 }
 
 /// Appendix A.1.3 steps 4.2 to 4.7 (and 5.2 to 5.8 with `other`): a random probable prime of `bits` bits, `gcd(p - 1,
@@ -194,8 +254,13 @@ fn random_prime(
     other: Option<&Uint>,
     small: &[u32],
 ) -> Result<Uint, RsaKeyGenError> {
-    let one = Uint::one();
     let rounds = mr_rounds(bits);
+    // public: `2^(nlen / 2 - 100)`, or zero for a size under 202 bits
+    let bound = if nlen / 2 > 100 {
+        Uint::one().shl(nlen / 2 - 100)?
+    } else {
+        Uint::zero()
+    };
     for _ in 0..limit {
         let mut c = random_bits(rng, bits)?;
         // the two most significant bits set, the least significant bit set
@@ -209,30 +274,16 @@ fn random_prime(
         let last = c.len() - 1;
         c[last] |= 1;
         let p = Uint::from_be_bytes(&c)?;
+        // each of the three verdicts is branched on once: a candidate that fails one is thrown away
         if let Some(q) = other {
-            let bound = if nlen / 2 > 100 {
-                Uint::one().shl(nlen / 2 - 100)?
-            } else {
-                Uint::zero()
-            };
-            let diff = if p >= *q { p.sub(q)? } else { q.sub(&p)? };
-            if diff <= bound {
+            if far_apart(p.limbs(), q.limbs(), bound.limbs()) == 0 {
                 continue;
             }
         }
-        // trial division: a remainder of zero is a factor, unless the candidate is that small prime
-        let mut composite = false;
-        for &sp in small {
-            let r = rem_be(&c, sp);
-            if r == 0 && p != Uint::from_u64(u64::from(sp)) {
-                composite = true;
-                break;
-            }
-        }
-        if composite {
+        if has_small_factor(&c, p.limbs(), small) != 0 {
             continue;
         }
-        if !gcd(&p.sub(&one)?, e)?.is_one() {
+        if coprime_to_e(p.limbs(), e) == 0 {
             continue;
         }
         if miller_rabin(&p, rounds, rng)? {
@@ -304,25 +355,27 @@ impl RsaPrivateKey {
         }
         let (pb, qb) = (bits.div_ceil(2), bits / 2);
         let small = small_primes();
-        let one = Uint::one();
         // a key that fails the `d` bound is regenerated; the bound only fails for sizes where it can
         for _ in 0..16 {
             let p = random_prime(rng, pb, e, bits, (5 * bits).max(1000), None, &small)?;
             let q = random_prime(rng, qb, e, bits, (10 * bits).max(2000), Some(&p), &small)?;
-            let (p, q) = if p >= q { (p, q) } else { (q, p) };
-            let p1 = p.sub(&one)?;
-            let q1 = q.sub(&one)?;
-            let g = gcd(&p1, &q1)?;
-            let (lambda, _) = p1.mul(&q1)?.divrem_bit_serial(&g)?;
-            let d = e.mod_inverse_bit_serial(&lambda)?;
+            // the larger first, by a masked exchange
+            let len = p.limbs().len();
+            let mut larger = limbs::widen(p.limbs(), len);
+            let mut smaller = limbs::widen(q.limbs(), len);
+            let swap = limbs::lt(&larger, &smaller);
+            limbs::cswap(&mut larger, &mut smaller, swap);
+            // where the widths differ by a limb, the order is that of the widths and the trimmed limb is the zero one
+            let (p, q) = (Uint::from_fixed(&larger)?, Uint::from_fixed(&smaller)?);
+            let Exponents { d, dp, dq } = exponents(e, p.limbs(), q.limbs())?;
             // FIPS 186-5 A.1.1 3.(a): d above 2^(nlen/2)
             if !d_is_large_enough(&d, bits)? {
                 continue;
             }
-            let dp = d.rem_bit_serial(&p1)?;
-            let dq = d.rem_bit_serial(&q1)?;
-            // `q < p`, so `q` is reduced: Fermat's inverse with the fixed-width ladder
-            let qinv = q.mod_exp_secret(&p.sub(&Uint::from_u64(2))?, &p)?;
+            // `q < p`, so `q` is reduced
+            let qinv = Uint::from_fixed(&coefficient(q.limbs(), &p)?)?;
+            let (dp, dq) = (Uint::from_fixed(&dp)?, Uint::from_fixed(&dq)?);
+            let d = Uint::from_fixed(&d)?;
             let key = Self::from_parts(e.clone(), CrtParts { p, q, dp, dq, qinv }, Some(d))?;
             // pair-wise consistency: a private operation on a probe, undone with the public key
             let consistent = key.check_pair().unwrap_or(false);
@@ -342,7 +395,18 @@ mod tests {
     use super::*;
     use crate::random::RandomError;
 
-    /// The word-at-a-time remainder is the octet-at-a-time one, for every length mod 4 and the primes of the sieve.
+    /// The variable-time Euclid the binary gcd replaced, as the reference of the tests.
+    fn gcd(a: &Uint, b: &Uint) -> Result<Uint, Error> {
+        let (mut a, mut b) = (a.clone(), b.clone());
+        while !b.is_zero() {
+            let r = a.divrem_bit_serial(&b)?.1;
+            a = b;
+            b = r;
+        }
+        Ok(a)
+    }
+
+    /// The multiply-based remainder is the octet-at-a-time one, for every length mod 4 and the primes of the sieve.
     #[test]
     fn rem_be_matches_the_octet_loop() {
         let mut rng = Mix(7);
@@ -350,6 +414,9 @@ mod tests {
         for len in 1..40usize {
             let mut c = vec![0u8; len];
             rng.fill(&mut c).unwrap();
+            if len % 3 == 0 {
+                c.fill(0xff);
+            }
             for &sp in &primes {
                 let want = c.iter().fold(0u32, |r, &b| (r * 256 + u32::from(b)) % sp);
                 assert_eq!(rem_be(&c, sp), want, "len {len} sp {sp}");
@@ -464,14 +531,15 @@ mod tests {
 
     #[test]
     fn d_must_exceed_two_to_the_half_size() {
+        let large = |d: &Uint, bits| d_is_large_enough(d.limbs(), bits).unwrap();
         let bound = Uint::one().shl(8).unwrap();
-        assert!(!d_is_large_enough(&bound, 16).unwrap());
-        assert!(!d_is_large_enough(&bound.sub(&Uint::one()).unwrap(), 16).unwrap());
-        assert!(d_is_large_enough(&bound.add(&Uint::one()).unwrap(), 16).unwrap());
+        assert!(!large(&bound, 16));
+        assert!(!large(&bound.sub(&Uint::one()).unwrap(), 16));
+        assert!(large(&bound.add(&Uint::one()).unwrap(), 16));
         let big = Uint::one().shl(1024).unwrap();
-        assert!(!d_is_large_enough(&big, 2048).unwrap());
-        assert!(d_is_large_enough(&big.add(&Uint::one()).unwrap(), 2048).unwrap());
-        assert!(!d_is_large_enough(&Uint::from_u64(3), 2048).unwrap());
+        assert!(!large(&big, 2048));
+        assert!(large(&big.add(&Uint::one()).unwrap(), 2048));
+        assert!(!large(&Uint::from_u64(3), 2048));
     }
 
     /// A second prime within `2^(nlen / 2 - 100)` of the first is refused (A.1.3 step 5.4), even though it is a
@@ -530,5 +598,215 @@ mod tests {
             ),
             (16, 16, 5, 5, 4, 4)
         );
+    }
+
+    /// Key generation and import hand no secret to a variable-time `Uint` operation. The only `mod_exp` (and with it
+    /// `divrem`) of a generation is the public operation of the pair-wise check, imports have none, and the tally of
+    /// every counted operation is the same for keys that took very different numbers of candidates.
+    #[test]
+    #[cfg_attr(miri, ignore = "generates RSA keys: too slow under Miri")]
+    fn generation_and_import_run_no_variable_time_operation_on_a_secret() {
+        use crate::bignum::vartime::{self, Op};
+        // the control: the tally sees the operations
+        let (seen, _) = vartime::of(|| {
+            let m = Uint::from_u64(1009);
+            let a = Uint::from_u64(5000).add(&m).unwrap();
+            let _ = a.sub(&m).unwrap().mul(&m).unwrap().shr(1);
+            let _ = Uint::from_u64(3).mod_exp(&a, &m).unwrap();
+            let _ = Uint::from_u64(3).mod_inverse(&m).unwrap();
+            a > m
+        });
+        for op in [
+            Op::Divrem,
+            Op::ModInverse,
+            Op::ModExp,
+            Op::Cmp,
+            Op::Add,
+            Op::Sub,
+            Op::Mul,
+            Op::Shr,
+        ] {
+            assert!(
+                seen[op as usize] > 0,
+                "operation {} is not counted",
+                op as usize
+            );
+        }
+
+        let mut tallies = Vec::new();
+        let mut candidates = Vec::new();
+        for seed in 1..6 {
+            let mut rng = Counting(Mix(seed), 0);
+            let (t, key) =
+                vartime::of(|| RsaPrivateKey::generate(384, &[1, 0, 1], &mut rng).unwrap());
+            assert_eq!(
+                t[Op::ModExp as usize],
+                1,
+                "the public half of the pair check"
+            );
+            assert_eq!(t[Op::Divrem as usize], 1, "that exponentiation's base");
+            assert_eq!(t[Op::ModInverse as usize], 0);
+            tallies.push(t);
+            candidates.push(rng.1);
+
+            let c = key.crt.as_ref().unwrap();
+            let [n, e, d] =
+                [&key.public.n, &key.public.e, key.d.as_ref().unwrap()].map(Uint::to_be_bytes);
+            let [p, q, dp, dq, qi] = [&c.p, &c.q, &c.dp, &c.dq, &c.qinv].map(Uint::to_be_bytes);
+            let (crt, _) = vartime::of(|| {
+                RsaPrivateKey::from_crt_be_bytes(&e, &p, &q, &dp, &dq, &qi).unwrap()
+            });
+            let (full, _) = vartime::of(|| {
+                RsaPrivateKey::from_components_be_bytes(&n, &e, &d, &p, &q, &dp, &dq, &qi).unwrap()
+            });
+            let (recovered, _) =
+                vartime::of(|| RsaPrivateKey::from_be_bytes_with_factors(&n, &e, &d).unwrap());
+            for (what, t) in [("crt", crt), ("components", full), ("factors", recovered)] {
+                for op in [
+                    Op::Divrem,
+                    Op::ModInverse,
+                    Op::ModExp,
+                    Op::Add,
+                    Op::Sub,
+                    Op::Shr,
+                ] {
+                    assert_eq!(t[op as usize], 0, "{what}: operation {}", op as usize);
+                }
+                assert_eq!(t[Op::Mul as usize], 0, "{what}");
+            }
+        }
+        candidates.dedup();
+        assert!(
+            candidates.len() > 1,
+            "the seeds must differ in work: {candidates:?}"
+        );
+        for t in &tallies {
+            assert_eq!(t, &tallies[0]);
+        }
+    }
+
+    /// `Mix` that counts its fills: a measure of the number of candidates and bases.
+    struct Counting(Mix, usize);
+    impl Random for Counting {
+        fn fill(&mut self, out: &mut [u8]) -> core::result::Result<(), RandomError> {
+            self.1 += 1;
+            self.0.fill(out)
+        }
+    }
+
+    #[test]
+    fn small_reduction_matches_the_remainder_at_the_edges() {
+        for sp in (2u64..2000).chain([65521, u64::from(u32::MAX)]) {
+            let m = u64::MAX / sp;
+            let top = ((sp - 1) << 32) | u64::from(u32::MAX);
+            for x in [
+                0,
+                1,
+                sp - 1,
+                sp,
+                sp + 1,
+                2 * sp - 1,
+                top,
+                top - 1,
+                top / sp * sp,
+            ] {
+                assert_eq!(reduce_small(x, sp, m), x % sp, "{x} mod {sp}");
+            }
+        }
+    }
+
+    /// Trial division, `gcd(p - 1, e)`, `|p - q|` and the derivation of `d`, `dP`, `dQ` do the same for every candidate
+    /// and pair of primes of one size, whatever factors they have.
+    #[test]
+    #[cfg_attr(miri, ignore = "generates RSA keys: too slow under Miri")]
+    fn the_candidate_tests_and_the_exponents_perform_the_same_operations_for_every_secret() {
+        use crate::mont::trace;
+        let small = small_primes();
+        let e = Uint::from_u64(65537);
+        let primes: Vec<Uint> = (0..8)
+            .map(|seed| random_prime(&mut Mix(seed), 192, &e, 384, 5000, None, &small).unwrap())
+            .collect();
+        // odd candidates of 192 bits: a factor 3, a factor 1999 only, no small factor (a prime), all ones
+        let top = Uint::one().shl(191).unwrap();
+        let multiple = |sp: u64| {
+            let mut c = top.add(&Uint::one()).unwrap();
+            while !c.rem(&Uint::from_u64(sp)).unwrap().is_zero() {
+                c = c.add(&Uint::from_u64(2)).unwrap();
+            }
+            c
+        };
+        let ones = Uint::one().shl(192).unwrap().sub(&Uint::one()).unwrap();
+        let candidates = [multiple(3), multiple(1999), primes[0].clone(), ones];
+        let test = |c: &Uint| {
+            let octets = c.to_be_bytes();
+            trace::of(|| {
+                let _ = has_small_factor(&octets, c.limbs(), &small);
+                let _ = coprime_to_e(c.limbs(), &e);
+                let _ = far_apart(c.limbs(), primes[1].limbs(), top.limbs());
+            })
+            .0
+        };
+        let reference = test(&candidates[0]);
+        assert!(reference.0 > 303, "every prime is tried: {reference:?}");
+        for c in &candidates {
+            assert_eq!(test(c), reference, "{c:?}");
+        }
+
+        let derive = |p: &Uint, q: &Uint| {
+            trace::of(|| {
+                let x = exponents(&e, p.limbs(), q.limbs()).unwrap();
+                let _ = d_is_large_enough(&x.d, 384).unwrap();
+                let _ = coefficient(q.limbs(), p).unwrap();
+            })
+            .0
+        };
+        let mut reference = None;
+        for pair in primes.chunks(2) {
+            let (p, q) = if pair[0] > pair[1] {
+                (&pair[0], &pair[1])
+            } else {
+                (&pair[1], &pair[0])
+            };
+            let t = derive(p, q);
+            assert_eq!(*reference.get_or_insert(t), t, "{p:?} {q:?}");
+        }
+    }
+
+    /// `exponents` is the definition computed with the variable-time operations, for public exponents from 3 to wider
+    /// than the primes, and it refuses one that shares a factor with `lambda`.
+    #[test]
+    #[cfg_attr(miri, ignore = "generates RSA keys: too slow under Miri")]
+    fn the_exponents_match_the_definition() {
+        let small = small_primes();
+        let wide = Uint::one()
+            .shl(200)
+            .unwrap()
+            .add(&Uint::from_u64(0x1235))
+            .unwrap();
+        let es = [3u64, 5, 17, 65537, 0xffff_ffff_ffff_ffc5].map(Uint::from_u64);
+        let mut found = 0;
+        for (bits, seed) in [(8, 1), (16, 2), (64, 3), (65, 4), (128, 5), (192, 6)] {
+            let three = Uint::from_u64(3);
+            let mut rng = Mix(seed);
+            let p = random_prime(&mut rng, bits, &three, 2 * bits, 5000, None, &small).unwrap();
+            let q = random_prime(&mut rng, bits - 1, &three, 2 * bits, 5000, None, &small).unwrap();
+            let p1 = p.sub(&Uint::one()).unwrap();
+            let q1 = q.sub(&Uint::one()).unwrap();
+            let g = gcd(&p1, &q1).unwrap();
+            let lambda = p1.mul(&q1).unwrap().divrem(&g).unwrap().0;
+            for e in es.iter().chain([&wide]) {
+                let got = exponents(e, p.limbs(), q.limbs());
+                let Ok(d) = e.mod_inverse(&lambda) else {
+                    assert!(got.is_err());
+                    continue;
+                };
+                let got = got.unwrap();
+                assert_eq!(Uint::from_fixed(&got.d).unwrap(), d, "bits {bits} e {e:?}");
+                assert_eq!(Uint::from_fixed(&got.dp).unwrap(), d.rem(&p1).unwrap());
+                assert_eq!(Uint::from_fixed(&got.dq).unwrap(), d.rem(&q1).unwrap());
+                found += 1;
+            }
+        }
+        assert!(found > 20, "{found}");
     }
 }

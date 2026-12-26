@@ -9,7 +9,7 @@
 //! The result is released only after the public-exponent re-check `m ^ e == c (mod n)`, the countermeasure against a
 //! fault in one of the half-size exponentiations (which, unchecked, hands out a factor of `n`).
 
-use super::{Mont, Secret, Uint, ct, encode_limbs_be, vec};
+use super::{Mont, Secret, Uint, ct, ctlimb, encode_limbs_be, vec};
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 
@@ -97,14 +97,16 @@ impl Uint {
         if self >= n {
             return Err(Error::Invalid("base is not reduced"));
         }
-        if p.bits() < 2
-            || q.bits() < 2
-            || dp >= p
-            || dq >= q
-            || qinv >= p
-            || dp.is_zero()
-            || dq.is_zero()
-        {
+        if p.bits() < 2 || q.bits() < 2 {
+            return Err(BAD);
+        }
+        // secret values: every comparison is made, without an early exit, and the one verdict is branched on
+        let in_range = ctlimb::lt(&dp.limbs, &p.limbs)
+            & ctlimb::lt(&dq.limbs, &q.limbs)
+            & ctlimb::lt(&qinv.limbs, &p.limbs)
+            & !ctlimb::is_zero(&dp.limbs)
+            & !ctlimb::is_zero(&dq.limbs);
+        if in_range == 0 {
             return Err(BAD);
         }
         let mp = Mont::new(p)?;

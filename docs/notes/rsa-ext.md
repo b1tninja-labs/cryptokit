@@ -36,9 +36,9 @@ constant-time review is in `docs/notes/secret-flow.md` ("RSA with Chinese-remain
    gives no `DigestInfo` for it.
 6. **Factor recovery uses `g = 2, 3, ..., 101` where SP 800-56B Rev. 2 C.1 says a random `g`.** The values need not be
    secret; for a modulus that is not a product of two primes, or an inconsistent `d`, no `g` works and the call fails.
-7. **Key generation is variable time on the secret primes** (trial division, `gcd`, `mod_inverse`, `rem`, the retry loops);
-   Miller-Rabin and `qInv` use the fixed-width ladder. This is stated in the module documentation and in
-   `secret-flow.md`; nothing was measured.
+7. **Key generation and import are constant time in the values** (`bignum::ctlimb`; until then they were variable time on
+   the secret primes). The number of candidates and the other things that still show are listed in `secret-flow.md`
+   ("RSA key construction in constant time"); nothing was measured.
 8. **Rounds of Miller-Rabin:** table B.1 of FIPS 186-5 for 1024 bits and up (5 and 4); 16 below, where the table has no
    row. Bases come from the caller's `Random` (the standard says from a DRBG).
 9. **`Policy::FIPS` leaves out `Ed25519Ctx`.** The reading: FIPS 186-5 section 7.1 and 7.8 name Ed25519, Ed448 and the two
